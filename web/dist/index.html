@@ -28,8 +28,8 @@
       </noscript>
       <section id="overview" class="intro">
         <div class="od-stack">
-          <h1>上传头像，查看佩戴判断。</h1>
-          <p class="lead">识别护目镜佩戴状态，查看分类分数并保存结果。</p>
+          <h1>护目镜佩戴识别</h1>
+          <p class="lead">选择单人头部裁剪图，确保完整眼部清晰可见。</p>
         </div>
         <p class="privacy-note">
           <span>图片仅在本机处理</span>
@@ -39,16 +39,7 @@
       <section id="try-image" class="workspace" aria-label="头像识别工作区">
         <div class="card upload-card">
           <div class="card-heading od-row">
-            <span class="step" aria-hidden="true">01</span>
             <h2>选择头像</h2>
-            <span class="small-tag">一次一张</span>
-          </div>
-          <div class="model-field od-field">
-            <label class="model-label" for="model">识别模型</label>
-            <select id="model" disabled>
-              <option>正在读取可用模型…</option>
-            </select>
-            <p id="model-note" class="model-note">连接就绪后即可识别。</p>
           </div>
           <div id="dropzone" class="dropzone" aria-label="头像图片拖放区域">
             <div id="empty-preview" class="empty-preview od-stack">
@@ -76,9 +67,13 @@
             </div>
             <input id="file" type="file" accept=".jpg,.jpeg,.png,.bmp,.webp" aria-label="上传单人头像" hidden>
           </div>
-          <p class="input-note">
-            请使用<strong>单人头部裁剪图</strong>，保留完整眼部；多人或全身照片需先自行裁剪。
-          </p>
+          <div class="model-field od-field">
+            <label class="model-label" for="model">识别模型</label>
+            <select id="model" disabled>
+              <option>正在读取可用模型…</option>
+            </select>
+            <p id="model-note" class="model-note">连接就绪后即可识别。</p>
+          </div>
           <p id="error" class="error" role="alert" hidden></p>
           <button id="predict" class="button primary" type="button" disabled>
             <span id="predict-text">开始识别</span>
@@ -87,7 +82,6 @@
         </div>
         <div class="card result-card">
           <div class="card-heading od-row">
-            <span class="step" aria-hidden="true">02</span>
             <h2>识别结果</h2>
             <span id="result-state" class="small-tag">等待图片</span>
           </div>
@@ -98,7 +92,7 @@
               上传图片后点击“开始识别”，判断会显示在这里。
             </p>
           </div>
-          <div class="scores od-stack" aria-label="两类分类分数">
+          <div id="scores" hidden class="scores od-stack" aria-label="两类分类分数">
             <div class="score-item">
               <div class="score-label od-row">
                 <span>佩戴护目镜</span>
@@ -118,7 +112,7 @@
               </div>
             </div>
           </div>
-          <p class="score-note">分类分数未经概率校准，不等于判断正确率。</p>
+          <p id="score-note" class="score-note" hidden>分类分数未经概率校准，不等于判断正确率。</p>
           <div id="result-meta" class="result-meta od-cluster" hidden>
             <span id="dimensions"></span>
             <span id="timing"></span>
@@ -152,16 +146,10 @@
         <article class="card chart-card">
           <div class="section-heading">
             <div>
-              <p class="eyebrow">
-                01 / TRAINING
-              </p>
               <h2>
                 训练中的变化
               </h2>
             </div>
-            <span class="small-tag">
-              真实逐轮记录
-            </span>
           </div>
           <div class="chart-controls">
             <label>
@@ -188,9 +176,6 @@
           </p>
         </article>
         <aside class="card decision-card">
-          <p class="eyebrow">
-            CURRENT MODEL
-          </p>
           <h2>
             继续保留原基线
           </h2>
@@ -243,9 +228,6 @@
       <section id="experiments" class="card experiments support-panel" aria-labelledby="experiments-toggle" hidden>
         <div class="section-heading">
           <div>
-            <p class="eyebrow">
-              02 / EXPERIMENTS
-            </p>
             <h2>
               同一验证集上的模型对照
             </h2>

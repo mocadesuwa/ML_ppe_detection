@@ -31,12 +31,12 @@
 }
 
 :root {
-  --bg: #fafafa;
+  --bg: #f3f6fa;
   --surface: #ffffff;
   --surface-warm: var(--surface);
-  --fg: #111111;
+  --fg: #17283e;
   --fg-2: var(--fg);
-  --muted: #6b6b6b;
+  --muted: #53647a;
   --meta: var(--muted);
   --border: #e5e5e5;
   --border-soft: var(--border);
@@ -254,7 +254,6 @@ a:focus-visible {
   --od-gap: var(--space-3);
 }
 
-.eyebrow,
 .lead,
 .privacy-note {
   color: var(--muted);
@@ -296,11 +295,6 @@ a:focus-visible {
   margin-bottom: var(--space-6);
 }
 
-.step {
-  color: var(--muted);
-  font-family: var(--font-mono);
-}
-
 .small-tag {
   display: block;
   margin-left: auto;
@@ -311,7 +305,7 @@ a:focus-visible {
   grid-template-columns: 80px minmax(0, 1fr);
   align-items: center;
   --od-gap: var(--space-2);
-  margin-bottom: var(--space-4);
+  margin-top: var(--space-4);
 }
 
 .model-field .model-note {
@@ -341,7 +335,6 @@ select:focus-visible {
 .model-note,
 .formats,
 .file-info,
-.input-note,
 .result-description,
 .score-note,
 .result-meta,
@@ -356,7 +349,7 @@ footer {
   display: grid;
   min-width: 0;
   min-height: 240px;
-  border: 1px dashed color-mix(in oklab, var(--fg), transparent 65%);
+  border: 2px dashed #a4bada;
   border-radius: var(--radius-sm);
   background: var(--bg);
 }
@@ -475,15 +468,6 @@ footer {
   --od-gap: var(--space-2);
 }
 
-.input-note {
-  margin-top: var(--space-4);
-}
-
-.input-note strong {
-  color: var(--fg);
-  font-weight: 500;
-}
-
 .error {
   margin-top: var(--space-4);
   padding: var(--space-3) var(--space-4);
@@ -576,7 +560,7 @@ footer {
 }
 
 .bar-fill.is-selected {
-  background: var(--fg);
+  background: var(--accent);
 }
 
 .score-note {
@@ -651,11 +635,6 @@ footer {
   justify-content: space-between;
   gap: var(--space-4);
   margin-bottom: var(--space-6);
-}
-
-.section-heading .eyebrow,
-.decision-card > .eyebrow {
-  margin-bottom: var(--space-2);
 }
 
 .chart-controls {
@@ -933,6 +912,14 @@ footer {
 
   .card {
     padding: var(--space-5);
+  }
+
+  .model-field {
+    grid-template-columns: 1fr;
+  }
+
+  .model-field .model-note {
+    grid-column: 1;
   }
 
   .support-label {

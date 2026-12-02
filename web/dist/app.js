@@ -51,6 +51,8 @@
       element(prefix + "-bar").classList.remove("is-selected");
       element(prefix + "-bar").setAttribute("aria-valuenow", "0");
     }
+    element("scores").hidden = true;
+    element("score-note").hidden = true;
     element("result-meta").hidden = true;
     element("known-note").hidden = true;
     element("download").hidden = true;
@@ -76,20 +78,20 @@
   }
 
   async function setFile(nextFile) {
-    cancelRequest();
     const current = ++selectionId;
-    file = null;
     reading = false;
-    connectionError = false;
-    element("preview").removeAttribute("src");
-    if (previewURL) {
-      URL.revokeObjectURL(previewURL);
-      previewURL = null;
-    }
-    element("image-preview").hidden = true;
-    element("empty-preview").hidden = false;
-    clearResult();
     if (!nextFile) {
+      cancelRequest();
+      file = null;
+      connectionError = false;
+      element("preview").removeAttribute("src");
+      if (previewURL) {
+        URL.revokeObjectURL(previewURL);
+        previewURL = null;
+      }
+      element("image-preview").hidden = true;
+      element("empty-preview").hidden = false;
+      clearResult();
       updateControls();
       return;
     }
@@ -106,35 +108,41 @@
       return;
     }
     reading = true;
-    element("result-state").textContent = "读取中";
-    element("result-title").textContent = "正在读取头像";
+    element("error").hidden = true;
     updateControls();
-    previewURL = URL.createObjectURL(nextFile);
-    element("preview").src = previewURL;
+    const candidateURL = URL.createObjectURL(nextFile);
+    const candidate = new Image();
+    candidate.src = candidateURL;
     try {
-      await element("preview").decode();
+      await candidate.decode();
       if (current !== selectionId) {
         return;
       }
-      const preview = element("preview");
+      cancelRequest();
+      connectionError = false;
+      if (previewURL) {
+        URL.revokeObjectURL(previewURL);
+      }
+      previewURL = candidateURL;
       file = nextFile;
-      preview.width = preview.naturalWidth;
-      preview.height = preview.naturalHeight;
+      const preview = element("preview");
+      preview.src = previewURL;
+      preview.width = candidate.naturalWidth;
+      preview.height = candidate.naturalHeight;
       element("filename").textContent = file.name;
-      element("file-details").textContent = preview.naturalWidth + " × "
-        + preview.naturalHeight + " px · " + (file.size / 1024).toFixed(1) + " KiB";
+      element("file-details").textContent = candidate.naturalWidth + " × "
+        + candidate.naturalHeight + " px · " + (file.size / 1024).toFixed(1) + " KiB";
       element("image-preview").hidden = false;
       element("empty-preview").hidden = true;
       clearResult();
     } catch {
       if (current === selectionId) {
-        element("preview").removeAttribute("src");
-        URL.revokeObjectURL(previewURL);
-        previewURL = null;
-        clearResult();
         showError("图片无法预览，请检查文件是否完整，或重新导出为静态图片。");
       }
     } finally {
+      if (previewURL !== candidateURL) {
+        URL.revokeObjectURL(candidateURL);
+      }
       if (current === selectionId) {
         reading = false;
         updateControls();
@@ -155,7 +163,9 @@
     element("result-symbol").textContent = wearing ? "✓" : "!";
     element("result-state").textContent = "识别完成";
     element("result-title").textContent = wearing ? "已佩戴护目镜" : "未佩戴护目镜";
-    element("result-description").textContent = "以上是当前模型对这张头像的判断。";
+    element("result-description").textContent = file.name;
+    element("scores").hidden = false;
+    element("score-note").hidden = false;
     for (const [prefix, key] of [
       ["wearing", "wearing_goggles"],
       ["not-wearing", "not_wearing_goggles"],
@@ -325,7 +335,9 @@
     event.preventDefault();
     element("dropzone").classList.remove("is-dragging");
     if (event.dataTransfer.files.length !== 1) {
-      setFile(null);
+      selectionId += 1;
+      reading = false;
+      updateControls();
       showError("每次请只放入一张单人头像。");
       return;
     }
