@@ -1,6 +1,16 @@
 # 护目镜项目代码框架
 
-更新日期：2026-10-24。用户已确认静态头部头像二分类，仅输出佩戴状态、不输出框，详见[需求](goggles_requirements.md)。当前仍使用272张v3数据选出的control；第四轮微调未优于基线，新增本机交互页面，见[最新报告](goggles_finetuning_report.md)。第二轮同一新保留集结果见[改进报告](goggles_improvement_report.md)，其余数据/模型保留历史。
+更新日期：2026-12-02。用户已确认静态头部头像二分类，仅输出佩戴状态、不输出框，详见[需求](goggles_requirements.md)。当前仍使用272张v3数据选出的control；第四轮微调未优于基线，新增本机交互页面，见[最新报告](goggles_finetuning_report.md)。第二轮同一新保留集结果见[改进报告](goggles_improvement_report.md)，其余数据/模型保留历史。
+
+## 运行入口与依赖
+
+| 使用场景 | 调用顺序 | 读取内容 |
+| --- | --- | --- |
+| 本机识别 | 快捷方式 → scripts/launch_frontend.py → src.serve_demo → web/dist | 浏览器向 /api/models 读取模型列表，向 /api/predict 提交单张头像；服务读取本地检查点并返回 JSON |
+| 查看实验 | 首页资料按钮 → training.js → training-summary.json | 已发布的聚合结果 |
+| 离线实验 | 数据预检 → src.train_classification → src.evaluate_classification | configs、冻结头像和 results 下的实验记录 |
+
+根目录 start_demo.cmd 是备用启动入口。浏览器实际加载的静态资源位于 web/dist。最近一次来源核查按门槛结束，默认模型仍为 v2_control。[核查记录](change_logs/2026-12-02-02-positive-coverage-review.md)
 
 ## 护目镜主流程
 
