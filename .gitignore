@@ -20,3 +20,8 @@ results/*
 !results/.gitkeep
 *.part
 .head-crops-*/
+
+# Local agent instructions and handoff notes
+AGENT.md
+AGENTS.md
+AGENT_HANDOFF.md
