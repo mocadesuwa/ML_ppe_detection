@@ -11,7 +11,7 @@
 - 修改`web/dist/index.html`、`style.css`、`app.js`：Neutral Modern浅灰/钴蓝中文工作台，识别模型选择位于上传侧，图片完整预览、清空、尺寸/大小、读取状态、重连与识别反馈。读取图片与推理使用独立序号，避免切换模型使尚在解码的图片失去状态；更换输入/模型会清理旧判断与下载。
 - 辅助资料保持原有内容和小按钮交互；`training.js`和`training-summary.json`未改。未改`src/`、配置、数据集、权重、实验记录或原CMD入口，没有新增素材、依赖或安装包。
 - 新增`tests/test_frontend_launcher.py`，覆盖真实子进程终止、中文日志与退出事件、Windows原生单实例句柄。没有将这些检查称为GUI验证。
-- 同步README、本机说明、框架说明、`web/README.md`、CHANGELOG、[本轮方案](../frontend_launcher_plan.md)、日志索引及根交接手册。
+- 同步README、本机说明、框架说明、`web/README.md`、CHANGELOG、[本轮方案](https://github.com/mocadesuwa/ML_ppe_detection/blob/75e286c9c61b4cad57a679168d04be735cc1e7f5/docs/frontend_launcher_plan.md)、日志索引及根交接手册。
 
 ## 验证与回归
 

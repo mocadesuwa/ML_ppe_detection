@@ -1,81 +1,49 @@
 # 实验室护目镜佩戴识别
 
-当前入口：双击项目根目录的 **护目镜识别.lnk**，选择或拖入单人头像后点“开始识别”。结果支持 JSON 下载，更换失败时保留上一次判断。[框架与目录](docs/framework_review.md) · [本机浏览器验证](docs/change_logs/2026-12-02-04-recognition-workspace.md)
+上传一张**单人头部照片**，查看模型对“佩戴护目镜”或“未佩戴护目镜”的判断，并可下载结果。网页在自己的电脑上运行，图片在内存中处理。使用发布好的模型即可体验，无需训练或下载数据集。
 
-机器学习课程实践项目：对**静态头部裁剪头像进行二分类**，只输出佩戴状态，不输出位置框。用户已确认：防护镜正确覆盖眼部为佩戴；普通眼镜、太阳镜、额头佩戴为未佩戴；无法判断的排除。
+## 第一次使用（Windows）
 
-当前已完成**数据扩充、短跑、三组对照和同一新保留集的比较**：24张图片上，Accuracy从旧模型58.33%升至79.17%，macro-F1从0.5556升至0.7052；佩戴召回率从66.67%降至50%，存在取舍。详见[第二轮改进报告](docs/goggles_improvement_report.md)与[当前状态](docs/goggles_improvement_status.json)。样本仍小，未证明实际实验室部署效果。
-
-第二轮新增110张已复核头像，累计301张有效头像；封存旧29张测试，建立272张v3实验数据。按验证集选择了扩充数据后沿用原抽样/类别加权的control，来源组均衡的两个替代方案没有额外收益；[选择规则](docs/goggles_improvement_protocol.json)在训练前锁定，测试前已保存[选定记录](docs/goggles_improvement_selection.json)。
-
-第一轮180张原图产生191张头像和133/29/29划分，仍保留为历史版本，见[原数据方案](docs/data_processing_plan.md)和[第一轮报告](docs/goggles_training_report.md)。当前v3划分如下：
-
-| 集合 | 未佩戴 | 佩戴 | 合计 |
-| --- | ---: | ---: | ---: |
-| train | 157 | 44 | 201 |
-| val | 38 | 9 | 47 |
-| 新test | 18 | 6 | 24 |
-
-2026-10-23已完成[类别与来源联合均衡对照](docs/goggles_joint_sampling_report.md)：短跑26次更新后，唯一候选运行10轮130次更新；验证macro-F1为0.8321、佩戴Recall55.56%，低于原方案的0.8494、66.67%，继续保留v2_control。另逐图核查100张新来源，因眼镜语义不符及重复/增强问题未并入；原数据和两组测试继续冻结，本轮没有新的独立测试结果。
-
-2026-10-24已完成[部分微调](docs/goggles_finetuning_report.md)：短跑26次更新通过，tail2/tail4分别训练7/6轮，最佳验证macro-F1为0.8017/0.8494；均未严格超过原基线，继续保留control，旧测试没有重跑。已增加真实模型驱动的[本机拖拽识别页](docs/local_demo.md)，可上传新的单人头像查看判断、两类分数，切换基线/实验模型并下载结果。
-
-所有工厂连续帧保持同组进入训练集；训练集也包含SH17的两类样本。训练来源组增至72，佩戴样本覆盖8组；新test有20组，6个佩戴样本来自4组。已知来源组无交叉，新test与旧全部191张在ID、分组、原图/头像字节及像素上无已知重叠；未知人物/摄影者关系仍有限制。
-
-## 当前入口
-
-2026-10-28新增**图形启动器与本机快捷入口**：在项目根目录双击 **`护目镜识别.lnk`**，启动器会启动原有本机服务并打开浏览器，提供运行状态、重新打开页面、停止/重新启动及日志入口。识别页面调整为浅灰与钴蓝的中文工作台，增加清空、预览读取状态和重新连接操作。训练代码、数据集、权重、实验记录和推理接口均未修改。源代码与自动检查已完成，新启动器及新页面的真实窗口操作标为 **MANUAL/PENDING**，不能沿用历史浏览器验证作为本轮证据。见[本轮前端方案](docs/frontend_launcher_plan.md)。
-
-**[下载已训练模型（5.71MB）](https://github.com/mocadesuwa/ML_ppe_detection/releases/download/goggles-v2-control-model/goggles_v2_control-model.zip)**：已发布当前`v2_control`模型、最小推理契约与校验说明，不制作便携应用。包内不含Python/CUDA运行环境，支持在兼容环境中使用GPU推理。详见[模型下载说明](docs/model_release.md)。
-
-2026-10-27按用户确认的重点，将**图片上传与识别结果作为首页主体**；训练曲线、实验对照、数据与规则改为三个小按钮，默认收起，按需展开。展开资料会保留当前图片和判断。234项回归、浏览器按钮操作、真实GPU识别与JSON下载核验通过，详见[网页方案](docs/interactive_lab_plan.md)。模型和推理流程沿用原实现，没有重新训练或重跑封存测试。
-
-想直接看识别效果：在项目目录双击 **`护目镜识别.lnk`**，自动打开`http://127.0.0.1:8765`，拖入已裁剪的单人头像后点“开始识别”。保留图形启动器窗口，关闭它会停止本次服务。快捷方式仅保存在当前机器；重新克隆或移动目录后，运行`scripts/create_frontend_shortcut.ps1`重建入口。原`start_demo.cmd`保留为手动备用入口。图片留在本机内存中，不自动加入训练。完整步骤、输入限制及API见[使用说明](docs/local_demo.md)。
-
-主流程：原图与原标注 → 逐项复核及头部框 → 头像裁剪与像素核查 → 按来源整组划分 → 分类数据导出与预检 → 训练、评价与头像预测。
+**1. 准备项目和环境。** 安装 64 位 Python 3.12，下载并解压本仓库的源码，在含有本 README 的目录打开 PowerShell。以下命令创建独立环境，安装 CPU 推理依赖，适用于没有独显的电脑。
 
 ```powershell
-python tests/run_regression.py
-python -m src.classification_data check --data dataset/goggles/classification_v3_20261022
-python -m src.train_classification --config configs/goggles_classification_v2_control.yaml --dry-run
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cpu
+.\.venv\Scripts\python.exe -m pip install Pillow
 ```
 
-分类训练入口默认只核查并打印计划，真实训练必须显式提供`--start`，且要求匹配预检。第二轮短跑2轮26次更新通过后执行三组对照，均通过骨干冻结、头更新和最佳权重重载。选定control第11轮早停，第3轮验证macro-F1最佳0.8494、Accuracy91.49%；212项累计回归通过，未安装依赖。
-
-护目镜训练/离线入口是`src.train_classification`、`src.evaluate_classification`和`src.predict_classification`，交互页面接口仍是`src.serve_demo`。本轮前端交付的自动检查范围见[前端方案](docs/frontend_launcher_plan.md)，历史双模型与浏览器核验见[使用说明](docs/local_demo.md)，回归通过不等于新图准确率或新界面真实操作通过。通用检测工具及共享校验仍保留，具体职责见[框架说明](docs/framework_review.md)。
-
-对本地已裁剪头像预测的示例：
+**2. 下载模型。** 在同一个 PowerShell 窗口运行以下命令。解压后，`results/classification/goggles_v2_control/` 应同时包含 `best.pt` 和 `experiment.json`。已有这两个文件的用户可以直接启动。[模型发布页及附件](https://github.com/mocadesuwa/ML_ppe_detection/releases/tag/goggles-v2-control-model)
 
 ```powershell
-.venv/Scripts/python.exe -X utf8 -m src.predict_classification --weights results/classification/goggles_v2_control/best.pt --source dataset/goggles/classification_v3_20261022/val/wearing_goggles --name goggles_v2_new_examples
+$modelZip = Join-Path $env:TEMP 'goggles_v2_control-model.zip'
+Invoke-WebRequest -UseBasicParsing 'https://github.com/mocadesuwa/ML_ppe_detection/releases/download/goggles-v2-control-model/goggles_v2_control-model.zip' -OutFile $modelZip
+Expand-Archive -LiteralPath $modelZip -DestinationPath results/classification
 ```
 
-输入应是一张或目录直属的静态头像，每张只有一个头部；输出佩戴状态和两类softmax分数，不输出框。第一轮单张/目录和第二轮选定模型4张验证头像均实际核验通过；不会自动检测头部，分数未经校准。
+**3. 打开识别页面。** 每次使用时，在项目目录运行下面这条命令。保持窗口打开，结束时按 Ctrl+C。如果浏览器没有自动弹出，可以访问 `http://127.0.0.1:8765`。
 
-新保留集只对原模型和选定模型各评价一次：未佩戴误判佩戴由8张降至2张，佩戴漏判由2张增至3张。测试后没有调整模型或阈值；旧29张测试没有重跑。训练运行峰值已分配显存约76.53MiB，完整证据和权重仅存本地`results/`。已有目录不覆盖；新实验须用新配置、匹配预检和独立保留评价，不能借benchmark重置旧测试。
+```powershell
+.\.venv\Scripts\python.exe -m src.serve_demo --weights results/classification/goggles_v2_control/best.pt --device cpu --open-browser
+```
 
-## 文件与数据
+已配置兼容 NVIDIA 环境的用户可将 `--device cpu` 改为 `--device 0`。已在本机配置好图形启动器的用户也可双击“护目镜识别”快捷方式。[图形启动器与接口说明](docs/local_demo.md)
 
-| 位置 | 用途 |
-| --- | --- |
-| [dataset/README.md](dataset/README.md) | 本地数据目录、当前版本与保留原因 |
-| [configs/README.md](configs/README.md) | 当前、对照及历史配置的用途 |
-| [docs/data_processing_plan.md](docs/data_processing_plan.md) | 已执行的清洗、标签、裁剪、来源组、划分和训练前方案 |
-| [docs/pretraining_status.json](docs/pretraining_status.json) | 数据准备阶段的历史计数、指纹、无梯度预检和限制摘要 |
-| [docs/goggles_training_report.md](docs/goggles_training_report.md) | 第一轮基线及旧29张测试结果，保留历史 |
-| [docs/goggles_improvement_report.md](docs/goggles_improvement_report.md) | 第二轮三组对照、选模、相同新测试的比较与取舍 |
-| [docs/goggles_improvement_status.json](docs/goggles_improvement_status.json) | 当前运行、最佳权重、指标与完整证据SHA摘要 |
-| [docs/goggles_joint_sampling_report.md](docs/goggles_joint_sampling_report.md) | 第三轮未入选的对照结果与新来源筛除原因 |
-| [docs/goggles_finetuning_report.md](docs/goggles_finetuning_report.md) | 第四轮尾部微调、验证比较与继续保留基线的原因 |
-| [docs/goggles_finetuning_status.json](docs/goggles_finetuning_status.json) | 第四轮验证重载、证据SHA与页面核验摘要 |
-| [docs/local_demo.md](docs/local_demo.md) | 拖拽页面的启动、操作、模型选择及本机API |
-| [configs/goggles_classification_v2_control.yaml](configs/goggles_classification_v2_control.yaml) | 当前选定方案的数据、初始权重、参数与匹配预检 |
-| [docs/data_sources/](docs/data_sources/) | 原始来源、逐对象决定、显式裁剪计划和质量记录 |
-| [docs/head_crops.md](docs/head_crops.md) | 通用显式头像裁剪与完整性核查接口 |
-| [docs/framework_review.md](docs/framework_review.md) | 当前程序职责与训练边界 |
+## 识别一张照片
 
-本地当前数据为`dataset/goggles/classification_v3_20261022/`，对应头像`heads_v3_20261022/`与划分`splits_v3_20261022/`。原图、头像、完整逐图报告、缓存和权重被Git忽略，只同步代码、配置、来源/审核哈希及聚合结果。旧v1/v2头像和划分、第一轮模型与测试保留历史。
+1. **准备头像。** 从照片中裁出一个人的完整头部，让双眼及镜框清晰可见。支持静态 JPG、PNG、BMP、WebP，每张最多 8 MiB，宽高各至少 16 像素，总像素最多 1600 万。
+2. **上传并识别。** 将图片拖入上传区，或点击选择图片。确认预览正确后，使用默认模型，点击“开始识别”。首次识别需要加载模型。
+3. **查看和保存。** 核对结果对应的文件名，再查看佩戴状态和两类分数。需要留存时下载 JSON；要判断另一个人，换一张头像即可。训练曲线和实验对照可以在页面下方按需展开。
 
-旧口罩专用原始数据、压缩包、派生数据和检查输出已从本地清理。当前护目镜使用的PPEs、SH17及其原标注保留；混合PPE来源中的其他类别不作为本项目输出。历史日志仅供审计，详见[本轮清理记录](docs/change_logs/2026-10-22-07-remove-mask-data.md)。
+## 怎样理解结果
 
-本轮无需安装依赖；新增依赖仅装项目虚拟环境。原[训练前快照](docs/pretraining_status.json)及[第一轮运行](docs/training_status.json)保留历史。训练与改进证据见[扩充与代码](docs/change_logs/2026-10-22-05-expansion-and-controlled-experiments.md)及[改进结果](docs/change_logs/2026-10-22-06-improvement-results.md)，版本摘要见[CHANGELOG](CHANGELOG.md)。保留独立提交和初版标签`v0.1.0`，按既有授权普通push。
+防护镜正确覆盖双眼属于“佩戴”；普通眼镜、太阳镜、把护目镜推到额头或头顶均属于“未佩戴”。如果眼部模糊、遮挡或画面中有多人，请先换图或重新裁剪。模型只有两个输出类别，即使照片看不清，也可能给出较高的分数。
+
+分数表示模型对两类的相对倾向。当前默认模型在 24 张保留头像中判断正确 19 张，6 张实际佩戴的头像中识别出 3 张。此课程模型适合演示，实际实验室的安全检查仍需人工确认。[实验结果与样本限制](docs/goggles_improvement_report.md)
+
+## 常见问题
+
+- **提示找不到模型或训练记录。** 检查解压目录是否多套了一层，并确认权重和同包的 JSON 相邻。
+- **提示 CUDA 不可用。** 使用上面的 CPU 启动命令。Windows 快捷方式与 CMD 启动器默认请求 GPU。
+- **网页提示连接失败。** 确认启动窗口仍在运行，使用窗口打印的本机地址，然后重新连接。
+
+需要复现实验时，可从[训练流程](docs/classification_training_workflow.md)和[数据来源](docs/data_sources/README.md)开始。版本调整见[更新记录](CHANGELOG.md)。

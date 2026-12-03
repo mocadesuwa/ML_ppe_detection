@@ -1,5 +1,9 @@
 # 版本记录
 
+## 2026-12-03 使用指南与项目图标
+
+README 增加 Windows CPU 快速开始、头像要求和结果解读。清理三份过时文档，新增独立的 Windows 护目镜图标。[调整记录](docs/change_logs/2026-12-03-03-user-guide-icon.md)
+
 ## 2026-12-02 项目框架与识别页面更新
 
 梳理运行入口，清理闲置样式，优化换图、分数显示和窄屏操作。已通过可见 Chrome 的本机 GPU 推理与 JSON 下载验证。[变更记录](docs/change_logs/2026-12-02-04-recognition-workspace.md)
@@ -22,13 +26,13 @@
 
 - 将头像上传、开始识别、判断和两类分数移到首页主体；训练曲线、实验对照、数据与规则通过小按钮按需展开，默认收起。资料展开/关闭不清除识别结果，曲线在展开后按实际宽度绘制。
 - 234项完整回归、浏览器展开/切换/键盘收起、真实`cuda:0`识别及JSON下载通过。模型、推理接口和训练数据保持原状，未重跑封存测试。
-- 详见[网页方案](docs/interactive_lab_plan.md)和[独立日志](docs/change_logs/2026-10-27-01-recognition-first-page.md)。
+- 详见[网页方案](https://github.com/mocadesuwa/ML_ppe_detection/blob/75e286c9c61b4cad57a679168d04be735cc1e7f5/docs/interactive_lab_plan.md)和[独立日志](docs/change_logs/2026-10-27-01-recognition-first-page.md)。
 
 ## 可操作网页实验台 — 2026-10-26
 
 - 用户确认以项目启动后的现有网页操作，新增真实训练曲线切换、四组验证对照和数据划分，保留图片上传、双模型识别和结果下载，显示实际推理设备。
 - 234项完整回归通过，浏览器训练交互、两模型`cuda:0`识别及下载JSON核验完成。只读取历史训练记录，没有重训或重跑封存测试。
-- 不制作安装包或公网GPU服务，原模型Release保持。见[网页方案](docs/interactive_lab_plan.md)、[使用说明](docs/local_demo.md)及[独立日志](docs/change_logs/2026-10-26-02-interactive-model-lab.md)。
+- 不制作安装包或公网GPU服务，原模型Release保持。见[网页方案](https://github.com/mocadesuwa/ML_ppe_detection/blob/75e286c9c61b4cad57a679168d04be735cc1e7f5/docs/interactive_lab_plan.md)、[使用说明](docs/local_demo.md)及[独立日志](docs/change_logs/2026-10-26-02-interactive-model-lab.md)。
 
 ## 仅模型发布 — 2026-10-26
 
