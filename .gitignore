@@ -1,6 +1,6 @@
 .venv/
 .cache/
-/build.log
+*.log
 /护目镜识别.lnk
 __pycache__/
 *.py[cod]
@@ -25,3 +25,11 @@ results/*
 AGENT.md
 AGENTS.md
 AGENT_HANDOFF.md
+
+# Local change journals and superseded experiment artifacts
+/docs/change_logs/
+/docs/pretraining_status.json
+/docs/initial_weights.json
+/docs/assets/goggles_v1_training_results.png
+/docs/assets/goggles_v3_validation_comparison.png
+/docs/assets/goggles_finetuning_validation.png
