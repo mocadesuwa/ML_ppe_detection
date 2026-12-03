@@ -46,4 +46,4 @@ Expand-Archive -LiteralPath $modelZip -DestinationPath results/classification
 - **提示 CUDA 不可用。** 使用上面的 CPU 启动命令。Windows 快捷方式与 CMD 启动器默认请求 GPU。
 - **网页提示连接失败。** 确认启动窗口仍在运行，使用窗口打印的本机地址，然后重新连接。
 
-需要复现实验时，可从[训练流程](docs/classification_training_workflow.md)和[数据来源](docs/data_sources/README.md)开始。版本调整见[更新记录](CHANGELOG.md)。
+需要复现实验时，可从[训练配置与预检](configs/README.md)和[数据来源](docs/data_sources/README.md)开始。版本调整见[更新记录](CHANGELOG.md)。
