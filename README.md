@@ -1,8 +1,16 @@
+<p align="center">
+  <img src="assets/goggles.png" width="80" height="80" alt="护目镜项目图标">
+</p>
+
 # 实验室护目镜佩戴识别
 
-选一张单人头像，点“开始识别”，就能看到模型判断这个人有没有戴好护目镜。照片在自己的电脑上处理。下面以 **64 位 Windows 电脑**为例，普通 CPU 即可使用。
+在自己的电脑上打开浏览器，拖入一张单人头像，查看护目镜佩戴状态、两类分数，并按需下载判断结果。图片在本机内存中处理。项目提供训练好的模型，普通 Windows 电脑使用 CPU 即可运行。
 
-## 第一次使用
+**[快速开始](#快速开始)** · [启动识别](#启动识别) · [常见问题](#常见问题) · [模型发布页](https://github.com/mocadesuwa/ML_ppe_detection/releases/tag/goggles-v2-control-model)
+
+## 快速开始
+
+以下步骤适用于 **64 位 Windows**。首次安装需要联网下载程序、依赖和模型。完成一次后，下次可直接跳到“启动识别”。
 
 ### 1. 下载并解压项目
 
@@ -39,39 +47,43 @@ Expand-Archive -LiteralPath $modelZip -DestinationPath results/classification
 (Test-Path results/classification/goggles_v2_control/best.pt) -and (Test-Path results/classification/goggles_v2_control/experiment.json)
 ```
 
-### 4. 启动并识别第一张照片
+## 启动识别
 
-在刚才的窗口粘贴下面一行，按回车，**保持窗口打开**。
+在项目文件夹的 PowerShell 中执行下面的命令。服务运行期间请保持窗口打开。
 
 ```powershell
 .\.venv\Scripts\python.exe -m src.serve_demo --weights results/classification/goggles_v2_control/best.pt --device cpu --open-browser
 ```
 
-浏览器会打开识别页面。看到右上方 **本机服务已连接** 后：
+浏览器打开后，右上方会显示 **本机服务已连接**。
 
 1. 点 **选择图片**，选一张只包含一个人头部的清晰照片。合照或全身照请先裁出头部，保留完整眼部。
 2. 看一眼预览，确认选对了人，再点 **开始识别**。第一次需要加载模型，请等结果出现。
 3. 页面会显示 **已佩戴护目镜** 或 **未佩戴护目镜**。要保存，点 **下载本次判断 JSON**；只想看结果，读到这里就完成了。
 
-**下次再用：** 在同一个项目文件夹打开 PowerShell，只运行第 4 步的启动命令。用完切回 PowerShell，按 **Ctrl+C** 停止服务。
+用完后切回 PowerShell，按 **Ctrl+C** 停止服务。下次使用时，在同一文件夹重新运行这一条启动命令即可。
 
-## 卡在哪一步？
-
-| 看到的情况 | 可以怎么做 |
-| --- | --- |
-| 启动时提示找不到路径或模块 | 确认所在文件夹能看到 `src` 和 `README.md`。若第 3 步的安装命令报错，从报错的那一行重新执行。 |
-| 提示缺少模型或 `experiment.json` | 回到第 3 步，检查最后一行是否为 `True`。手动解压时，`best.pt` 和 `experiment.json` 应直接位于 `results/classification/goggles_v2_control/`。 |
-| 浏览器没有自动打开 | 保持第 4 步的窗口运行，在浏览器地址栏输入 `http://127.0.0.1:8765`。若刚关闭过窗口，请先重新启动服务。 |
-| 图片选了却无法识别 | 试用一张静态 JPG 或 PNG。也支持 BMP 和 WebP；单张最多 8 MiB，宽高各至少 16 像素，总像素最多 1600 万。 |
-
-## 怎样理解结果
+## 识别范围
 
 防护镜正确覆盖双眼属于“佩戴”。普通眼镜、太阳镜或推到额头上的护目镜均属于“未佩戴”。模型只给出两种判断，照片模糊时也可能给出高分。
 
 在 24 张保留头像中，模型判断正确 19 张；6 张实际佩戴的头像中识别出 3 张。分类分数表示模型对两类的相对倾向。课程演示之外，实验室安全检查仍需人工确认。[实验结果](docs/goggles_improvement_report.md)
 
-## 待开发：简化 Windows 启动入口
+## 常见问题
 
-计划让使用者解压后只需双击一个“启动护目镜识别”入口。首次打开时，入口检查 Python、依赖和模型，显示缺少哪一项及下一步操作；准备好后默认用 CPU 打开网页。再次打开时复用已安装的环境。验收目标是让一位首次使用的同学从解压到看见第一张照片的判断，全程无需输入命令。当前版本请按上面的四步使用。
+| 看到的情况 | 可以怎么做 |
+| --- | --- |
+| 启动时提示找不到路径或模块 | 确认所在文件夹能看到 `src` 和 `README.md`。若第 3 步的安装命令报错，从报错的那一行重新执行。 |
+| 提示缺少模型或 `experiment.json` | 回到第 3 步，检查最后一行是否为 `True`。手动解压时，`best.pt` 和 `experiment.json` 应直接位于 `results/classification/goggles_v2_control/`。 |
+| 浏览器没有自动打开 | 保持启动服务的 PowerShell 窗口运行，在浏览器地址栏输入 `http://127.0.0.1:8765`。若刚关闭过窗口，请先重新启动服务。 |
+| 图片选了却无法识别 | 试用一张静态 JPG 或 PNG。也支持 BMP 和 WebP；单张最多 8 MiB，宽高各至少 16 像素，总像素最多 1600 万。 |
 
-已有 GPU 环境可查阅[现有图形启动器说明](docs/local_demo.md)。复现实验请参阅[训练配置](configs/README.md)与[数据来源](docs/data_sources/README.md)。
+## 开发计划
+
+**Windows 一键启动（待开发）**：计划提供一个可双击的入口，首次启动时引导用户补齐 Python、依赖和模型，随后用 CPU 打开网页；再次启动时复用已有环境。验收目标是让新用户从解压到完成第一次识别，全程无需输入命令。
+
+## 项目文档
+
+- [本机启动器与接口](docs/local_demo.md) — 已配置 GPU 环境的快捷方式、本机 API 和 CPU 资源占用。
+- [训练配置](configs/README.md) · [数据来源与划分](docs/data_sources/README.md) — 复现实验所需的配置和样本记录。
+- [版本记录](CHANGELOG.md) — 各版本的主要变化。
