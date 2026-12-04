@@ -103,5 +103,11 @@ Expand-Archive -LiteralPath $modelZip -DestinationPath results/classification
 
 - [Ubuntu 服务器私有预览](docs/local_demo.md#ubuntu-server-2404-云端试部署) — 在自己的电脑通过 SSH 隧道使用云端 CPU 识别。
 - [本机启动器与接口](docs/local_demo.md) — 已配置 GPU 环境的快捷方式、本机 API 和 2 核 2 GB 部署可行性评估。
-- [训练配置](configs/README.md) · [数据来源与划分](docs/data_sources/README.md) — 复现实验所需的配置和样本记录。
+- [训练配置](configs/README.md) · [数据来源与划分](docs/data_sources/README.md) — 训练参数、数据发布方和样本数量。
 - [版本记录](CHANGELOG.md) — 各版本的主要变化。
+
+## 许可证与数据使用
+
+本项目的原创代码和配套文档采用 MIT 许可证，允许使用、修改和再发布。分发时须保留版权声明和许可文本。软件按现状提供，担保和责任限制见[许可证全文](LICENSE)。
+
+训练图片、标注及逐图清单由使用者按数据发布方的许可自行获取和使用。请在上传或处理照片前确认已取得所需授权。第三方依赖、预训练权重和 Release 中的模型权重均不在本项目的 MIT 授权范围内。[数据来源与许可说明](docs/data_sources/README.md) · [贡献指南](CONTRIBUTING.md)

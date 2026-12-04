@@ -147,19 +147,7 @@
     "confusion_matrix_axes": "rows=true, columns=predicted",
     "zero_division": 0
   },
-  "test_errors": [
-    "sh17_p3760930",
-    "sh17_p3869180",
-    "sh17_p4489706",
-    "sh17_p4492080",
-    "sh17_p6197036",
-    "sh17_p7550433",
-    "sh17_p8761657",
-    "sh17_p9062781",
-    "sh17_p5466163",
-    "sh17_p9242803",
-    "sh17_p9242855"
-  ],
+  "test_errors_count": 11,
   "all_negative_evaluation_accuracy": 0.8275862068965517,
   "final_test_attempts_for_baseline": 1,
   "test_selection_policy": "No model/epoch/threshold changes after final test; argmax fixed in advance",
@@ -205,12 +193,7 @@
   },
   "posthoc_error_inspection": {
     "reviewer": "Codex",
-    "sample_ids": [
-      "sh17_p3760930",
-      "sh17_p4492080",
-      "sh17_p5466163",
-      "sh17_p9242803"
-    ],
+    "sample_ids_count": 4,
     "labels_changed": false,
     "additional_model_forward": false
   },

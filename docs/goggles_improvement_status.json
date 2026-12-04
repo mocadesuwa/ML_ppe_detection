@@ -293,25 +293,8 @@
     "accuracy_delta_percentage_points": 20.833333333333325,
     "macro_f1_delta": 0.14960414960414958,
     "majority_baseline_accuracy": 0.75,
-    "new_errors": [
-      "sh17_p10871712",
-      "sh17_p375903",
-      "sh17_p209271",
-      "sh17_p9875406",
-      "sh17_p9875418"
-    ],
-    "old_model_errors": [
-      "sh17_p10347138",
-      "sh17_p10871712",
-      "sh17_p18079568",
-      "sh17_p375903",
-      "sh17_p3808818",
-      "sh17_p3811829",
-      "sh17_p5619458",
-      "sh17_p5647259",
-      "sh17_p9875406",
-      "sh17_p9875418"
-    ],
+    "new_errors_count": 5,
+    "old_model_errors_count": 10,
     "old_test_not_rerun": true,
     "selection_precedes_both_test_runs": true,
     "wearing_recall_delta_percentage_points": -16.666666666666664,

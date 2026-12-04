@@ -22,4 +22,4 @@ python -m src.train_classification --config configs/goggles_classification_v2_co
 
 分类训练入口默认与`--dry-run`均只检查和打印计划。真实训练必须显式提供`--start`并通过匹配预检；四轮实验均已完成，继续保留 control，详见[实际结果](../docs/goggles_improvement_report.md)。输出目录不能覆盖，新实验需新配置、新预检和新的独立保留评价。
 
-[head_crops.example.json](head_crops.example.json)是显式头像框格式示例，中性标签仅供演示。当前实际框见[头像清单v3](../docs/data_sources/goggles_v3_head_plan.json)，审核见[v3质量记录](../docs/data_sources/goggles_v3_quality_review.json)；二者均绑定冻结数据。来源图像、头像、划分目录及权重只在本地，未随Git提交。
+[head_crops.example.json](head_crops.example.json)是显式头像框格式示例，中性标签仅供演示。实际头像框、逐图审核记录和划分清单保存在本机。数据来源、适用许可与样本数量见[来源说明](../docs/data_sources/README.md)。

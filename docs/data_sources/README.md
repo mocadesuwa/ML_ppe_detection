@@ -1,11 +1,11 @@
-# 数据来源与划分
+﻿# 数据来源与划分
 
-| 批次 | 核查与用途 |
-| --- | --- |
-| 首轮 | [PPEs 原图 100 张](ppes_v7_review_100_20261022.json)及 [SH17 原图 80 张](sh17_original_80_20261022.json)，226 个候选中保留 191 张头像。[人工复核](goggles_v2_review.json) · [首轮划分](goggles_v2_split_assignments.json) |
-| 扩充 | [SH17 新增原图 140 张](sh17_expansion_140_20261022.json)，[复核](goggles_v3_expansion_review.json)后保留 110 张。累计 301 张头像，排除已封存的 29 张旧测试图后形成 v3。 |
-| 后续筛查 | [Construction-PPE 的 100 张候选](construction_ppe_state_review_20261023.json)中仅两张能确认佩戴；[另一批 SH17 的 100 张候选](sh17_positive_coverage_20261202.json)中有五张能确认佩戴，低于计划要求的 20 张。两批均未用于训练或测试。 |
+训练数据与逐图记录保存在本机。仓库提供来源信息、样本数量、处理代码和合成格式示例。复现实验时，请向相应发布方获取数据，并核对使用、署名、再分发及商业用途的条件。
 
-正确覆盖眼部的防护镜标为佩戴，普通眼镜、太阳镜或额头佩戴均标为未佩戴，无法判定则排除。按显式头部框裁剪并逐图核查；同源连续画面整组分配。v3 的训练、验证、新测试分别为 201、47、24 张。[头部框](goggles_v3_head_plan.json) · [质量记录](goggles_v3_quality_review.json) · [固定划分](goggles_v3_split_assignments.json)
+| 来源 | 本项目中的用途 | 发布方及许可信息 |
+| --- | --- | --- |
+| PPEs v7 | 首轮训练数据来源之一 | 取样时记录的许可为 CC BY 4.0。[Roboflow 发布页](https://universe.roboflow.com/personal-protective-equipment/ppes-kaxsi/dataset/7) · [使用的镜像](https://huggingface.co/datasets/keremberke/protective-equipment-detection) |
+| SH17 | 首轮和扩充训练数据来源 | 取样时记录的作者声明为 CC BY-NC-SA 4.0，包含署名、非商业和相同方式共享条件。[作者仓库](https://github.com/ahmadmughees/SH17dataset) · [数据发布页](https://www.kaggle.com/datasets/mugheesahmad/sh17-dataset-for-ppe-detection) |
+| Construction-PPE | 仅做候选筛查，未进入训练或测试 | [Ultralytics 数据说明](https://docs.ultralytics.com/datasets/detect/construction-ppe/) |
 
-来源清单记录原始文件和标注的哈希。真实图片保存在本地；需要准备头像时使用[裁剪与完整性核查工具](../head_crops.md)，本地目录见[数据目录说明](../../dataset/README.md)。
+v3 共 272 张头像，按来源分组划分为训练 201 张、验证 47 张、测试 24 张。防护镜覆盖眼部标为佩戴，普通眼镜、太阳镜或护目镜推至额头标为未佩戴，无法判断的样本排除。[头像处理工具](../head_crops.md) · [实验结果](../goggles_improvement_report.md)
