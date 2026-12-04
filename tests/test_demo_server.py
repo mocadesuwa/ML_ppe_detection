@@ -98,6 +98,43 @@ class DemoHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(content)["models"][0]["id"], "baseline")
 
+    def test_server_preview_rejects_busy_upload_before_reading_body(self):
+        started = threading.Event()
+        finish = threading.Event()
+
+        class Engine:
+            def predict(self, model_id, content):
+                started.set()
+                if not finish.wait(timeout=10):
+                    raise RuntimeError("Timed out waiting for test upload")
+                return {"model_id": model_id}
+
+        with make_server(Engine(), port=0, server_preview=True) as server:
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            first = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            other = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+            try:
+                first.request("POST", "/api/predict", body=b"first")
+                self.assertTrue(started.wait(timeout=5))
+                other.request("POST", "/api/predict", headers={"Content-Length": "128"})
+                with other.getresponse() as busy:
+                    self.assertEqual(busy.status, 503)
+                    self.assertIn("稍后", json.load(busy)["error"])
+                finish.set()
+                with first.getresponse() as response:
+                    self.assertEqual(response.status, 200)
+                    response.read()
+                other.request("POST", "/api/predict", body=b"retry")
+                with other.getresponse() as retry:
+                    self.assertEqual(retry.status, 200)
+            finally:
+                finish.set()
+                first.close()
+                other.close()
+                server.shutdown()
+                worker.join()
+
     def test_training_summary_separates_validation_from_historical_test(self):
         status, _, content = self.request("GET", "/training-summary.json")
         self.assertEqual(status, 200)

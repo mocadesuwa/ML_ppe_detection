@@ -80,6 +80,7 @@ Expand-Archive -LiteralPath $modelZip -DestinationPath results/classification
 
 ## 项目文档
 
+- [Ubuntu 服务器私有预览](docs/local_demo.md#ubuntu-server-2404-云端试部署) — 在自己的电脑通过 SSH 隧道使用云端 CPU 识别。
 - [本机启动器与接口](docs/local_demo.md) — 已配置 GPU 环境的快捷方式、本机 API 和 2 核 2 GB 部署可行性评估。
 - [训练配置](configs/README.md) · [数据来源与划分](docs/data_sources/README.md) — 复现实验所需的配置和样本记录。
 - [版本记录](CHANGELOG.md) — 各版本的主要变化。

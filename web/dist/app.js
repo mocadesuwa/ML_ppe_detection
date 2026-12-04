@@ -15,6 +15,7 @@
   let reading = false;
   let connecting = false;
   let metadataReady = false;
+  let serviceName = "识别服务";
   let connectionError = false;
   let maxUploadBytes = 8 * 1024 * 1024;
 
@@ -156,7 +157,7 @@
 
   function renderResult(result) {
     if (!["wearing_goggles", "not_wearing_goggles"].includes(result.label)) {
-      throw new Error("模型返回的类别不符合当前任务，请在启动器中重启服务。");
+      throw new Error("模型返回的类别不符合当前任务，请联系服务运行者。");
     }
     const wearing = result.label === "wearing_goggles";
     element("result-symbol").className = "result-symbol " + (wearing ? "positive" : "negative");
@@ -206,7 +207,7 @@
     element("result-state").textContent = "识别中";
     element("result-symbol").textContent = "…";
     element("result-title").textContent = "模型正在查看头像";
-    element("result-description").textContent = "首次识别需要加载模型，可能稍慢。请保留本机启动器。";
+    element("result-description").textContent = "首次识别需要加载模型，可能稍慢。请保持页面打开。";
     updateControls();
     let receivedResponse = false;
     try {
@@ -224,7 +225,7 @@
       if (current !== requestId) {
         return;
       }
-      setConnection(true, "本机服务已连接");
+      setConnection(true, serviceName + "已连接");
       if (!response.ok) {
         throw new Error(result.error || "识别失败，请稍后再试。");
       }
@@ -234,16 +235,16 @@
         clearResult();
         connectionError = !receivedResponse && error instanceof TypeError;
         const message = connectionError
-          ? "无法连接本机服务。请在启动器中确认服务已启动，再点“开始识别”重试。"
+          ? "无法连接识别服务。请确认服务已启动，再点“开始识别”重试。"
           : error instanceof SyntaxError
-            ? "服务返回内容无法读取，请在启动器中查看日志并重启服务。"
+            ? "服务返回内容无法读取，请重新连接后再试。"
             : error.message || "本次识别失败，请稍后再试。";
         showError(message);
         element("result-state").textContent = "未完成";
         element("result-title").textContent = "本次未完成识别";
         element("result-description").textContent = message;
         if (connectionError) {
-          setConnection(false, "本机服务连接中断");
+          setConnection(false, serviceName + "连接中断");
         }
       }
     } finally {
@@ -260,7 +261,7 @@
       return;
     }
     connecting = true;
-    element("connection").textContent = "正在连接本机服务";
+    element("connection").textContent = "正在连接识别服务";
     element("connection").className = "connection";
     updateControls();
     const timeoutController = new AbortController();
@@ -289,17 +290,21 @@
         cancelRequest();
         clearResult();
       }
+      serviceName = metadata.server_preview ? "服务器" : "本机服务";
+      element("processing-note").textContent = metadata.server_preview
+        ? "点击识别后，图片将上传至服务器，在内存中处理"
+        : "图片仅在本机处理";
       metadataReady = true;
       maxUploadBytes = metadata.max_upload_bytes || maxUploadBytes;
       updateModelNote();
-      setConnection(true, "本机服务已连接");
+      setConnection(true, serviceName + "已连接");
       if (connectionError) {
         clearResult();
         connectionError = false;
       }
     } catch {
-      setConnection(false, "本机服务未连接");
-      element("model-note").textContent = "请先在图形启动器中启动服务，再点“重新连接”。";
+      setConnection(false, serviceName + "未连接");
+      element("model-note").textContent = "请确认服务可用，再点“重新连接”。";
     } finally {
       clearTimeout(timeout);
       connecting = false;

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="在本机上传单人头像，查看护目镜佩戴判断、分类分数并下载结果。">
+    <meta name="description" content="上传单人头像，查看护目镜佩戴判断、分类分数并下载结果。">
     <title>护目镜识别工作台</title>
     <link rel="stylesheet" href="/style.css">
     <script src="/app.js" defer></script>
@@ -18,7 +18,7 @@
         <span>护目镜识别</span>
       </a>
       <div class="connection-tools od-cluster">
-        <span id="connection" class="connection" role="status">正在连接本机服务</span>
+        <span id="connection" class="connection" role="status">正在连接识别服务</span>
         <button id="reconnect" class="text-button" type="button" hidden>重新连接</button>
       </div>
     </header>
@@ -32,7 +32,7 @@
           <p class="lead">选择单人头部裁剪图，确保完整眼部清晰可见。</p>
         </div>
         <p class="privacy-note">
-          <span>图片仅在本机处理</span>
+          <span id="processing-note">点击“开始识别”时提交图片</span>
           <span>不会自动加入训练</span>
         </p>
       </section>

@@ -33,6 +33,27 @@ curl.exe -H "X-Model-Id: baseline" --data-binary "@head.jpg" http://127.0.0.1:87
 
 以 x86-64、2 vCPU、2 GB 内存、无 GPU 为目标，建议先用 CPU 单进程运行默认模型，保留系统内存给图片解码和 HTTPS 入口。Python 3.12 有与项目版本匹配的 Linux CPU 安装包。[PyTorch 2.11.0](https://download.pytorch.org/whl/cpu/torch/) · [torchvision 0.26.0](https://download.pytorch.org/whl/cpu/torchvision/)
 
-公开演示需要适配两处。服务只监听回环地址，且校验 Host 和 Origin，因此应通过 HTTPS 反向代理接入，并按实际域名校验同源请求。现有推理锁位于图片解码之后，多张大图同时到达时仍能同时占用内存；2 GB 实例建议在解码前一次只接纳一个识别请求。网页也应说明照片会发到服务器处理。
+在 Ubuntu 上通过 SSH 登录，按下面步骤在自己的账户下启动预览。每次只处理一个上传请求，其他识别请求会收到繁忙提示。模型仅监听服务器的回环地址。
 
-上线前在目标机完成一次冷启动、连续小图识别、单张上限图和两个同时上传的请求，确认返回结果或明确的繁忙提示，检查整机可用内存、是否触发 OOM 及服务能否继续响应。上述容量数字来自 Windows；目标云实例尚未实测。
+```bash
+sudo apt update
+sudo apt install -y git python3-venv curl unzip
+git clone https://github.com/mocadesuwa/ML_ppe_detection.git
+cd ML_ppe_detection
+python3 -m venv .venv
+.venv/bin/python -m pip install --no-cache-dir torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cpu
+.venv/bin/python -m pip install --no-cache-dir Pillow
+curl -fL --retry 2 -o goggles-model.zip https://github.com/mocadesuwa/ML_ppe_detection/releases/download/goggles-v2-control-model/goggles_v2_control-model.zip
+echo '6dc8b0376e0bed242c1ed9a2d208f53b66c5c0b4cb46b98a5dedfc4c6caa3265  goggles-model.zip' | sha256sum -c - && unzip -n goggles-model.zip -d results/classification
+.venv/bin/python -m src.serve_demo --server-preview --weights results/classification/goggles_v2_control/best.pt
+```
+
+首次启动完成后保持这个终端打开。在自己电脑另开一个终端，替换下面的用户名和服务器公网 IP，建立隧道。
+
+```text
+ssh -N -L 127.0.0.1:8765:127.0.0.1:8765 用户名@服务器公网IP
+```
+
+在自己电脑打开 `http://127.0.0.1:8765`，确认页面显示“服务器已连接”，再选择头像。图片在点击识别后传到服务器内存。安全组只需允许自己的 SSH 连接。结束演示时分别在隧道窗口和运行服务的终端按 Ctrl+C。
+
+目标机验收时测试冷启动、连续小图、单张上限图及同时上传两张图；检查繁忙后重试、整机可用内存及 OOM 记录。上述容量数字来自 Windows，阿里云实机表现待测。
