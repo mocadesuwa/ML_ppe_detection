@@ -6,7 +6,7 @@
 
 在自己的电脑上打开浏览器，拖入一张单人头像，查看护目镜佩戴状态、两类分数，并按需下载判断结果。图片在本机内存中处理。项目提供训练好的模型，普通 Windows 电脑使用 CPU 即可运行。
 
-**[快速开始](#快速开始)** · [启动识别](#启动识别) · [常见问题](#常见问题) · [模型发布页](https://github.com/mocadesuwa/ML_ppe_detection/releases/tag/goggles-v2-control-model)
+**[快速开始](#快速开始)** · [启动识别](#启动识别) · [模型是怎样训练的](#模型是怎样训练的) · [常见问题](#常见问题) · [模型发布页](https://github.com/mocadesuwa/ML_ppe_detection/releases/tag/goggles-v2-control-model)
 
 ## 快速开始
 
@@ -68,6 +68,14 @@ Expand-Archive -LiteralPath $modelZip -DestinationPath results/classification
 防护镜正确覆盖双眼属于“佩戴”。普通眼镜、太阳镜或推到额头上的护目镜均属于“未佩戴”。模型只给出两种判断，照片模糊时也可能给出高分。
 
 在 24 张保留头像中，模型判断正确 19 张；6 张实际佩戴的头像中识别出 3 张。分类分数表示模型对两类的相对倾向。课程演示之外，实验室安全检查仍需人工确认。[实验结果](docs/goggles_improvement_report.md)
+
+## 模型是怎样训练的
+
+网页使用的 `goggles_v2_control` 模型来自一次护目镜二分类训练。**核心训练代码是 `train_classification.py` 中的 `start()` 函数**，负责加载预训练模型、更新参数、逐轮验证和保存权重。[查看训练代码](src/training/train_classification.py) · [查看本次训练配置](configs/goggles_classification_v2_control.yaml)
+
+1. **准备头像。** 将已复核的单人头像按来源分组划分，201 张用于训练，47 张用于验证，另留 24 张用于最后测试。读取头像时，预处理代码保留宽高比，将图片填充到 224 × 224 像素，再做归一化。[数据集导出代码](src/data/classification_data.py) · [图像预处理代码](src/model/preprocessing.py)
+2. **学习佩戴状态。** 训练程序加载预训练的 MobileNetV3 Small，固定负责提取图像特征的部分，只更新区分“佩戴”和“未佩戴”的分类头。训练时按类别频次给损失加权，让数量较少的佩戴样本获得更高权重。[训练预检](src/training/preflight_classification.py) · [训练实现](src/training/train_classification.py)
+3. **选出网页使用的权重。** 每轮训练后，在验证集上分别计算两类的 F1 并取平均值（macro-F1）。本次第 3 轮取得最佳值 0.8494，对应权重保存为 `results/classification/goggles_v2_control/best.pt`。训练结束后，程序重新加载该文件核对预测结果，并将最佳轮次、指标和权重哈希写入同目录的 `experiment.json`。[实验对照与选模结果](docs/goggles_improvement_report.md)
 
 ## 常见问题
 
