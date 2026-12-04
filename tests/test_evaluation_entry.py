@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from src.common import dataset_config, dataset_fingerprint, sha256, write_json
-from src.evaluate import main as evaluate_main
+from src.training.evaluate import main as evaluate_main
 
 
 class EvaluationTests(unittest.TestCase):
@@ -55,7 +55,7 @@ class EvaluationTests(unittest.TestCase):
     def invoke(self, extra=(), backend=True):
         self.stdout, self.stderr = io.StringIO(), io.StringIO()
         argv = ["evaluate", "--weights", str(self.weights), "--data", str(self.data_path), "--device", "cpu", *extra]
-        with patch("sys.argv", argv), patch("src.common.ROOT", self.root), patch.dict("sys.modules", {"ultralytics": self.backend if backend else None}), patch("src.evaluate.local_caches", self.caches), patch("src.evaluate.select_device", self.device), contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(self.stderr):
+        with patch("sys.argv", argv), patch("src.common.ROOT", self.root), patch.dict("sys.modules", {"ultralytics": self.backend if backend else None}), patch("src.training.evaluate.local_caches", self.caches), patch("src.training.evaluate.select_device", self.device), contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(self.stderr):
             evaluate_main()
 
     def rejected(self, extra=(), message=None, before_model=True):
@@ -87,7 +87,7 @@ class EvaluationTests(unittest.TestCase):
     def test_invalid_sizes_and_batches_fail_before_data_or_model(self):
         for field in ("--imgsz", "--batch"):
             for value in ("0", "-1", "1.5", "true"):
-                with self.subTest(field=field, value=value), patch("src.evaluate.validate", side_effect=AssertionError("Invalid parameter read dataset")):
+                with self.subTest(field=field, value=value), patch("src.training.evaluate.validate", side_effect=AssertionError("Invalid parameter read dataset")):
                     self.rejected([field, value], field.lstrip("-"))
 
     def test_invalid_names_and_devices_fail_before_model(self):

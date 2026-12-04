@@ -6,13 +6,13 @@ from pathlib import Path
 
 from PIL import Image
 
-from src.check_head_crops import inspect_crops
-from src.classification_data import export_dataset, inspect_dataset
+from src.data.check_head_crops import inspect_crops
+from src.data.classification_data import export_dataset, inspect_dataset
 from src.common import write_json
-from src.prepare_head_crops import build_plan, prepare
-from src.split_head_crops import build_split
-from scripts.preflight_classification import run as run_preflight, validate_runtime_plan
-from src.train_classification import training_plan, start as start_training
+from src.data.prepare_head_crops import build_plan, prepare
+from src.data.split_head_crops import build_split
+from src.training.preflight_classification import run as run_preflight, validate_runtime_plan
+from src.training.train_classification import training_plan, start as start_training
 
 
 class ClassificationDataTests(unittest.TestCase):

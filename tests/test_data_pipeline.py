@@ -8,10 +8,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from src.check_dataset import read_labels, validate
+from src.data.check_dataset import read_labels, validate
 from src.common import dataset_config, dataset_fingerprint, require_review, write_json
-from src.import_data import extract_archive
-from src.prepare_dataset import convert_box, group_samples, main as prepare_main, split_groups
+from src.data.import_data import extract_archive
+from src.data.prepare_dataset import convert_box, group_samples, main as prepare_main, split_groups
 
 
 class BoxTests(unittest.TestCase):
@@ -165,7 +165,7 @@ class PipelineTests(unittest.TestCase):
                 (raw / f"sample_{i}.xml").write_text(f"<annotation><filename>sample_{i}.png</filename><size><width>16</width><height>16</height></size><object><name>{names[i % 3]}</name><bndbox><xmin>1</xmin><ymin>1</ymin><xmax>15</xmax><ymax>15</ymax></bndbox></object></annotation>", encoding="utf-8")
             config_path = root / "prepare.yaml"
             config_path.write_text(yaml.safe_dump({"raw": str(raw), "output": str(output), "seed": 42, "ratios": [0.7, 0.2, 0.1], "coordinates": "zero_based_continuous", "near_duplicate_distance": 0, "classes": {name: index for index, name in enumerate(names)}}), encoding="utf-8")
-            with patch("sys.argv", ["prepare_dataset", "--config", str(config_path)]), patch("src.prepare_dataset.write_json") as write:
+            with patch("sys.argv", ["prepare_dataset", "--config", str(config_path)]), patch("src.data.prepare_dataset.write_json") as write:
                 # Keep source-check output in the temporary test directory.
                 write.side_effect = lambda path, value: write_json(root / "source_check.json" if path.name == "source_check.json" else path, value)
                 prepare_main()
@@ -363,7 +363,7 @@ class PipelineTests(unittest.TestCase):
                         raise error
                     return original_rename(path, target)
 
-                with patch.object(Path, "rename", move), patch("src.import_data.time.sleep") as sleep:
+                with patch.object(Path, "rename", move), patch("src.data.import_data.time.sleep") as sleep:
                     if permanent:
                         with self.assertRaises(PermissionError):
                             extract_archive(archive, destination)

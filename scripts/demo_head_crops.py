@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.common import config_path, project_path, write_json
-from src.prepare_head_crops import build_plan, prepare
+from src.data.prepare_head_crops import build_plan, prepare
 
 
 def main() -> None:

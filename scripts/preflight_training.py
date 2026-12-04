@@ -6,10 +6,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src.check_dataset import validate
+from src.data.check_dataset import validate
 from src.common import load_yaml, local_caches, project_path, require_review, select_device, sha256, utc_now, write_json
 from src.environment import inspect_environment
-from src.train import build_plan
+from src.training.train import build_plan
 
 
 def run(args) -> dict:

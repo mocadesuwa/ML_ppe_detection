@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from src.common import sha256, write_json
-from src.prepare_head_crops import build_plan, main, prepare
+from src.data.prepare_head_crops import build_plan, main, prepare
 
 
 class HeadCropTests(unittest.TestCase):

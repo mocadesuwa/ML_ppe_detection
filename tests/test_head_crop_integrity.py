@@ -8,9 +8,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from src import check_head_crops, split_head_crops
+from src.data import check_head_crops, split_head_crops
 from src.common import publish_path, sha256, write_json
-from src.prepare_head_crops import build_plan, prepare
+from src.data.prepare_head_crops import build_plan, prepare
 
 
 class CropIntegrityTests(unittest.TestCase):
@@ -155,7 +155,7 @@ class CropIntegrityTests(unittest.TestCase):
             path = self.output / "images/head_0_0.png"
             path.write_bytes(path.read_bytes() + b"changed")
 
-        with patch("src.check_head_crops.require_unchanged_inputs", side_effect=mutate), self.assertRaisesRegex(ValueError, "changed during"):
+        with patch("src.data.check_head_crops.require_unchanged_inputs", side_effect=mutate), self.assertRaisesRegex(ValueError, "changed during"):
             check_head_crops.inspect_crops(self.output)
 
     def test_grouped_splits_are_reproducible_complete_and_label_balanced(self):
@@ -251,7 +251,7 @@ class CropIntegrityTests(unittest.TestCase):
     def test_failed_write_and_changed_inputs_do_not_publish_split(self):
         self.prepare()
         plan = self.plan()
-        with patch("src.split_head_crops.write_json", side_effect=OSError("Synthetic write failure")), self.assertRaises(OSError):
+        with patch("src.data.split_head_crops.write_json", side_effect=OSError("Synthetic write failure")), self.assertRaises(OSError):
             split_head_crops.publish_split(plan, self.split_output)
         self.assertEqual(list(self.root.glob(".head-crops-*")), [])
         real_write = split_head_crops.write_json
@@ -261,7 +261,7 @@ class CropIntegrityTests(unittest.TestCase):
             ledger = self.output / "crops_manifest.json"
             ledger.write_bytes(ledger.read_bytes() + b"\n")
 
-        with patch("src.split_head_crops.write_json", side_effect=mutate), self.assertRaisesRegex(ValueError, "changed during"):
+        with patch("src.data.split_head_crops.write_json", side_effect=mutate), self.assertRaisesRegex(ValueError, "changed during"):
             split_head_crops.publish_split(plan, self.split_output)
         self.assertFalse(self.split_output.exists())
         self.assertEqual(list(self.root.glob(".head-crops-*")), [])

@@ -10,7 +10,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from src.serve_demo import DemoApplication, MAX_UPLOAD_BYTES, decode_image, make_server
+from src.backend.serve_demo import DemoApplication, make_server
+from src.inference.image_classifier import MAX_UPLOAD_BYTES, decode_image
 
 
 def png_bytes(size=(40, 50)):
@@ -43,9 +44,9 @@ class ImageDecodeTests(unittest.TestCase):
     def test_dimensions_and_upload_size_are_bounded(self):
         with self.assertRaises(ValueError):
             decode_image(png_bytes((15, 30)))
-        with patch("src.serve_demo.MAX_IMAGE_PIXELS", 1000), self.assertRaises(ValueError):
+        with patch("src.inference.image_classifier.MAX_IMAGE_PIXELS", 1000), self.assertRaises(ValueError):
             decode_image(png_bytes())
-        with patch("src.serve_demo.MAX_UPLOAD_BYTES", 16), self.assertRaises(ValueError):
+        with patch("src.inference.image_classifier.MAX_UPLOAD_BYTES", 16), self.assertRaises(ValueError):
             decode_image(png_bytes())
 
 

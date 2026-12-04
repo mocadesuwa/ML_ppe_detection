@@ -11,10 +11,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from src.check_dataset import validate
+from src.data.check_dataset import validate
 from src.common import dataset_config, dataset_fingerprint, require_review, write_json
-from src.prepare_dataset import main as prepare_main
-from src.review_dataset import main as review_main
+from src.data.prepare_dataset import main as prepare_main
+from src.data.review_dataset import main as review_main
 
 
 class IntegrityTests(unittest.TestCase):
@@ -43,7 +43,7 @@ class IntegrityTests(unittest.TestCase):
         self.data_path.write_text(yaml.safe_dump(self.data_config), encoding="utf-8")
 
     def prepare(self):
-        with patch("sys.argv", ["prepare_dataset", "--config", str(self.prepare_path)]), patch("src.prepare_dataset.write_json") as write, contextlib.redirect_stdout(io.StringIO()):
+        with patch("sys.argv", ["prepare_dataset", "--config", str(self.prepare_path)]), patch("src.data.prepare_dataset.write_json") as write, contextlib.redirect_stdout(io.StringIO()):
             write.side_effect = lambda path, value: write_json(self.root / "source_check.json" if path.name == "source_check.json" else path, value)
             prepare_main()
         return dataset_config(self.data_path)

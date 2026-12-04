@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from src.common import sha256, write_json
-from src.predict import main as predict_main
+from src.inference.predict import main as predict_main
 
 
 class FakeTensor:
@@ -59,7 +59,7 @@ class PredictionTests(unittest.TestCase):
     def invoke(self, extra=(), backend=True):
         self.stdout, self.stderr = io.StringIO(), io.StringIO()
         argv = ["predict", "--source", str(self.source), "--weights", str(self.weights), "--device", "cpu", *extra]
-        with patch("sys.argv", argv), patch("src.common.ROOT", self.root), patch.dict("sys.modules", {"ultralytics": self.backend if backend else None}), patch("src.predict.local_caches", self.caches), patch("src.predict.select_device", self.device), contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(self.stderr):
+        with patch("sys.argv", argv), patch("src.common.ROOT", self.root), patch.dict("sys.modules", {"ultralytics": self.backend if backend else None}), patch("src.inference.predict.local_caches", self.caches), patch("src.inference.predict.select_device", self.device), contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(self.stderr):
             predict_main()
 
     def rejected(self, extra=(), message=None, before_model=True):
@@ -354,7 +354,7 @@ class PredictionTests(unittest.TestCase):
                 raise OSError("Synthetic completion record failure")
             return write_json(path, record)
 
-        with patch("src.predict.write_json", side_effect=failing_completion):
+        with patch("src.inference.predict.write_json", side_effect=failing_completion):
             self.failed("record_error", message="completion record failure")
 
     def test_failed_completion_and_blocked_rollback_report_unconfirmed_file(self):
@@ -370,7 +370,7 @@ class PredictionTests(unittest.TestCase):
                 raise OSError("Synthetic completion record failure")
             return write_json(path, record)
 
-        with patch.object(Path, "replace", blocked_rollback), patch("src.predict.write_json", side_effect=failing_completion), self.assertRaises(SystemExit) as error:
+        with patch.object(Path, "replace", blocked_rollback), patch("src.inference.predict.write_json", side_effect=failing_completion), self.assertRaises(SystemExit) as error:
             self.invoke(["--name", "blocked_rollback"])
         self.assertEqual(error.exception.code, 2)
         record = self.record("blocked_rollback")

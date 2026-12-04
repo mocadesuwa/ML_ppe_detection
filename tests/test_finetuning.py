@@ -5,10 +5,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from src.classification_model import completed_training_record, feature_blocks_to_train
+from src.model.classification_model import completed_training_record, feature_blocks_to_train
 from src.common import sha256, write_json
-from src.train_classification import require_preflight, training_plan
-from scripts.preflight_classification import validate_runtime_plan
+from src.training.train_classification import require_preflight, training_plan
+from src.training.preflight_classification import validate_runtime_plan
 
 
 class FeatureScopeTests(unittest.TestCase):
@@ -90,12 +90,12 @@ class FineTuningRecordTests(unittest.TestCase):
                 "name": "fixture_tail", "project": "results", "preflight": "preflight.json",
                 "classes": ["class_0", "class_1"]}
         checked = {"counts": {"train": {"class_0": 3, "class_1": 2}}}
-        with patch("src.train_classification.validate_runtime_plan", return_value=(plan, checked)):
+        with patch("src.training.train_classification.validate_runtime_plan", return_value=(plan, checked)):
             self.assertEqual(training_plan(config)[0]["backbone_lr"], .00003)
         for key, value in (("backbone_lr", 0), ("backbone_lr", float("nan")),
                            ("backbone_lr", .001), ("max_grad_norm", True), ("max_grad_norm", -1)):
             changed = dict(plan, **{key: value})
-            with self.subTest(key=key, value=value), patch("src.train_classification.validate_runtime_plan", return_value=(changed, checked)), self.assertRaises(ValueError):
+            with self.subTest(key=key, value=value), patch("src.training.train_classification.validate_runtime_plan", return_value=(changed, checked)), self.assertRaises(ValueError):
                 training_plan(config)
 
     def test_preflight_binds_initializer_record_and_tail_scope(self):
@@ -139,7 +139,7 @@ class FineTuningRecordTests(unittest.TestCase):
         import yaml
         config, plan = self.runtime_plan()
         checked = {"dataset_fingerprint": "f", "classes": ["class_0", "class_1"]}
-        with patch("scripts.preflight_classification.inspect_dataset", return_value=checked):
+        with patch("src.training.preflight_classification.inspect_dataset", return_value=checked):
             self.assertEqual(validate_runtime_plan(config)[0]["init_checkpoint_sha256"], sha256(self.weights))
             for key, value in (("init_checkpoint_sha256", "wrong"), ("init_checkpoint", "")):
                 config.write_text(yaml.safe_dump(dict(plan, **{key: value})), encoding="utf-8")
@@ -156,7 +156,7 @@ class FineTuningRecordTests(unittest.TestCase):
         config, plan = self.runtime_plan()
         plan.update(freeze_backbone=True, train_last_blocks=0)
         config.write_text(yaml.safe_dump(plan), encoding="utf-8")
-        with patch("scripts.preflight_classification.inspect_dataset", return_value={"dataset_fingerprint": "f", "classes": plan["classes"]}), self.assertRaisesRegex(ValueError, "require train_last_blocks"):
+        with patch("src.training.preflight_classification.inspect_dataset", return_value={"dataset_fingerprint": "f", "classes": plan["classes"]}), self.assertRaisesRegex(ValueError, "require train_last_blocks"):
             validate_runtime_plan(config)
 
 

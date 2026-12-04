@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from src.source_review import inspect, main, snapshot
+from src.data.source_review import inspect, main, snapshot
 
 
 class SourceReviewTests(unittest.TestCase):

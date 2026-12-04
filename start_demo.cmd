@@ -7,8 +7,8 @@ if not exist ".venv\Scripts\python.exe" (
   exit /b 1
 )
 if exist "results\classification\goggles_v4_tail4\best.pt" (
-  ".venv\Scripts\python.exe" -X utf8 -m src.serve_demo --weights results/classification/goggles_v2_control/best.pt --candidate results/classification/goggles_v4_tail4/best.pt --open-browser
+  ".venv\Scripts\python.exe" -X utf8 -m src.backend.serve_demo --weights results/classification/goggles_v2_control/best.pt --candidate results/classification/goggles_v4_tail4/best.pt --open-browser
 ) else (
-  ".venv\Scripts\python.exe" -X utf8 -m src.serve_demo --weights results/classification/goggles_v2_control/best.pt --open-browser
+  ".venv\Scripts\python.exe" -X utf8 -m src.backend.serve_demo --weights results/classification/goggles_v2_control/best.pt --open-browser
 )
 if errorlevel 1 pause

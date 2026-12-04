@@ -52,7 +52,7 @@ Expand-Archive -LiteralPath $modelZip -DestinationPath results/classification
 在项目文件夹的 PowerShell 中执行下面的命令。服务运行期间请保持窗口打开。
 
 ```powershell
-.\.venv\Scripts\python.exe -m src.serve_demo --weights results/classification/goggles_v2_control/best.pt --device cpu --open-browser
+.\.venv\Scripts\python.exe -m src.backend.serve_demo --weights results/classification/goggles_v2_control/best.pt --device cpu --open-browser
 ```
 
 浏览器打开后，右上方会显示 **本机服务已连接**。
@@ -77,6 +77,19 @@ Expand-Archive -LiteralPath $modelZip -DestinationPath results/classification
 | 提示缺少模型或 `experiment.json` | 回到第 3 步，检查最后一行是否为 `True`。手动解压时，`best.pt` 和 `experiment.json` 应直接位于 `results/classification/goggles_v2_control/`。 |
 | 浏览器没有自动打开 | 保持启动服务的 PowerShell 窗口运行，在浏览器地址栏输入 `http://127.0.0.1:8765`。若刚关闭过窗口，请先重新启动服务。 |
 | 图片选了却无法识别 | 试用一张静态 JPG 或 PNG。也支持 BMP 和 WebP；单张最多 8 MiB，宽高各至少 16 像素，总像素最多 1600 万。 |
+
+## 代码分区
+
+| 目录 | 职责 |
+| --- | --- |
+| `web/dist/` | 浏览器端的上传、结果展示和实验图表。HTML、CSS、JS 可直接编辑，无需打包。 |
+| `src/backend/` | 提供静态文件和 HTTP 接口，处理请求限制、模型选择与响应。 |
+| `src/inference/` | 单图解码与预测、设备选择、已登记头像匹配，以及命令行批量预测。 |
+| `src/model/` | 推理和训练共用的分类器检查点约定、模型加载与图像预处理。 |
+| `src/training/` | 训练预检、训练计划、参数更新、验证与离线评估。 |
+| `src/data/` | 原始数据导入、头像裁剪、复核、划分及冻结数据集导出。 |
+
+页面通过 `POST /api/predict` 调用后端，后端把图片字节交给 `src/inference/image_classifier.py`。调整模型输入尺寸或归一化时，共用实现位于 `src/model/preprocessing.py`。离线训练从 `python -m src.training.train_classification` 进入，实际训练仍需显式传入 `--start`。原有的 `python -m src.serve_demo` 等命令可继续使用。
 
 ## 项目文档
 

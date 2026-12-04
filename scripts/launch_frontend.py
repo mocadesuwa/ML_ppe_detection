@@ -37,7 +37,7 @@ def service_command() -> list[str]:
         if not path.is_file():
             raise FileNotFoundError(f"找不到{description}：\n{path}")
     command = [
-        str(interpreter), "-X", "utf8", "-u", "-m", "src.serve_demo",
+        str(interpreter), "-X", "utf8", "-u", "-m", "src.backend.serve_demo",
         "--weights", str(weights), "--device", "0", "--port", "8765",
     ]
     candidate = ROOT / "results/classification/goggles_v4_tail4/best.pt"

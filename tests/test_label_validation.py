@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from src.check_dataset import read_labels
-from src.prepare_dataset import convert_box
+from src.data.check_dataset import read_labels
+from src.data.prepare_dataset import convert_box
 
 
 class LabelTests(unittest.TestCase):

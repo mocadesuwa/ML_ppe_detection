@@ -8,12 +8,12 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from src.classification_model import (MODEL, PREPROCESSING, classification_metrics, completed_training_record,
+from src.model.classification_model import (MODEL, PREPROCESSING, classification_metrics, completed_training_record,
                                       prediction_row, validate_checkpoint_metadata)
 from src.common import sha256, write_json
-from src.evaluate_classification import build_plan, independent_benchmark
-from src.predict_classification import run as predict
-from src.train_classification import source_group_sampling_weights, weighted_loss_totals
+from src.training.evaluate_classification import build_plan, independent_benchmark
+from src.inference.predict_classification import run as predict
+from src.training.train_classification import source_group_sampling_weights, weighted_loss_totals
 
 
 class ClassificationMetricsTests(unittest.TestCase):
@@ -134,7 +134,7 @@ class ClassificationProvenanceTests(unittest.TestCase):
                        "config_sha256": sha256(self.config), "dataset_fingerprint": "f" * 64,
                        "parameters": {"classes": ["class_0", "class_1"]}}
         self.save_record()
-        self.mock_plan = patch("src.evaluate_classification.training_plan", return_value=(
+        self.mock_plan = patch("src.training.evaluate_classification.training_plan", return_value=(
             {"data": str(self.root / "data")}, {"dataset_fingerprint": "f" * 64}))
         self.mock_plan.start()
         self.addCleanup(self.mock_plan.stop)
@@ -204,9 +204,9 @@ class ClassificationProvenanceTests(unittest.TestCase):
         historical = old_marker.read_bytes()
         self.record["parameters"]["data"] = str(self.root / "old_data")
         self.save_record()
-        with patch("src.evaluate_classification.training_plan", return_value=(
+        with patch("src.training.evaluate_classification.training_plan", return_value=(
                 {"data": str(self.root / "new_data")}, {"dataset_fingerprint": "e" * 64})), \
-             patch("src.evaluate_classification.independent_benchmark", return_value={
+             patch("src.training.evaluate_classification.independent_benchmark", return_value={
                  "reference_dataset_fingerprint": "f" * 64, "known_overlap_count": 0}) as independent:
             plan, _ = build_plan(self.config, self.weights, "test", True, "fixture_workflow", benchmark=True)
             self.assertEqual(Path(plan["marker"]).name, "benchmark_" + "e" * 64 + ".json")
@@ -220,7 +220,7 @@ class ClassificationProvenanceTests(unittest.TestCase):
     def test_smoke_rejected_before_external_benchmark_inspection(self):
         self.record["mode"] = "smoke"
         self.save_record()
-        with patch("src.evaluate_classification.independent_benchmark") as independent:
+        with patch("src.training.evaluate_classification.independent_benchmark") as independent:
             with self.assertRaisesRegex(ValueError, "not a smoke"):
                 build_plan(self.config, self.weights, "test", True, "fixture_workflow", benchmark=True)
             independent.assert_not_called()
@@ -229,7 +229,7 @@ class ClassificationProvenanceTests(unittest.TestCase):
         source = self.root / "animated.webp"
         Image.new("RGB", (8, 8), "red").save(source, save_all=True,
             append_images=[Image.new("RGB", (8, 8), "blue")], duration=100, loop=0)
-        with patch("src.predict_classification.load_classifier") as load:
+        with patch("src.inference.predict_classification.load_classifier") as load:
             with self.assertRaisesRegex(ValueError, "static"):
                 predict(self.weights, source, "fixture_invalid")
             load.assert_not_called()
@@ -252,7 +252,7 @@ class IndependentBenchmarkTests(unittest.TestCase):
         write_json(self.old / "manifest.json", self.old_manifest)
         write_json(self.old / "crops_manifest.json", {"crops": [dict(row, source_sha256="raw_" + row["id"]) for row in self.old_rows]})
         write_json(self.new / "crops_manifest.json", {"crops": [dict(self.new_row, source_sha256="raw_new")]})
-        self.mock = patch("src.evaluate_classification.inspect_dataset", return_value={"dataset_fingerprint": "f" * 64})
+        self.mock = patch("src.training.evaluate_classification.inspect_dataset", return_value={"dataset_fingerprint": "f" * 64})
         self.mock.start(); self.addCleanup(self.mock.stop)
 
     def check(self):

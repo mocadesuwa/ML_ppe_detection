@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.common import IMAGE_SUFFIXES, sha256, write_json
-from src.prepare_dataset import difference_hash
+from src.data.prepare_dataset import difference_hash
 
 
 def candidates(raw: Path, output: Path, dhash_distance: int = 8, phash_distance: int = 10) -> dict:

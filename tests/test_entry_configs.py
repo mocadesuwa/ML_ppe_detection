@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from src.common import dataset_config, load_yaml, run_directory, select_device
-from src.train import build_plan, main as train_main
+from src.training.train import build_plan, main as train_main
 
 
 class EntryConfigTests(unittest.TestCase):
@@ -179,7 +179,7 @@ class EntryConfigTests(unittest.TestCase):
             argv = ["train", "--config", str(self.plan_path), "--dry-run", "--device", "cpu"]
             if smoke:
                 argv.append("--smoke")
-            with patch("sys.argv", argv), patch("builtins.__import__", side_effect=without_model), patch("src.train.validate", side_effect=AssertionError("Dry run read dataset contents")), patch("src.train.local_caches", side_effect=AssertionError("Dry run created caches")), contextlib.redirect_stdout(output):
+            with patch("sys.argv", argv), patch("builtins.__import__", side_effect=without_model), patch("src.training.train.validate", side_effect=AssertionError("Dry run read dataset contents")), patch("src.training.train.local_caches", side_effect=AssertionError("Dry run created caches")), contextlib.redirect_stdout(output):
                 train_main()
             plan = json.loads(output.getvalue())
             self.assertEqual(plan["mode"], "smoke" if smoke else "baseline")
@@ -192,7 +192,7 @@ class EntryConfigTests(unittest.TestCase):
         cases = (["--config", str(self.root / "missing.yaml")], ["--config", str(self.plan_path), "--epochs", "0"], ["--config", str(self.plan_path), "--batch", "0"], ["--config", str(self.plan_path), "--name", "../bad"], ["--config", str(self.plan_path), "--device", "cuda:0"])
         for extra in cases:
             stderr = io.StringIO()
-            with self.subTest(extra=extra), patch("sys.argv", ["train", *extra]), patch("src.train.validate", side_effect=AssertionError("Invalid plan reached dataset validation")), contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as error:
+            with self.subTest(extra=extra), patch("sys.argv", ["train", *extra]), patch("src.training.train.validate", side_effect=AssertionError("Invalid plan reached dataset validation")), contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as error:
                 train_main()
             self.assertEqual(error.exception.code, 2)
             self.assertIn("error:", stderr.getvalue())
@@ -201,7 +201,7 @@ class EntryConfigTests(unittest.TestCase):
 
     def test_train_cli_help_does_not_read_config(self):
         stdout = io.StringIO()
-        with patch("sys.argv", ["train", "--help"]), patch("src.train.build_plan", side_effect=AssertionError("Help read configuration")), contextlib.redirect_stdout(stdout), self.assertRaises(SystemExit) as error:
+        with patch("sys.argv", ["train", "--help"]), patch("src.training.train.build_plan", side_effect=AssertionError("Help read configuration")), contextlib.redirect_stdout(stdout), self.assertRaises(SystemExit) as error:
             train_main()
         self.assertEqual(error.exception.code, 0)
         self.assertIn("--dry-run", stdout.getvalue())
