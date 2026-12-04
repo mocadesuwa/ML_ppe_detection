@@ -78,12 +78,8 @@ Expand-Archive -LiteralPath $modelZip -DestinationPath results/classification
 | 浏览器没有自动打开 | 保持启动服务的 PowerShell 窗口运行，在浏览器地址栏输入 `http://127.0.0.1:8765`。若刚关闭过窗口，请先重新启动服务。 |
 | 图片选了却无法识别 | 试用一张静态 JPG 或 PNG。也支持 BMP 和 WebP；单张最多 8 MiB，宽高各至少 16 像素，总像素最多 1600 万。 |
 
-## 开发计划
-
-**Windows 一键启动（待开发）**：计划提供一个可双击的入口，首次启动时引导用户补齐 Python、依赖和模型，随后用 CPU 打开网页；再次启动时复用已有环境。验收目标是让新用户从解压到完成第一次识别，全程无需输入命令。
-
 ## 项目文档
 
-- [本机启动器与接口](docs/local_demo.md) — 已配置 GPU 环境的快捷方式、本机 API 和 CPU 资源占用。
+- [本机启动器与接口](docs/local_demo.md) — 已配置 GPU 环境的快捷方式、本机 API 和 2 核 2 GB 部署可行性评估。
 - [训练配置](configs/README.md) · [数据来源与划分](docs/data_sources/README.md) — 复现实验所需的配置和样本记录。
 - [版本记录](CHANGELOG.md) — 各版本的主要变化。
