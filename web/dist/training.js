@@ -24,8 +24,8 @@
     const run = summary.experiments.find((item) => item.id === element("curve-run").value);
     const loss = element("curve-metric").value === "loss";
     const series = loss
-      ? [["train_loss", "训练损失", "#1d7a68"], ["val_loss", "验证损失", "#c38e68"]]
-      : [["val_macro_f1", "验证 macro-F1", "#1d7a68"]];
+      ? [["train_loss", "训练损失", "#6911d4"], ["val_loss", "验证损失", "#00a493"]]
+      : [["val_macro_f1", "验证 macro-F1", "#6911d4"]];
     const maximum = loss
       ? Math.max(...run.history.flatMap((row) => [row.train_loss, row.val_loss])) * 1.1
       : 1;
@@ -39,7 +39,7 @@
     for (let tick = 0; tick <= 4; tick++) {
       const value = maximum * tick / 4;
       chart.append(svgElement("line", {
-        x1: 48, x2: width - 20, y1: y(value), y2: y(value), stroke: "#e5ece7",
+        x1: 48, x2: width - 20, y1: y(value), y2: y(value), stroke: "#eef0f2",
       }));
       chart.append(svgElement("text", {
         x: 37, y: y(value) + 4, "text-anchor": "end", class: "chart-label",
@@ -67,7 +67,7 @@
       x: width / 2, y: 236, "text-anchor": "middle", class: "chart-label",
     }, "训练轮次 / epoch"));
     element("curve-caption").textContent = loss
-      ? "绿色：训练损失；棕色：验证损失。增强与类别加权会影响损失，不能单独用它代表识别正确率。"
+      ? "紫色：训练损失；青色：验证损失。增强与类别加权会影响损失，不能单独用它代表识别正确率。"
       : `共${run.history.length}轮、${run.updates}次参数更新；第${run.best_epoch}轮验证macro-F1最佳，为${run.validation.macro_f1.toFixed(4)}。`;
   }
 

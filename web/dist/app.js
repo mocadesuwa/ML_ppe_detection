@@ -37,8 +37,13 @@
     element("reconnect").hidden = online;
   }
 
+  function setResultState(state) {
+    element("result-zone").dataset.state = state;
+  }
+
   function clearResult() {
     element("error").hidden = true;
+    setResultState(file ? "ready" : "empty");
     element("result-symbol").className = "result-symbol";
     element("result-symbol").textContent = "—";
     element("result-state").textContent = file ? "图片就绪" : "等待图片";
@@ -160,6 +165,7 @@
       throw new Error("模型返回的类别不符合当前任务，请联系服务运行者。");
     }
     const wearing = result.label === "wearing_goggles";
+    setResultState(wearing ? "positive" : "negative");
     element("result-symbol").className = "result-symbol " + (wearing ? "positive" : "negative");
     element("result-symbol").textContent = wearing ? "✓" : "!";
     element("result-state").textContent = "识别完成";
@@ -204,6 +210,7 @@
     busy = true;
     connectionError = false;
     clearResult();
+    setResultState("busy");
     element("result-state").textContent = "识别中";
     element("result-symbol").textContent = "…";
     element("result-title").textContent = "模型正在查看头像";
@@ -240,6 +247,7 @@
             ? "服务返回内容无法读取，请重新连接后再试。"
             : error.message || "本次识别失败，请稍后再试。";
         showError(message);
+        setResultState("error");
         element("result-state").textContent = "未完成";
         element("result-title").textContent = "本次未完成识别";
         element("result-description").textContent = message;

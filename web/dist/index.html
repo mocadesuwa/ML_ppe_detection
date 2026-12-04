@@ -10,48 +10,177 @@
     <script src="/training.js" defer></script>
   </head>
   <body>
+    <a class="skip-link" href="#try-image">跳到识别工作区</a>
+
     <header class="topbar">
-      <a class="brand od-row" href="#overview" aria-label="护目镜识别工作台首页">
-        <svg class="brand-mark" width="40" height="32" viewBox="0 0 40 32" fill="none" aria-hidden="true">
-          <path d="M3 11h10c3 0 4 2 4 4l-1 6c-.5 3-3 5-6 5H8c-3 0-5-2-5-5V11Zm34 0H27c-3 0-4 2-4 4l1 6c.5 3 3 5 6 5h2c3 0 5-2 5-5V11ZM17 16h6M3 12 1 8m36 4 2-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-        <span>护目镜识别</span>
-      </a>
-      <div class="connection-tools od-cluster">
-        <span id="connection" class="connection" role="status">正在连接识别服务</span>
-        <button id="reconnect" class="text-button" type="button" hidden>重新连接</button>
+      <div class="topbar__inner">
+        <a class="brand" href="#overview" aria-label="护目镜识别工作台首页">
+          <span class="brand__mark" aria-hidden="true">
+            <svg viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 6h9.5c2.2 0 3.4 1.3 3.4 3.4v3.9c0 2.7-2 4.6-4.6 4.6H6.6C4 17.9 2 16 2 13.3V6Z"/>
+              <path d="M30 6h-9.5c-2.2 0-3.4 1.3-3.4 3.4v3.9c0 2.7 2 4.6 4.6 4.6h3.7c2.6 0 4.6-1.9 4.6-4.6V6Z"/>
+              <path d="M15 10.6h2M2 7.4 0 4.6m30 2.8 2-2.8"/>
+            </svg>
+          </span>
+          <span class="brand__text">
+            <strong>护目镜识别</strong>
+          </span>
+        </a>
+        <nav class="topnav" aria-label="页面导航">
+          <a href="#try-image">识别</a>
+          <a href="#support">模型资料</a>
+        </nav>
+        <div class="connection-tools od-cluster">
+          <span id="connection" class="connection" role="status">正在连接识别服务</span>
+          <button id="reconnect" class="text-button" type="button" hidden>重新连接</button>
+        </div>
       </div>
     </header>
+
     <main class="container">
       <noscript>
         <p class="error">此识别界面需要 JavaScript，请在浏览器中启用后重新打开。</p>
       </noscript>
-      <section id="overview" class="intro">
-        <div class="od-stack">
-          <h1>护目镜佩戴识别</h1>
-          <p class="lead">选择单人头部裁剪图，确保完整眼部清晰可见。</p>
+
+      <section id="overview" class="hero">
+        <div class="hero__copy">
+          <h1>护目镜<em>佩戴识别</em></h1>
+          <p class="lead">
+            选择一张眼部清晰的单人头像，查看护目镜是否正确覆盖双眼。
+          </p>
+          <p class="privacy-note">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+              <rect x="3.2" y="7" width="9.6" height="7" rx="2"/>
+              <path d="M5.6 7V5.2a2.4 2.4 0 0 1 4.8 0V7"/>
+            </svg>
+            <span>
+              <span id="processing-note">点击“开始识别”时提交图片</span>
+              <span class="privacy-note__sep" aria-hidden="true">/</span>
+              <span>不会自动加入训练</span>
+            </span>
+          </p>
         </div>
-        <p class="privacy-note">
-          <span id="processing-note">点击“开始识别”时提交图片</span>
-          <span>不会自动加入训练</span>
-        </p>
+
+        <figure class="hero__art">
+          <svg class="specimen" viewBox="0 135 560 255" role="img" aria-labelledby="art-title art-desc">
+            <title id="art-title">护目镜线稿示意图</title>
+            <desc id="art-desc">整片式实验室护目镜的正面线稿，包含通风槽、侧向头带与测量刻度。</desc>
+            <defs>
+              <pattern id="art-dots" width="17" height="17" patternUnits="userSpaceOnUse">
+                <circle cx="1.4" cy="1.4" r="1" fill="#e1d2f5" fill-opacity=".26"/>
+              </pattern>
+              <linearGradient id="art-scan" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#00d1b8" stop-opacity="0"/>
+                <stop offset=".45" stop-color="#00d1b8" stop-opacity=".85"/>
+                <stop offset=".55" stop-color="#00d1b8" stop-opacity=".85"/>
+                <stop offset="1" stop-color="#00d1b8" stop-opacity="0"/>
+              </linearGradient>
+              <linearGradient id="art-lens" x1="0" y1="0" x2=".2" y2="1">
+                <stop offset="0" stop-color="#7efff5" stop-opacity=".3"/>
+                <stop offset=".55" stop-color="#6911d4" stop-opacity=".26"/>
+                <stop offset="1" stop-color="#18181a" stop-opacity=".12"/>
+              </linearGradient>
+              <linearGradient id="art-frame" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#f0e6ff" stop-opacity=".75"/>
+                <stop offset=".55" stop-color="#bb97d8" stop-opacity=".6"/>
+                <stop offset="1" stop-color="#6911d4" stop-opacity=".55"/>
+              </linearGradient>
+              <clipPath id="art-glass">
+                <path d="M130 196H430A34 34 0 0 1 464 230V274A34 34 0 0 1 430 308H314A34 46 0 0 0 246 308H130A34 34 0 0 1 96 274V230A34 34 0 0 1 130 196Z"/>
+              </clipPath>
+            </defs>
+
+            <rect width="560" height="470" fill="url(#art-dots)"/>
+
+            <g stroke="#e1d2f5" stroke-opacity=".45" stroke-width="1.4" fill="none">
+              <path d="M26 54V34h20M534 54V34h-20M26 416v20h20M534 416v20h-20"/>
+            </g>
+
+
+            <g class="specimen__body">
+              <!-- 侧向头带 -->
+              <g stroke="#e1d2f5" stroke-opacity=".42" stroke-width="2.6" stroke-linecap="round">
+                <path d="M74 258H34"/>
+                <path d="M486 258h40"/>
+              </g>
+              <g stroke="#e1d2f5" stroke-opacity=".2" stroke-width="2" stroke-dasharray="3 6">
+                <path d="M30 258H12"/>
+                <path d="M530 258h18"/>
+              </g>
+              <g fill="#18181a" stroke="#bb97d8" stroke-opacity=".55" stroke-width="1.6">
+                <rect x="48" y="240" width="11" height="36" rx="5"/>
+                <rect x="501" y="240" width="11" height="36" rx="5"/>
+              </g>
+
+              <!-- 镜框 -->
+              <rect x="74" y="176" width="412" height="152" rx="54" fill="none" stroke="url(#art-frame)" stroke-width="3"/>
+              <rect x="82" y="184" width="396" height="136" rx="47" fill="none" stroke="#e1d2f5" stroke-opacity=".16" stroke-width="1"/>
+
+              <!-- 整片镜片（含鼻梁缺口） -->
+              <path d="M130 196H430A34 34 0 0 1 464 230V274A34 34 0 0 1 430 308H314A34 46 0 0 0 246 308H130A34 34 0 0 1 96 274V230A34 34 0 0 1 130 196Z"
+                    fill="url(#art-lens)" stroke="#ede4fb" stroke-opacity=".9" stroke-width="2"/>
+              <g clip-path="url(#art-glass)">
+                <g class="specimen__scan" stroke="url(#art-scan)" stroke-width="2">
+                  <path d="M96 250h368"/>
+                </g>
+              </g>
+              <g stroke="#ffffff" stroke-opacity=".22" stroke-width="3" stroke-linecap="round" fill="none">
+                <path d="M124 214c34-14 78-16 118-14"/>
+                <path d="M330 208c26-4 52-4 74 2"/>
+              </g>
+
+              <!-- 通风槽与固定件 -->
+              <g stroke="#e1d2f5" stroke-opacity=".36" stroke-width="2.4" stroke-linecap="round">
+                <path d="M146 184v9M174 184v9M202 184v9M358 184v9M386 184v9M414 184v9"/>
+              </g>
+              <g fill="#7efff5" fill-opacity=".45">
+                <circle cx="104" cy="192" r="2.4"/>
+                <circle cx="456" cy="192" r="2.4"/>
+                <circle cx="104" cy="312" r="2.4"/>
+                <circle cx="456" cy="312" r="2.4"/>
+              </g>
+
+              <!-- 镜片后的双眼 -->
+              <circle cx="196" cy="244" r="4.6" fill="#00d1b8"/>
+              <circle cx="364" cy="244" r="4.6" fill="#00d1b8" fill-opacity=".55"/>
+              <path d="M196 244h168" stroke="#00d1b8" stroke-opacity=".3" stroke-width="1" stroke-dasharray="3 6"/>
+            </g>
+
+            <g stroke="#7efff5" stroke-opacity=".4" stroke-width="1">
+              <path d="M74 366h412"/>
+              <path d="M74 361v10M177 363v6M280 361v10M383 363v6M486 361v10"/>
+            </g>
+          </svg>
+        </figure>
+
       </section>
+
       <section id="try-image" class="workspace" aria-label="头像识别工作区">
         <div class="card upload-card">
-          <div class="card-heading od-row">
-            <h2>选择头像</h2>
+          <div class="card-heading">
+            <div class="card-heading__text">
+              <h2>上传头像</h2>
+              <p>支持拖放或从本机选择图片。</p>
+            </div>
           </div>
+
           <div id="dropzone" class="dropzone" aria-label="头像图片拖放区域">
-            <div id="empty-preview" class="empty-preview od-stack">
-              <svg class="od-icon upload-symbol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 16V3m-5 5 5-5 5 5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/>
-              </svg>
-              <h3>将头像图片拖到这里</h3>
+            <div id="empty-preview" class="empty-preview">
+              <span class="empty-preview__glyph" aria-hidden="true">
+                <svg viewBox="0 0 48 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 8h15.5c3 0 4.5 1.8 4.5 4.6v6.2c0 3.7-2.6 6.2-6.2 6.2H9.2C5.6 25 3 22.5 3 18.8V8Z"/>
+                  <path d="M45 8H29.5c-3 0-4.5 1.8-4.5 4.6v6.2c0 3.7 2.6 6.2 6.2 6.2h5.6c3.6 0 6.2-2.5 6.2-6.2V8Z"/>
+                  <path d="M22 14.4h4M3 10 1 6m44 4 2-4"/>
+                </svg>
+              </span>
+              <h3>把单人头像放到这里</h3>
+              <p class="empty-preview__hint">完整眼部清晰可见，不要多人合影或整张场景照。</p>
               <button id="choose" class="button secondary" type="button">选择图片</button>
               <p id="formats" class="formats">JPG / PNG / BMP / WebP · 最大 8 MiB</p>
             </div>
             <div id="image-preview" class="image-preview" hidden>
               <div class="preview-stage">
+                <span class="preview-stage__corner" aria-hidden="true"></span>
                 <img id="preview" class="od-media" alt="待识别的单人头像">
               </div>
               <div class="file-info od-row-top">
@@ -67,6 +196,8 @@
             </div>
             <input id="file" type="file" accept=".jpg,.jpeg,.png,.bmp,.webp" aria-label="上传单人头像" hidden>
           </div>
+
+
           <div class="model-field od-field">
             <label class="model-label" for="model">识别模型</label>
             <select id="model" disabled>
@@ -74,28 +205,39 @@
             </select>
             <p id="model-note" class="model-note">连接就绪后即可识别。</p>
           </div>
+
           <p id="error" class="error" role="alert" hidden></p>
+
           <button id="predict" class="button primary" type="button" disabled>
             <span id="predict-text">开始识别</span>
-            <span id="predict-arrow" aria-hidden="true">→</span>
+            <span id="predict-arrow" class="primary__arrow" aria-hidden="true">→</span>
           </button>
         </div>
+
         <div class="card result-card">
-          <div class="card-heading od-row">
-            <h2>识别结果</h2>
+          <div class="card-heading">
+            <div class="card-heading__text">
+              <h2>识别结果</h2>
+              <p>只给出佩戴状态，不给出位置框。</p>
+            </div>
             <span id="result-state" class="small-tag">等待图片</span>
           </div>
-          <div id="result-zone" class="result-zone od-stack" aria-live="polite" aria-atomic="true" aria-busy="false">
-            <div id="result-symbol" class="result-symbol" aria-hidden="true">—</div>
+
+          <div id="result-zone" class="result-zone" data-state="empty" aria-live="polite" aria-atomic="true" aria-busy="false">
+            <div class="result-emblem" aria-hidden="true">
+              <div id="result-symbol" class="result-symbol">—</div>
+            </div>
             <p id="result-title" class="result-title">等待一张头像</p>
             <p id="result-description" class="result-description">
               上传图片后点击“开始识别”，判断会显示在这里。
             </p>
+            <p class="result-footnote">判定口径：防护镜完整覆盖眼部记为佩戴。</p>
           </div>
-          <div id="scores" hidden class="scores od-stack" aria-label="两类分类分数">
+
+          <div id="scores" hidden class="scores" aria-label="两类分类分数">
             <div class="score-item">
               <div class="score-label od-row">
-                <span>佩戴护目镜</span>
+                <span><span class="score-dot score-dot--wearing" aria-hidden="true"></span>佩戴护目镜</span>
                 <strong id="wearing-score">—</strong>
               </div>
               <div class="bar">
@@ -104,7 +246,7 @@
             </div>
             <div class="score-item">
               <div class="score-label od-row">
-                <span>未佩戴护目镜</span>
+                <span><span class="score-dot score-dot--missing" aria-hidden="true"></span>未佩戴护目镜</span>
                 <strong id="not-wearing-score">—</strong>
               </div>
               <div class="bar">
@@ -113,244 +255,179 @@
             </div>
           </div>
           <p id="score-note" class="score-note" hidden>分类分数未经概率校准，不等于判断正确率。</p>
+
           <div id="result-meta" class="result-meta od-cluster" hidden>
             <span id="dimensions"></span>
             <span id="timing"></span>
           </div>
           <p id="known-note" class="known-note" hidden></p>
-          <a id="download" class="download od-row" download="goggles-result.json" hidden>
+          <a id="download" class="download" download="goggles-result.json" hidden>
             <span>下载本次判断 JSON</span>
             <span aria-hidden="true">↓</span>
           </a>
         </div>
       </section>
 
-      <div class="support-tools" role="group" aria-label="模型资料">
-        <span class="support-label">了解模型</span>
-        <button id="training-toggle" class="support-toggle" type="button" aria-controls="training" aria-expanded="false">
-          训练曲线
-          <span aria-hidden="true">＋</span>
-        </button>
-        <button id="experiments-toggle" class="support-toggle" type="button" aria-controls="experiments" aria-expanded="false">
-          实验对照
-          <span aria-hidden="true">＋</span>
-        </button>
-        <button id="data-toggle" class="support-toggle" type="button" aria-controls="data-details" aria-expanded="false">
-          数据与规则
-          <span aria-hidden="true">＋</span>
-        </button>
-      </div>
-      <p id="training-error" class="error" role="alert" hidden>
-      </p>
-      <section id="training" class="training-grid" aria-label="训练记录" hidden>
-        <article class="card chart-card">
+      <section id="support" class="support" aria-label="模型资料">
+        <div class="support-tools" role="group" aria-label="模型资料">
+          <span class="support-label">了解模型</span>
+          <button id="training-toggle" class="support-toggle" type="button" aria-controls="training" aria-expanded="false">
+            <svg class="support-toggle__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+              <path d="M1.5 12.5 6 7.6l3 2.6 5.5-6.6"/>
+            </svg>
+            训练曲线
+            <span aria-hidden="true">＋</span>
+          </button>
+          <button id="experiments-toggle" class="support-toggle" type="button" aria-controls="experiments" aria-expanded="false">
+            <svg class="support-toggle__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+              <path d="M2 14h12M4 11V6m4 5V3m4 8V7"/>
+            </svg>
+            实验对照
+            <span aria-hidden="true">＋</span>
+          </button>
+          <button id="data-toggle" class="support-toggle" type="button" aria-controls="data-details" aria-expanded="false">
+            <svg class="support-toggle__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+              <rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2.4"/>
+              <path d="M2.2 6.4h11.6M6.4 6.4v7.4"/>
+            </svg>
+            数据与规则
+            <span aria-hidden="true">＋</span>
+          </button>
+        </div>
+
+        <p id="training-error" class="error" role="alert" hidden></p>
+
+        <section id="training" class="training-grid" aria-label="训练记录" hidden>
+          <article class="card chart-card">
+            <div class="section-heading">
+              <div>
+                <h2>训练中的变化</h2>
+                <p class="section-heading__note">只读取已保存的训练记录，不在页面上重新计算。</p>
+              </div>
+            </div>
+            <div class="chart-controls">
+              <label>
+                查看实验
+                <select id="curve-run" aria-label="训练曲线实验"></select>
+              </label>
+              <label>
+                曲线指标
+                <select id="curve-metric" aria-label="训练曲线指标">
+                  <option value="f1">验证 macro-F1</option>
+                  <option value="loss">训练 / 验证损失</option>
+                </select>
+              </label>
+            </div>
+            <svg id="training-chart" viewBox="0 0 700 240" role="img" aria-label="真实训练曲线"></svg>
+            <p id="curve-caption" class="muted">读取训练历史中…</p>
+          </article>
+
+          <aside class="card decision-card">
+            <span class="decision-card__badge">当前默认模型</span>
+            <h2>继续保留原基线</h2>
+            <p class="model-name">MobileNetV3 Small</p>
+            <p class="decision-card__body">
+              尾部微调没有严格超过基线的验证 macro-F1，默认仍使用
+              <strong>v2_control</strong>。
+            </p>
+            <dl class="recipe">
+              <div>
+                <dt>输入</dt>
+                <dd>单人头像 / 224 × 224</dd>
+              </div>
+              <div>
+                <dt>输出</dt>
+                <dd>佩戴 / 未佩戴，不输出框</dd>
+              </div>
+              <div>
+                <dt>基线策略</dt>
+                <dd>冻结骨干，训练二分类头</dd>
+              </div>
+              <div>
+                <dt>选择依据</dt>
+                <dd>验证集，不反复调试测试集</dd>
+              </div>
+            </dl>
+            <p class="callout">
+              历史测试仅 24 张，其中 6 张佩戴样本；佩戴召回率为 50%。尚不能代表实际实验室部署效果。
+            </p>
+          </aside>
+        </section>
+
+        <section id="experiments" class="card support-panel" aria-labelledby="experiments-toggle" hidden>
           <div class="section-heading">
             <div>
-              <h2>
-                训练中的变化
-              </h2>
+              <h2>同一验证集上的模型对照</h2>
+              <p class="section-heading__note">验证结果只用于选模，不移动为测试成绩。</p>
             </div>
+            <span class="small-tag">47 张 · 38 未佩戴 / 9 佩戴</span>
           </div>
-          <div class="chart-controls">
-            <label>
-              查看实验
-              <select id="curve-run" aria-label="训练曲线实验">
-              </select>
-            </label>
-            <label>
-              曲线指标
-              <select id="curve-metric" aria-label="训练曲线指标">
-                <option value="f1">
-                  验证 macro-F1
-                </option>
-                <option value="loss">
-                  训练 / 验证损失
-                </option>
-              </select>
-            </label>
-          </div>
-          <svg id="training-chart" viewBox="0 0 700 240" role="img" aria-label="真实训练曲线">
-          </svg>
-          <p id="curve-caption" class="muted">
-            读取训练历史中…
-          </p>
-        </article>
-        <aside class="card decision-card">
-          <h2>
-            继续保留原基线
-          </h2>
-          <p class="model-name">
-            MobileNetV3 Small
-          </p>
-          <p>
-            尾部微调没有严格超过基线的验证 macro-F1，默认仍使用
-            <strong>v2_control</strong>。
-          </p>
-          <dl class="recipe">
-            <div>
-              <dt>
-                输入
-              </dt>
-              <dd>
-                单人头像 / 224 × 224
-              </dd>
-            </div>
-            <div>
-              <dt>
-                输出
-              </dt>
-              <dd>
-                佩戴 / 未佩戴，不输出框
-              </dd>
-            </div>
-            <div>
-              <dt>
-                基线策略
-              </dt>
-              <dd>
-                冻结骨干，训练二分类头
-              </dd>
-            </div>
-            <div>
-              <dt>
-                选择依据
-              </dt>
-              <dd>
-                验证集，不反复调试测试集
-              </dd>
-            </div>
-          </dl>
-          <p class="callout">
-            历史测试仅24张，其中6张佩戴样本；佩戴召回率为50%。尚不能代表实际实验室部署效果。
-          </p>
-        </aside>
-      </section>
-      <section id="experiments" class="card experiments support-panel" aria-labelledby="experiments-toggle" hidden>
-        <div class="section-heading">
-          <div>
-            <h2>
-              同一验证集上的模型对照
-            </h2>
-          </div>
-          <span class="small-tag">
-            47张 · 38未佩戴 / 9佩戴
-          </span>
-        </div>
-        <div class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">
-                  实验方案
-                </th>
-                <th scope="col">
-                  实际轮数
-                </th>
-                <th scope="col">
-                  最佳轮
-                </th>
-                <th scope="col">
-                  验证准确率
-                </th>
-                <th scope="col">
-                  验证 macro-F1
-                </th>
-                <th scope="col">
-                  佩戴召回率
-                </th>
-              </tr>
-            </thead>
-            <tbody id="experiment-rows">
-            </tbody>
-          </table>
-        </div>
-        <p class="muted">
-          验证结果用于选模；数据与规则中的历史测试结果仅属于当前基线，不能移作微调模型的测试结果。本页只读取已有训练记录。
-        </p>
-      </section>
-      <section id="data-details" class="support-panel" aria-labelledby="data-toggle" hidden>
-        <section class="metric-grid" aria-label="当前基线概览">
-          <article class="metric">
-            <span>
-              当前数据版本 · v3
-            </span>
-            <strong id="data-count">
-              —
-            </strong>
-            <p id="split-counts">
-              正在读取冻结划分
-            </p>
-          </article>
-          <article class="metric">
-            <span>
-              基线验证准确率 · 47张
-            </span>
-            <strong id="validation-accuracy">
-              —
-            </strong>
-            <p id="validation-f1">
-              用于选择模型
-            </p>
-          </article>
-          <article class="metric">
-            <span>
-              历史测试准确率 · 24张
-            </span>
-            <strong id="test-accuracy">
-              —
-            </strong>
-            <p id="test-recall">
-              2026-10-22一次评价，已封存
-            </p>
-          </article>
-        </section>
-        <div class="card">
-          <div id="data-breakdown" class="data-breakdown" aria-label="数据划分与类别数量">
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">实验方案</th>
+                  <th scope="col">实际轮数</th>
+                  <th scope="col">最佳轮</th>
+                  <th scope="col">验证准确率</th>
+                  <th scope="col">验证 macro-F1</th>
+                  <th scope="col">佩戴召回率</th>
+                </tr>
+              </thead>
+              <tbody id="experiment-rows"></tbody>
+            </table>
           </div>
           <p class="muted">
-            原图复核 → 头部裁剪 → 按来源整组划分 → 训练与验证 → 一次保留评价。29张早期测试与24张后续测试均继续封存。
+            数据与规则中的历史测试结果仅属于当前基线，不能移作微调模型的测试结果。本页只读取已有训练记录。
           </p>
-        </div>
-        <section class="rules" aria-label="判断规则">
-          <div>
-            <span class="rule-dot green">
-            </span>
-            <p>
-              <strong>
-                佩戴
-              </strong>
-              防护镜清楚覆盖眼部
+        </section>
+
+        <section id="data-details" class="support-panel" aria-labelledby="data-toggle" hidden>
+          <section class="metric-grid" aria-label="当前基线概览">
+            <article class="metric">
+              <span>当前数据版本 · v3</span>
+              <strong id="data-count">—</strong>
+              <p id="split-counts">正在读取冻结划分</p>
+            </article>
+            <article class="metric">
+              <span>基线验证准确率 · 47 张</span>
+              <strong id="validation-accuracy">—</strong>
+              <p id="validation-f1">用于选择模型</p>
+            </article>
+            <article class="metric">
+              <span>历史测试准确率 · 24 张</span>
+              <strong id="test-accuracy">—</strong>
+              <p id="test-recall">2026-10-22 一次评价，已封存</p>
+            </article>
+          </section>
+
+          <div class="card">
+            <div id="data-breakdown" class="data-breakdown" aria-label="数据划分与类别数量"></div>
+            <p class="muted">
+              原图复核 → 头部裁剪 → 按来源整组划分 → 训练与验证 → 一次保留评价。29 张早期测试与 24 张后续测试均继续封存。
             </p>
           </div>
-          <div>
-            <span class="rule-dot orange">
-            </span>
-            <p>
-              <strong>
-                未佩戴
-              </strong>
-              无防护镜、普通眼镜、太阳镜或额头佩戴
-            </p>
-          </div>
-          <div>
-            <span class="rule-dot gray">
-            </span>
-            <p>
-              <strong>
-                使用范围
-              </strong>
-              课程实验模型，真实场景效果仍需验证
-            </p>
-          </div>
+
+          <section class="rules" aria-label="判断规则">
+            <div>
+              <span class="rule-dot green" aria-hidden="true"></span>
+              <p><strong>佩戴</strong>防护镜清楚覆盖眼部</p>
+            </div>
+            <div>
+              <span class="rule-dot orange" aria-hidden="true"></span>
+              <p><strong>未佩戴</strong>无防护镜、普通眼镜、太阳镜或额头佩戴</p>
+            </div>
+            <div>
+              <span class="rule-dot gray" aria-hidden="true"></span>
+              <p><strong>使用范围</strong>课程实验模型，真实场景效果仍需验证</p>
+            </div>
+          </section>
         </section>
       </section>
+
       <footer>
-        <span>
-          静态头像识别 · 不输出位置框
-        </span>
-        <span>
-          请用未参与训练的新图检验效果
-        </span>
+        <span>静态头像识别 · 不输出位置框</span>
+        <span>请用未参与训练的新图检验效果</span>
       </footer>
     </main>
   </body>
