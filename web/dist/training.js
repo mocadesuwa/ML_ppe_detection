@@ -39,7 +39,8 @@
     for (let tick = 0; tick <= 4; tick++) {
       const value = maximum * tick / 4;
       chart.append(svgElement("line", {
-        x1: 48, x2: width - 20, y1: y(value), y2: y(value), stroke: "#2c2f37",
+        x1: 48, x2: width - 20, y1: y(value), y2: y(value),
+        stroke: "#2c2f37", "stroke-width": 1, "stroke-dasharray": "2 4",
       }));
       chart.append(svgElement("text", {
         x: 37, y: y(value) + 4, "text-anchor": "end", class: "chart-label",
@@ -72,10 +73,10 @@
       }, row.epoch));
     }
     chart.append(svgElement("text", {
-      x: width / 2, y: 236, "text-anchor": "middle", class: "chart-label",
+      x: width / 2, y: 231, "text-anchor": "middle", class: "chart-label",
     }, "训练轮次 / epoch"));
     element("curve-caption").textContent = loss
-      ? "紫色：训练损失；青色：验证损失。增强与类别加权会影响损失，不能单独用它代表识别正确率。"
+      ? "灰色：训练损失；青色：验证损失。增强与类别加权会影响损失，不能单独用它代表识别正确率。"
       : `共${run.history.length}轮、${run.updates}次参数更新；第${run.best_epoch}轮验证macro-F1最佳，为${run.validation.macro_f1.toFixed(4)}。`;
   }
 
@@ -133,7 +134,6 @@
         const active = otherButton === button && expand;
         const panel = element(otherButton.getAttribute("aria-controls"));
         otherButton.setAttribute("aria-expanded", String(active));
-        otherButton.querySelector("span").textContent = active ? "－" : "＋";
         panel.hidden = !active;
       }
       drawCurve();

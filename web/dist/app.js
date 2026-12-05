@@ -24,7 +24,7 @@
     element("predict-text").textContent = busy
       ? "正在识别，请稍候…"
       : reading ? "正在读取图片…" : "开始识别";
-    element("predict-arrow").textContent = busy || reading ? "…" : "→";
+    element("predict").dataset.mode = busy || reading ? "busy" : "idle";
     element("model").disabled = !metadataReady || busy || connecting;
     element("reconnect").disabled = busy || connecting;
     element("reconnect").textContent = connecting ? "正在连接…" : "重新连接";
@@ -41,11 +41,14 @@
     element("result-zone").dataset.state = state;
   }
 
+  function setResultTone(tone) {
+    element("result-state").dataset.tone = tone;
+  }
+
   function clearResult() {
     element("error").hidden = true;
     setResultState(file ? "ready" : "empty");
-    element("result-symbol").className = "result-symbol";
-    element("result-symbol").textContent = "—";
+    setResultTone("idle");
     element("result-state").textContent = file ? "图片就绪" : "等待图片";
     element("result-title").textContent = file ? "图片已就绪" : "等待一张头像";
     element("result-description").textContent = file
@@ -57,10 +60,12 @@
       element(prefix + "-bar").classList.remove("is-selected");
       element(prefix + "-bar").setAttribute("aria-valuenow", "0");
     }
-    element("scores").hidden = true;
+    element("scores").hidden = false;
+    element("scores").classList.add("is-pending");
     element("score-note").hidden = true;
     element("result-meta").hidden = true;
     element("known-note").hidden = true;
+    element("result-footer").hidden = true;
     element("download").hidden = true;
     element("download").removeAttribute("href");
     if (resultURL) {
@@ -91,12 +96,15 @@
       file = null;
       connectionError = false;
       element("preview").removeAttribute("src");
+      element("result-thumb").removeAttribute("src");
+      element("result-thumb").hidden = true;
       if (previewURL) {
         URL.revokeObjectURL(previewURL);
         previewURL = null;
       }
       element("image-preview").hidden = true;
       element("empty-preview").hidden = false;
+      element("dropzone").dataset.mode = "empty";
       clearResult();
       updateControls();
       return;
@@ -135,11 +143,14 @@
       preview.src = previewURL;
       preview.width = candidate.naturalWidth;
       preview.height = candidate.naturalHeight;
+      element("result-thumb").src = previewURL;
+      element("result-thumb").hidden = false;
       element("filename").textContent = file.name;
       element("file-details").textContent = candidate.naturalWidth + " × "
         + candidate.naturalHeight + " px · " + (file.size / 1024).toFixed(1) + " KiB";
       element("image-preview").hidden = false;
       element("empty-preview").hidden = true;
+      element("dropzone").dataset.mode = "filled";
       clearResult();
     } catch {
       if (current === selectionId) {
@@ -166,12 +177,12 @@
     }
     const wearing = result.label === "wearing_goggles";
     setResultState(wearing ? "positive" : "negative");
-    element("result-symbol").className = "result-symbol " + (wearing ? "positive" : "negative");
-    element("result-symbol").textContent = wearing ? "✓" : "!";
+    setResultTone(wearing ? "ok" : "warn");
     element("result-state").textContent = "识别完成";
     element("result-title").textContent = wearing ? "已佩戴护目镜" : "未佩戴护目镜";
     element("result-description").textContent = file.name;
     element("scores").hidden = false;
+    element("scores").classList.remove("is-pending");
     element("score-note").hidden = false;
     for (const [prefix, key] of [
       ["wearing", "wearing_goggles"],
@@ -194,6 +205,7 @@
         .map((name) => names[name] || name).join("、") + "。它不属于独立新图。"
       : "未匹配到已登记头像的相同字节或像素；这不保证图像来源独立。";
     element("known-note").hidden = false;
+    element("result-footer").hidden = false;
     resultURL = URL.createObjectURL(
       new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }),
     );
@@ -211,8 +223,9 @@
     connectionError = false;
     clearResult();
     setResultState("busy");
+    setResultTone("busy");
+    element("scores").hidden = true;
     element("result-state").textContent = "识别中";
-    element("result-symbol").textContent = "…";
     element("result-title").textContent = "模型正在查看头像";
     element("result-description").textContent = "首次识别需要加载模型，可能稍慢。请保持页面打开。";
     updateControls();
@@ -246,8 +259,10 @@
           : error instanceof SyntaxError
             ? "服务返回内容无法读取，请重新连接后再试。"
             : error.message || "本次识别失败，请稍后再试。";
-        showError(message);
         setResultState("error");
+        setResultTone("danger");
+        element("scores").hidden = true;
+        element("score-note").hidden = true;
         element("result-state").textContent = "未完成";
         element("result-title").textContent = "本次未完成识别";
         element("result-description").textContent = message;

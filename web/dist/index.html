@@ -5,22 +5,99 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="上传单人头像，查看护目镜佩戴判断、分类分数并下载结果。">
     <title>护目镜识别工作台</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/style.css">
     <script src="/app.js" defer></script>
     <script src="/training.js" defer></script>
   </head>
   <body>
+    <svg class="icon-sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="i-brand" viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6.1 6.6h19.8a4 4 0 0 1 4 4v4.3a5.7 5.7 0 0 1-5.7 5.7h-4.5a3.5 3.5 0 0 1-3-1.6l-.9-1.5a1.2 1.2 0 0 0-2.1 0l-.9 1.5a3.5 3.5 0 0 1-3 1.6H7.8a5.7 5.7 0 0 1-5.7-5.7V10.6a4 4 0 0 1 4-4Z" fill="currentColor" fill-opacity="0.14"/>
+        <path d="M2.7 9.6 1.2 6.5M29.3 9.6l1.5-3.1" stroke-opacity="0.85"/>
+      </symbol>
+      <symbol id="i-goggles-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4.6 4.4h14.8a3 3 0 0 1 3 3v3.2a4.3 4.3 0 0 1-4.3 4.3h-3.4a2.6 2.6 0 0 1-2.2-1.2l-.7-1.1a.9.9 0 0 0-1.6 0l-.7 1.1a2.6 2.6 0 0 1-2.2 1.2H5.9a4.3 4.3 0 0 1-4.3-4.3V7.4a3 3 0 0 1 3-3Z"/>
+        <path d="M12.9 8.4l1.9 2 3.6-4.1" stroke-width="1.9"/>
+      </symbol>
+      <symbol id="i-goggles-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4.6 5h14.8a3 3 0 0 1 3 3v3.2a4.3 4.3 0 0 1-4.3 4.3h-3.4a2.6 2.6 0 0 1-2.2-1.2l-.7-1.1a.9.9 0 0 0-1.6 0l-.7 1.1a2.6 2.6 0 0 1-2.2 1.2H5.9a4.3 4.3 0 0 1-4.3-4.3V8a3 3 0 0 1 3-3Z"/>
+        <path d="M13.9 8.3l4.2 4.2M18.1 8.3l-4.2 4.2" stroke-width="1.9"/>
+      </symbol>
+      <symbol id="i-image-insert" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.6" y="6" width="18.8" height="18" rx="2.6"/>
+        <circle cx="9.8" cy="12" r="1.7"/>
+        <path d="M4.6 21.4 11.2 15.2l4.2 3.6 2.8-2.5 3.2 2.9"/>
+        <circle cx="25.4" cy="25" r="5.4" fill="currentColor" stroke="none"/>
+        <path d="M25.4 22.4v5.2M22.8 25h5.2" stroke="#0c0c0d" stroke-width="1.9"/>
+      </symbol>
+      <symbol id="i-spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <path d="M12 3.2a8.8 8.8 0 1 1-8.8 8.8" opacity="0.28"/>
+        <path d="M12 3.2a8.8 8.8 0 0 1 8.8 8.8"/>
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4.5 12.6 9.4 17.5 19.5 6.5"/>
+      </symbol>
+      <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+        <path d="M6 6l12 12M18 6 6 18"/>
+      </symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 3.4 21 20H3l9-16.6Z"/>
+        <path d="M12 9.4v4.6"/>
+        <path d="M12 17.2h.01" stroke-width="2.2"/>
+      </symbol>
+      <symbol id="i-arrow-right" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3.5 10h12M10.8 5.2 15.6 10l-4.8 4.8"/>
+      </symbol>
+      <symbol id="i-upload" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10 13.6V3.4M6.2 7.1 10 3.3l3.8 3.8"/>
+        <path d="M3.4 13v2.3a1.8 1.8 0 0 0 1.8 1.8h9.6a1.8 1.8 0 0 0 1.8-1.8V13"/>
+      </symbol>
+      <symbol id="i-replace" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3.4 7.4h10.2M10.9 4.8l2.7 2.6-2.7 2.6"/>
+        <path d="M16.6 12.6H6.4M9.1 15.2l-2.7-2.6 2.7-2.6"/>
+      </symbol>
+      <symbol id="i-close" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+        <path d="M5.2 5.2l9.6 9.6M14.8 5.2l-9.6 9.6"/>
+      </symbol>
+      <symbol id="i-download" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10 3.4v9.4M6.4 9.4l3.6 3.6 3.6-3.6"/>
+        <path d="M3.6 15.9h12.8"/>
+      </symbol>
+      <symbol id="i-lock" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.2" y="7" width="9.6" height="6.8" rx="1.6"/>
+        <path d="M5.6 7V5.2a2.4 2.4 0 0 1 4.8 0V7"/>
+      </symbol>
+      <symbol id="i-curve" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 16.6V3.4M3 16.6h14"/>
+        <path d="M5.2 12.6 8.6 8.4l3 2.5 4.4-5.2"/>
+      </symbol>
+      <symbol id="i-columns" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 16.6h14"/>
+        <path d="M5.2 13.4V9.2M10 13.4V4.6M14.8 13.4V7.2"/>
+      </symbol>
+      <symbol id="i-database" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <ellipse cx="10" cy="4.9" rx="6.2" ry="2.4"/>
+        <path d="M3.8 4.9v10.2c0 1.3 2.8 2.4 6.2 2.4s6.2-1.1 6.2-2.4V4.9"/>
+        <path d="M3.8 10c0 1.3 2.8 2.4 6.2 2.4s6.2-1.1 6.2-2.4"/>
+      </symbol>
+      <symbol id="i-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m4.4 6.2 3.6 3.6 3.6-3.6"/>
+      </symbol>
+      <symbol id="i-info" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="10" cy="10" r="6.8"/>
+        <path d="M10 9v4.4"/>
+        <path d="M10 6.5h.01" stroke-width="2"/>
+      </symbol>
+    </svg>
+
     <a class="skip-link" href="#try-image">跳到识别工作区</a>
 
     <header class="topbar">
       <div class="topbar__inner">
         <a class="brand" href="#overview" aria-label="护目镜识别工作台首页">
           <span class="brand__mark" aria-hidden="true">
-            <svg viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M2 6h9.5c2.2 0 3.4 1.3 3.4 3.4v3.9c0 2.7-2 4.6-4.6 4.6H6.6C4 17.9 2 16 2 13.3V6Z"/>
-              <path d="M30 6h-9.5c-2.2 0-3.4 1.3-3.4 3.4v3.9c0 2.7 2 4.6 4.6 4.6h3.7c2.6 0 4.6-1.9 4.6-4.6V6Z"/>
-              <path d="M15 10.6h2M2 7.4 0 4.6m30 2.8 2-2.8"/>
-            </svg>
+            <svg class="icon"><use href="#i-brand"/></svg>
           </span>
           <span class="brand__text">护目镜识别</span>
         </a>
@@ -47,10 +124,7 @@
             选择一张眼部清晰的单人头像，查看护目镜是否正确覆盖双眼。
           </p>
           <p class="privacy-note">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
-              <rect x="3.2" y="7" width="9.6" height="7" rx="2"/>
-              <path d="M5.6 7V5.2a2.4 2.4 0 0 1 4.8 0V7"/>
-            </svg>
+            <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
             <span>
               <span id="processing-note">点击“开始识别”时提交图片</span>
               <span class="privacy-note__sep" aria-hidden="true">/</span>
@@ -61,7 +135,7 @@
 
         <dl class="facts" aria-label="识别任务说明">
           <div>
-            <dt>模型输入</dt>
+            <dt>输入</dt>
             <dd>头像缩放至 224 × 224</dd>
           </div>
           <div>
@@ -69,7 +143,7 @@
             <dd>佩戴 / 未佩戴</dd>
           </div>
           <div>
-            <dt>模型结构</dt>
+            <dt>模型</dt>
             <dd>MobileNetV3 Small</dd>
           </div>
         </dl>
@@ -84,54 +158,65 @@
             </div>
           </div>
 
-          <div id="dropzone" class="dropzone" aria-label="头像图片拖放区域">
-            <div id="empty-preview" class="empty-preview">
-              <span class="empty-preview__glyph" aria-hidden="true">
-                <svg viewBox="0 0 48 34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M3 8h15.5c3 0 4.5 1.8 4.5 4.6v6.2c0 3.7-2.6 6.2-6.2 6.2H9.2C5.6 25 3 22.5 3 18.8V8Z"/>
-                  <path d="M45 8H29.5c-3 0-4.5 1.8-4.5 4.6v6.2c0 3.7 2.6 6.2 6.2 6.2h5.6c3.6 0 6.2-2.5 6.2-6.2V8Z"/>
-                  <path d="M22 14.4h4M3 10 1 6m44 4 2-4"/>
-                </svg>
+          <div class="card-body">
+            <div id="dropzone" class="dropzone" data-mode="empty" aria-label="头像图片拖放区域">
+              <div id="empty-preview" class="empty-preview">
+                <svg class="empty-preview__glyph" aria-hidden="true"><use href="#i-image-insert"/></svg>
+                <h3>把单人头像放到这里</h3>
+                <p class="empty-preview__hint">完整眼部清晰可见，不要多人合影或整张场景照。</p>
+                <button id="choose" class="button secondary" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
+                  选择图片
+                </button>
+                <p id="formats" class="formats">JPG / PNG / BMP / WebP · 最大 8 MiB</p>
+              </div>
+              <div id="image-preview" class="image-preview" hidden>
+                <div class="preview-stage">
+                  <img id="preview" alt="待识别的单人头像">
+                </div>
+                <div class="file-info">
+                  <div class="file-meta">
+                    <strong id="filename"></strong>
+                    <span id="file-details"></span>
+                  </div>
+                  <div class="file-actions">
+                    <button id="replace" class="text-button" type="button">
+                      <svg class="icon icon--sm" aria-hidden="true"><use href="#i-replace"/></svg>
+                      更换
+                    </button>
+                    <button id="clear" class="text-button" type="button">
+                      <svg class="icon icon--sm" aria-hidden="true"><use href="#i-close"/></svg>
+                      清空
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <input id="file" type="file" accept=".jpg,.jpeg,.png,.bmp,.webp" aria-label="上传单人头像" hidden>
+            </div>
+
+            <div class="model-field">
+              <label class="model-label" for="model">识别模型</label>
+              <div class="model-control">
+                <div class="select-wrap">
+                  <select id="model" disabled>
+                    <option>正在读取可用模型…</option>
+                  </select>
+                  <svg class="icon select-wrap__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+                </div>
+                <p id="model-note" class="model-note">连接就绪后即可识别。</p>
+              </div>
+            </div>
+
+            <p id="error" class="error" role="alert" hidden></p>
+
+            <button id="predict" class="button primary" type="button" data-mode="idle" disabled>
+              <span id="predict-text">开始识别</span>
+              <span class="primary__icon" aria-hidden="true">
+                <svg class="icon primary__arrow"><use href="#i-arrow-right"/></svg>
+                <svg class="icon primary__spinner"><use href="#i-spinner"/></svg>
               </span>
-              <h3>把单人头像放到这里</h3>
-              <p class="empty-preview__hint">完整眼部清晰可见，不要多人合影或整张场景照。</p>
-              <button id="choose" class="button secondary" type="button">选择图片</button>
-              <p id="formats" class="formats">JPG / PNG / BMP / WebP · 最大 8 MiB</p>
-            </div>
-            <div id="image-preview" class="image-preview" hidden>
-              <div class="preview-stage">
-                <img id="preview" alt="待识别的单人头像">
-              </div>
-              <div class="file-info">
-                <div class="file-meta">
-                  <strong id="filename"></strong>
-                  <span id="file-details"></span>
-                </div>
-                <div class="file-actions">
-                  <button id="replace" class="text-button" type="button">更换</button>
-                  <button id="clear" class="text-button" type="button">清空</button>
-                </div>
-              </div>
-            </div>
-            <input id="file" type="file" accept=".jpg,.jpeg,.png,.bmp,.webp" aria-label="上传单人头像" hidden>
+            </button>
           </div>
-
-          <div class="model-field">
-            <label class="model-label" for="model">识别模型</label>
-            <div class="model-control">
-              <select id="model" disabled>
-                <option>正在读取可用模型…</option>
-              </select>
-              <p id="model-note" class="model-note">连接就绪后即可识别。</p>
-            </div>
-          </div>
-
-          <p id="error" class="error" role="alert" hidden></p>
-
-          <button id="predict" class="button primary" type="button" disabled>
-            <span id="predict-text">开始识别</span>
-            <span id="predict-arrow" class="primary__arrow" aria-hidden="true">→</span>
-          </button>
         </div>
 
         <div class="card result-card">
@@ -140,26 +225,36 @@
               <h2>识别结果</h2>
               <p>只给出佩戴状态，不给出位置框。</p>
             </div>
-            <span id="result-state" class="small-tag">等待图片</span>
+            <span id="result-state" class="status-pill" data-tone="idle">等待图片</span>
           </div>
 
           <div id="result-zone" class="result-zone" data-state="empty" aria-live="polite" aria-atomic="true" aria-busy="false">
-            <div class="result-emblem" aria-hidden="true">
-              <div id="result-symbol" class="result-symbol">—</div>
-            </div>
-            <div class="result-copy">
-              <p id="result-title" class="result-title">等待一张头像</p>
-              <p id="result-description" class="result-description">
-                上传图片后点击“开始识别”，判断会显示在这里。
-              </p>
+            <div class="verdict">
+              <span class="verdict__icon" aria-hidden="true">
+                <img id="result-thumb" class="verdict__thumb" alt="" hidden>
+                <svg class="icon verdict-icon verdict-icon--empty"><use href="#i-image-insert"/></svg>
+                <svg class="icon verdict-icon verdict-icon--busy"><use href="#i-spinner"/></svg>
+                <svg class="icon verdict-icon verdict-icon--positive"><use href="#i-goggles-check"/></svg>
+                <svg class="icon verdict-icon verdict-icon--negative"><use href="#i-goggles-off"/></svg>
+                <svg class="icon verdict-icon verdict-icon--error"><use href="#i-alert"/></svg>
+              </span>
+              <div class="verdict__copy">
+                <p id="result-title" class="result-title">等待一张头像</p>
+                <p id="result-description" class="result-description">
+                  上传图片后点击“开始识别”，判断会显示在这里。
+                </p>
+              </div>
             </div>
             <p class="result-footnote">判定口径：防护镜完整覆盖眼部记为佩戴。</p>
           </div>
 
-          <div id="scores" hidden class="scores" aria-label="两类分类分数">
+          <div id="scores" class="scores is-pending" aria-label="两类分类分数">
             <div class="score-item">
               <div class="score-label">
-                <span><span class="score-dot score-dot--wearing" aria-hidden="true"></span>佩戴护目镜</span>
+                <span class="score-name">
+                  <svg class="icon icon--sm score-icon score-icon--wearing" aria-hidden="true"><use href="#i-check"/></svg>
+                  佩戴护目镜
+                </span>
                 <strong id="wearing-score">—</strong>
               </div>
               <div class="bar">
@@ -168,7 +263,10 @@
             </div>
             <div class="score-item">
               <div class="score-label">
-                <span><span class="score-dot score-dot--missing" aria-hidden="true"></span>未佩戴护目镜</span>
+                <span class="score-name">
+                  <svg class="icon icon--sm score-icon score-icon--missing" aria-hidden="true"><use href="#i-x"/></svg>
+                  未佩戴护目镜
+                </span>
                 <strong id="not-wearing-score">—</strong>
               </div>
               <div class="bar">
@@ -178,43 +276,42 @@
           </div>
           <p id="score-note" class="score-note" hidden>分类分数未经概率校准，不等于判断正确率。</p>
 
-          <div id="result-meta" class="result-meta" hidden>
-            <span id="dimensions"></span>
-            <span id="timing"></span>
+          <div id="result-footer" class="result-footer" hidden>
+            <div id="result-meta" class="result-meta" hidden>
+              <span id="dimensions"></span>
+              <span id="timing"></span>
+            </div>
+            <p id="known-note" class="known-note" hidden></p>
+            <a id="download" class="download" download="goggles-result.json" hidden>
+              <span class="download__label">
+                <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
+                下载本次判断 JSON
+              </span>
+            </a>
           </div>
-          <p id="known-note" class="known-note" hidden></p>
-          <a id="download" class="download" download="goggles-result.json" hidden>
-            <span>下载本次判断 JSON</span>
-            <span aria-hidden="true">↓</span>
-          </a>
         </div>
       </section>
 
       <section id="support" class="support" aria-label="模型资料">
         <div class="support-tools" role="group" aria-label="模型资料">
           <span class="support-label">模型资料</span>
-          <button id="training-toggle" class="support-toggle" type="button" aria-controls="training" aria-expanded="false">
-            <svg class="support-toggle__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
-              <path d="M1.5 12.5 6 7.6l3 2.6 5.5-6.6"/>
-            </svg>
-            训练曲线
-            <span aria-hidden="true">＋</span>
-          </button>
-          <button id="experiments-toggle" class="support-toggle" type="button" aria-controls="experiments" aria-expanded="false">
-            <svg class="support-toggle__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
-              <path d="M2 14h12M4 11V6m4 5V3m4 8V7"/>
-            </svg>
-            实验对照
-            <span aria-hidden="true">＋</span>
-          </button>
-          <button id="data-toggle" class="support-toggle" type="button" aria-controls="data-details" aria-expanded="false">
-            <svg class="support-toggle__icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
-              <rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2.4"/>
-              <path d="M2.2 6.4h11.6M6.4 6.4v7.4"/>
-            </svg>
-            数据与规则
-            <span aria-hidden="true">＋</span>
-          </button>
+          <div class="segmented">
+            <button id="training-toggle" class="support-toggle" type="button" aria-controls="training" aria-expanded="false">
+              <svg class="icon support-toggle__icon" aria-hidden="true"><use href="#i-curve"/></svg>
+              训练曲线
+              <svg class="icon support-toggle__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </button>
+            <button id="experiments-toggle" class="support-toggle" type="button" aria-controls="experiments" aria-expanded="false">
+              <svg class="icon support-toggle__icon" aria-hidden="true"><use href="#i-columns"/></svg>
+              实验对照
+              <svg class="icon support-toggle__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </button>
+            <button id="data-toggle" class="support-toggle" type="button" aria-controls="data-details" aria-expanded="false">
+              <svg class="icon support-toggle__icon" aria-hidden="true"><use href="#i-database"/></svg>
+              数据与规则
+              <svg class="icon support-toggle__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </button>
+          </div>
         </div>
 
         <p id="training-error" class="error" role="alert" hidden></p>
@@ -230,14 +327,20 @@
             <div class="chart-controls">
               <label>
                 查看实验
-                <select id="curve-run" aria-label="训练曲线实验"></select>
+                <span class="select-wrap">
+                  <select id="curve-run" aria-label="训练曲线实验"></select>
+                  <svg class="icon select-wrap__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+                </span>
               </label>
               <label>
                 曲线指标
-                <select id="curve-metric" aria-label="训练曲线指标">
-                  <option value="f1">验证 macro-F1</option>
-                  <option value="loss">训练 / 验证损失</option>
-                </select>
+                <span class="select-wrap">
+                  <select id="curve-metric" aria-label="训练曲线指标">
+                    <option value="f1">验证 macro-F1</option>
+                    <option value="loss">训练 / 验证损失</option>
+                  </select>
+                  <svg class="icon select-wrap__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+                </span>
               </label>
             </div>
             <svg id="training-chart" viewBox="0 0 700 240" role="img" aria-label="真实训练曲线"></svg>
@@ -305,25 +408,25 @@
         </section>
 
         <section id="data-details" class="support-panel" aria-labelledby="data-toggle" hidden>
-          <section class="metric-grid" aria-label="当前基线概览">
-            <article class="metric">
+          <div class="stat-row" aria-label="当前基线概览">
+            <article class="stat">
               <span>当前数据版本 · v3</span>
               <strong id="data-count">—</strong>
               <p id="split-counts">正在读取冻结划分</p>
             </article>
-            <article class="metric">
+            <article class="stat">
               <span>基线验证准确率 · 47 张</span>
               <strong id="validation-accuracy">—</strong>
               <p id="validation-f1">用于选择模型</p>
             </article>
-            <article class="metric">
+            <article class="stat">
               <span>历史测试准确率 · 24 张</span>
               <strong id="test-accuracy">—</strong>
               <p id="test-recall">2026-10-22 一次评价，已封存</p>
             </article>
-          </section>
+          </div>
 
-          <div class="card">
+          <div class="card data-card">
             <div id="data-breakdown" class="data-breakdown" aria-label="数据划分与类别数量"></div>
             <p class="muted">
               原图复核 → 头部裁剪 → 按来源整组划分 → 训练与验证 → 一次保留评价。29 张早期测试与 24 张后续测试均继续封存。
@@ -332,15 +435,15 @@
 
           <section class="rules" aria-label="判断规则">
             <div>
-              <span class="rule-dot green" aria-hidden="true"></span>
+              <svg class="icon rule-icon rule-icon--wearing" aria-hidden="true"><use href="#i-goggles-check"/></svg>
               <p><strong>佩戴</strong>防护镜清楚覆盖眼部</p>
             </div>
             <div>
-              <span class="rule-dot orange" aria-hidden="true"></span>
+              <svg class="icon rule-icon rule-icon--missing" aria-hidden="true"><use href="#i-goggles-off"/></svg>
               <p><strong>未佩戴</strong>无防护镜、普通眼镜、太阳镜或额头佩戴</p>
             </div>
             <div>
-              <span class="rule-dot gray" aria-hidden="true"></span>
+              <svg class="icon rule-icon rule-icon--scope" aria-hidden="true"><use href="#i-info"/></svg>
               <p><strong>使用范围</strong>课程实验模型，真实场景效果仍需验证</p>
             </div>
           </section>

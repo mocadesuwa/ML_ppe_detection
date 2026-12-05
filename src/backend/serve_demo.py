@@ -12,6 +12,7 @@ from src.inference.image_classifier import MAX_UPLOAD_BYTES, ImageClassifier
 
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/training.js": ("training.js", "text/javascript; charset=utf-8"),
