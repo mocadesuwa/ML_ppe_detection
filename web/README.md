@@ -1,6 +1,6 @@
 # 本机识别前端
 
-`src/` 保存 TypeScript 源码，`dist/` 保存可直接由 `src.backend.serve_demo` 提供的页面与编译后的普通脚本。脚本仍是两个独立的 IIFE，由 `index.html` 以 `<script defer>` 加载，不引入打包器、模块加载或外部 CDN；浏览器运行时不依赖 Node。
+`src/` 保存 TypeScript 源码，`dist/` 保存由 Node 服务（或兼容的 `src.backend.serve_demo`）提供的页面与编译后的普通脚本。脚本仍是两个独立的 IIFE，由 `index.html` 以 `<script defer>` 加载，不引入打包器、模块加载或外部 CDN；浏览器运行时不依赖 Node。
 
 ## 编译脚本
 
@@ -20,7 +20,7 @@ npm run watch   # 修改源码时持续编译
 
 - `dist/index.html`：紧凑页首说明任务边界，上传与结果双栏为主体；模型资料默认收起，通过三个小按钮打开。品牌、状态、资料与操作图标使用页内 SVG 符号表，不依赖字体图标。
 - `dist/style.css`：参照 Penpot Hub / ApeWTF 的《Dashboard UI Starter Kit》重做。取近黑 `#141416` / `#0c0c0d` 画布、1px `#353945` 细描边与直角卡片、霓虹薄荷 `#31EFB8`、琥珀 `#F5B544` 与粉色 `#FB1076` 警示、10–11px 字距标签与 900 字重大数字；保留可见焦点、窄屏重排和减少动态效果支持。
-- `src/app.ts` → `dist/app.js`：拖放/选择预览、结果缩略图、异步推理、重连、错误处理与 JSON 下载；接口与 DOM 约定未变。
+- `src/app.ts` → `dist/app.js`：拖放/选择预览、结果缩略图、异步推理、重连、错误处理与 JSON 下载；接口与 DOM 约定未变。页面按 `location.hostname` 区分入口：回环地址显示本机文案，经代理或其他地址打开时提示图片会上传到这台服务器。
 - `src/training.ts` → `dist/training.js`、`dist/training-summary.json`：资料面板展开/收起、四组已保存实验的曲线切换、验证对照与历史测试说明；图表线条与模板同源。
 - `dist/favicon.svg`：与页首一致的护目镜标记；`src/backend/serve_demo.py` 的静态白名单同步注册。
 
@@ -31,4 +31,4 @@ npm run watch   # 修改源码时持续编译
 - 两类分数在空状态和已选图状态以“—”与空进度条占位，识别后填入真实分数；分类分数未经概率校准，不能当作正确率。
 - 全部图标与图形为内联 SVG 或 CSS，适配 `style-src 'self'`，离线可用。
 
-使用项目根目录的 `护目镜识别.lnk` 打开图形启动器；入口由 `scripts/create_frontend_shortcut.ps1` 在本机生成，调用现有虚拟环境中的 pythonw 与 `scripts/launch_frontend.py`。原 `start_demo.cmd` 保留为备用入口，详见[使用说明](../docs/local_demo.md)。不在该目录保存真实头像或模型。
+页面由 Node 服务提供：启动命令与部署方式见[网页服务部署](../docs/local_demo.md)。项目不再提供 Windows 桌面启动器或应用启动 CMD。不在该目录保存真实头像或模型。

@@ -63,18 +63,15 @@ Expand-Archive -LiteralPath $modelZip -DestinationPath results/classification
 
 用完后切回 PowerShell，按 **Ctrl+C** 停止服务。下次使用时，在同一文件夹重新运行这一条启动命令即可。
 
-### 可选的 TypeScript 服务（阶段 2）
+### 网页服务（Node.js + Python）
 
-阶段 2 另提供 Node.js + TypeScript 本机服务，模型推理由常驻 Python 子进程完成。它复用现有页面、模型核心和 HTTP 约定，**尚未替换上面的默认入口或快捷方式**；旧的 Python 服务、启动器和 `start_demo.cmd` 继续可用。
+上面的命令直接由 Python 提供页面。项目另提供 Node.js 服务：Node 负责 HTTP、静态文件和进程管理，模型推理仍由常驻 Python 子进程完成，页面和接口不变。部署、反向代理和跨平台启动见 [网页服务部署](docs/local_demo.md)。
 
 ```powershell
-cd server
-npm ci
-npm run build
-npm start -- --device cpu --open-browser
+node server\dist\src\main.js --device cpu --port 8765
 ```
 
-默认监听 `127.0.0.1:8765`，与旧服务相同，二者不要同时占用同一端口。构建、协议、测试和限制见 [server/README.md](server/README.md)；旧入口保持不变。
+`server/dist` 是随源码提交的构建产物，运行不需要 npm 安装；修改 `server/src` 后按 [server/README.md](server/README.md) 重新构建。服务默认监听 `127.0.0.1:8765`，与 Python 入口相同，二者不要同时占用同一端口。
 
 ## 识别范围
 
@@ -104,8 +101,8 @@ npm start -- --device cpu --open-browser
 | 目录 | 职责 |
 | --- | --- |
 | `web/` | 浏览器端的上传、结果展示和实验图表。`src/` 为 TypeScript 源码，`npm run build` 生成 `dist/` 中的脚本；HTML、CSS 直接编辑。 |
-| `server/` | 阶段 2 的 Node.js + TypeScript 本机服务、Python stdio worker 客户端和测试；默认入口尚未切换。 |
-| `src/backend/` | 提供静态文件和 HTTP 接口，处理请求限制、模型选择与响应；`inference_worker.py` 为新的常驻推理子进程。 |
+| `server/` | Node.js + TypeScript 网页服务、Python stdio worker 客户端和测试；构建产物可直接运行。 |
+| `src/backend/` | 兼容的 Python HTTP 服务与常驻推理子进程 `inference_worker.py`；Node 服务复用同一推理核心。 |
 | `src/inference/` | 单图解码与预测、设备选择、已登记头像匹配，以及命令行批量预测。 |
 | `src/model/` | 推理和训练共用的分类器检查点约定、模型加载与图像预处理。 |
 | `src/training/` | 训练预检、训练计划、参数更新、验证与离线评估。 |
@@ -116,8 +113,8 @@ npm start -- --device cpu --open-browser
 ## 项目文档
 
 - [Ubuntu 服务器私有预览](docs/local_demo.md#ubuntu-server-2404-云端试部署) — 在自己的电脑通过 SSH 隧道使用云端 CPU 识别。
-- [本机启动器与接口](docs/local_demo.md) — 已配置 GPU 环境的快捷方式、本机 API 和 2 核 2 GB 部署可行性评估。
-- [TypeScript 服务](server/README.md) — 阶段 2 的 Node 服务、Python worker 协议、构建与测试。
+- [网页服务部署与接口](docs/local_demo.md) — 构建产物、启动停止、回环访问、反向代理的 Host/Origin 与外部入口提示。
+- [Node 服务实现](server/README.md) — Node 服务、Python worker 协议、构建与测试。
 - [训练配置](configs/README.md) · [数据来源与划分](docs/data_sources/README.md) — 训练参数、数据发布方和样本数量。
 - [版本记录](CHANGELOG.md) — 各版本的主要变化。
 

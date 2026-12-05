@@ -6,6 +6,9 @@
     const acceptedTypes = new Set([
         "image/jpeg", "image/png", "image/bmp", "image/x-ms-bmp", "image/webp",
     ]);
+    // Pages opened through a proxy or public address upload to a remote server.
+    const loopbackHosts = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+    const externalEntry = !loopbackHosts.has(location.hostname);
     let file = null;
     let previewURL = null;
     let resultURL = null;
@@ -306,10 +309,12 @@
                 cancelRequest();
                 clearResult();
             }
-            serviceName = metadata.server_preview ? "服务器" : "本机服务";
+            serviceName = metadata.server_preview || externalEntry ? "服务器" : "本机服务";
             element("processing-note").textContent = metadata.server_preview
                 ? "点击识别后，图片将上传至服务器，在内存中处理"
-                : "图片仅在本机处理";
+                : externalEntry
+                    ? "通过外部页面访问，图片会上传到这台服务器，在内存中处理"
+                    : "图片仅在本机处理";
             metadataReady = true;
             maxUploadBytes = metadata.max_upload_bytes || maxUploadBytes;
             updateModelNote();

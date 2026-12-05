@@ -1,6 +1,6 @@
 # 本机识别服务（Node.js + TypeScript）
 
-阶段 2 的并行实现：Node 提供 HTTP、静态文件和进程管理，常驻 Python 子进程复用现有 `ImageClassifier`、Pillow、torchvision 与 PyTorch 完成模型推理。旧的 `src.backend.serve_demo`、图形启动器和 `start_demo.cmd` 仍保留，当前默认入口未切换（阶段 3 才处理入口）。
+Node 提供 HTTP、静态文件和进程管理，常驻 Python 子进程复用现有 `ImageClassifier`、Pillow、torchvision 与 PyTorch 完成模型推理。网页不再提供 Windows 桌面启动器或应用启动 CMD；部署方式、反向代理与资源占用见 [网页服务部署](../docs/local_demo.md)。旧的 `src.backend.serve_demo` 保留为兼容的 Python 单进程入口。
 
 ## 环境与构建
 
@@ -24,14 +24,15 @@ npm test        # 编译后运行 Node 测试
 npm start -- --device cpu --open-browser
 ```
 
-默认参数与现有启动器一致：
+默认参数：
 
 - 基线模型 `results/classification/goggles_v2_control/best.pt`；存在 `results/classification/goggles_v4_tail4/best.pt` 时自动作为 `candidate`。
 - 普通模式默认 GPU 0；加 `--server-preview` 时默认 CPU，并且同一时间只处理一张上传。
 - 默认端口 `8765`；`--port 0` 自动分配。服务只监听 `127.0.0.1`。
 - `--weights`、`--candidate`、`--no-candidate`、`--device`、`--python` 可覆盖默认值。
-- 就绪后只在成功握手并监听后输出启动器识别的行：
+- 就绪后只在成功握手并监听后输出：
   `Local goggles demo: http://127.0.0.1:<端口>`
+- Windows 使用 `.venv/Scripts/python.exe`，Linux 使用 `.venv/bin/python`；`--open-browser` 分别调用 `cmd` 与 `xdg-open`。
 
 示例：
 
@@ -85,6 +86,6 @@ Node 测试覆盖六个静态路径与响应头、Host/Origin、上传限制与�
 
 ## 未包含
 
-- 不切换快捷方式、Tk 启动器和 `start_demo.cmd`（阶段 3）。
+- 不提供 Windows 桌面启动器、快捷方式或应用启动 CMD（已按用户决定移除）。
 - 不打包 EXE、便携 Python/CUDA 环境，不部署、不推送。
 - 不训练、不重评准确率、不修改模型或封存测试集。
