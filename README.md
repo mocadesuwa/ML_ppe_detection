@@ -4,7 +4,7 @@
 
 # 实验室护目镜佩戴识别
 
-在自己的电脑上打开浏览器，拖入一张单人头像，查看护目镜佩戴状态、两类分数，并按需下载判断结果。图片在本机内存中处理。项目提供训练好的模型，普通 Windows 电脑使用 CPU 即可运行。
+打开识别网页，拖入一张单人头像，即可查看护目镜佩戴判断和两类分数，也可下载 JSON 结果。已有服务地址的用户只需要浏览器。自己搭建服务可按下文在 Windows 上用 CPU 启动，Linux 和反向代理配置见[网页部署说明](docs/local_demo.md)。图片在运行服务的机器内存中处理。
 
 **[快速开始](#快速开始)** · [启动识别](#启动识别) · [模型是怎样训练的](#模型是怎样训练的) · [常见问题](#常见问题) · [模型发布页](https://github.com/mocadesuwa/ML_ppe_detection/releases/tag/goggles-v2-control-model)
 
@@ -18,11 +18,12 @@
 
 在**这个文件夹**里，点击文件资源管理器顶部显示文件夹路径的地址栏，输入 `powershell`，按回车。接下来的命令都粘贴到弹出的窗口中执行。
 
-### 2. 确认电脑上有 Python
+### 2. 检查 Node.js 和 Python
 
-复制下面一行，粘贴到窗口，按回车。
+在 PowerShell 中分别检查两个运行环境。Node.js 需要 20 或更高版本；若找不到 node 命令，请安装 Node.js 后重新打开 PowerShell。
 
 ```powershell
+node --version
 py -3.12 --version
 ```
 
@@ -52,7 +53,7 @@ Expand-Archive -LiteralPath $modelZip -DestinationPath results/classification
 在项目文件夹的 PowerShell 中执行下面的命令。服务运行期间请保持窗口打开。
 
 ```powershell
-.\.venv\Scripts\python.exe -m src.backend.serve_demo --weights results/classification/goggles_v2_control/best.pt --device cpu --open-browser
+node server/dist/src/main.js --device cpu --port 8765 --open-browser
 ```
 
 浏览器打开后，右上方会显示 **本机服务已连接**。
@@ -63,15 +64,7 @@ Expand-Archive -LiteralPath $modelZip -DestinationPath results/classification
 
 用完后切回 PowerShell，按 **Ctrl+C** 停止服务。下次使用时，在同一文件夹重新运行这一条启动命令即可。
 
-### 网页服务（Node.js + Python）
-
-上面的命令直接由 Python 提供页面。项目另提供 Node.js 服务：Node 负责 HTTP、静态文件和进程管理，模型推理仍由常驻 Python 子进程完成，页面和接口不变。部署、反向代理和跨平台启动见 [网页服务部署](docs/local_demo.md)。
-
-```powershell
-node server\dist\src\main.js --device cpu --port 8765
-```
-
-`server/dist` 是随源码提交的构建产物，运行不需要 npm 安装；修改 `server/src` 后按 [server/README.md](server/README.md) 重新构建。服务默认监听 `127.0.0.1:8765`，与 Python 入口相同，二者不要同时占用同一端口。
+项目已附带编译好的网页和 Node 服务，直接运行无需安装 npm 依赖。TypeScript 负责网页交互和浏览器接口，Python 负责数据处理、训练、评估和推理。[前端开发说明](web/README.md) · [服务开发说明](server/README.md)
 
 ## 识别范围
 
