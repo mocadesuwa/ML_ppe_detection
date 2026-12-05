@@ -1,0 +1,13 @@
+{
+  "name": "goggles-web",
+  "private": true,
+  "description": "护目镜识别工作台的浏览器端源码；编译为 web/dist 下的普通脚本",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "watch": "tsc -p tsconfig.json --watch --preserveWatchOutput"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

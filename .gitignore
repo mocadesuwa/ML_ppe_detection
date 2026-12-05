@@ -1,6 +1,7 @@
 .venv/
 .cache/
 *.log
+node_modules/
 /护目镜识别.lnk
 __pycache__/
 *.py[cod]

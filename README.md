@@ -90,7 +90,7 @@ Expand-Archive -LiteralPath $modelZip -DestinationPath results/classification
 
 | 目录 | 职责 |
 | --- | --- |
-| `web/dist/` | 浏览器端的上传、结果展示和实验图表。HTML、CSS、JS 可直接编辑，无需打包。 |
+| `web/` | 浏览器端的上传、结果展示和实验图表。`src/` 为 TypeScript 源码，`npm run build` 生成 `dist/` 中的脚本；HTML、CSS 直接编辑。 |
 | `src/backend/` | 提供静态文件和 HTTP 接口，处理请求限制、模型选择与响应。 |
 | `src/inference/` | 单图解码与预测、设备选择、已登记头像匹配，以及命令行批量预测。 |
 | `src/model/` | 推理和训练共用的分类器检查点约定、模型加载与图像预处理。 |
