@@ -2,6 +2,7 @@
 
 | 日期 | 主要变化 |
 | --- | --- |
+| 2026-12-05 | 新增阶段 2 的 Node.js + TypeScript 本机服务与常驻 Python stdio worker，保留旧入口；完成新旧服务 CPU/GPU 对照、预览繁忙、并发关联、崩溃与进程清理验证。[实现说明](server/README.md) · [阶段记录](docs/language_architecture_plan.md#阶段-2-验收记录) |
 | 2026-12-05 | 重做识别工作台的 SVG 图标与状态表达，统一空、识别中、佩戴、未佩戴与故障语义，补齐 390px 布局和站点图标。[前端说明](web/README.md) |
 | 2026-12-05 | 按 HTTP 后端、推理、共享模型、训练评估及数据处理拆分 Python 实现，保留旧命令入口。[代码分区](README.md#代码分区) |
 | 2026-12-03 | 面向首次使用者重写安装和识别指南，新增 Windows 护目镜图标，实测双核 CPU 推理。合并文档与旧日志。[使用指南](README.md) · [资源占用](docs/local_demo.md) |

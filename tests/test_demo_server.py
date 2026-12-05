@@ -175,8 +175,10 @@ class DemoHttpTests(unittest.TestCase):
         self.assertEqual(connection.getresponse().status, 413)
 
     def test_cross_origin_and_foreign_host_are_rejected(self):
+        # The server rejects before reading the body; sending one here can race
+        # with its close on Windows and turn the expected 403 into a reset.
         for headers in ({"Origin": "https://example.org"}, {"Host": "foreign.example"}):
-            status, _, _ = self.request("POST", "/api/predict", png_bytes(), headers)
+            status, _, _ = self.request("POST", "/api/predict", None, headers)
             self.assertEqual(status, 403)
 
     def test_static_routes_do_not_expose_repository_or_weights(self):

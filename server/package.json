@@ -1,0 +1,19 @@
+{
+  "name": "goggles-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "护目镜本机识别服务的 Node.js + TypeScript 实现；模型推理由常驻 Python 子进程完成",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test dist/test/http.test.js dist/test/inference-worker.test.js",
+    "start": "node dist/src/main.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "5.9.3"
+  }
+}

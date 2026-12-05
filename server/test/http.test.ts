@@ -1,0 +1,361 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { IncomingHttpHeaders, request, Server } from "node:http";
+import { AddressInfo } from "node:net";
+import { resolve } from "node:path";
+import test from "node:test";
+
+import { ApplicationError, DemoApplication } from "../src/application";
+import { createDemoServer } from "../src/http";
+import { ModelsMetadata, PredictionResult } from "../src/protocol";
+
+const STATIC_ROOT = resolve(__dirname, "../../../web/dist");
+const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+
+class FakeApplication implements DemoApplication {
+  predict = async (modelId: string, content: Buffer): Promise<PredictionResult> => ({
+    model_id: modelId,
+    source_sha256: createHash("sha256").update(content).digest("hex"),
+    image_size: { width: 40, height: 50 },
+  });
+
+  metadata(): ModelsMetadata {
+    return {
+      models: [{ id: "baseline", name: "当前基线", run_name: "fixture", note: "fixture" }],
+      max_upload_bytes: MAX_UPLOAD_BYTES,
+    };
+  }
+}
+
+interface Response {
+  status: number;
+  headers: IncomingHttpHeaders;
+  body: Buffer;
+}
+
+interface RunningServer {
+  server: Server;
+  port: number;
+  close: () => Promise<void>;
+}
+
+async function startServer(
+  application: DemoApplication,
+  serverPreview = false,
+): Promise<RunningServer> {
+  const server = createDemoServer({
+    application,
+    staticRoot: STATIC_ROOT,
+    serverPreview,
+    log: () => undefined,
+  });
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once("error", rejectListen);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", rejectListen);
+      resolveListen();
+    });
+  });
+  const port = (server.address() as AddressInfo).port;
+  return {
+    server,
+    port,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    },
+  };
+}
+
+function requestServer(
+  port: number,
+  method: string,
+  path: string,
+  body?: Buffer,
+  headers: Record<string, string | number> = {},
+): Promise<Response> {
+  const requestHeaders = { ...headers };
+  if (body !== undefined && requestHeaders["Content-Length"] === undefined
+      && requestHeaders["Transfer-Encoding"] === undefined) {
+    requestHeaders["Content-Length"] = body.length;
+  }
+  return new Promise<Response>((resolveResponse, rejectResponse) => {
+    const req = request({
+      host: "127.0.0.1",
+      port,
+      method,
+      path,
+      headers: requestHeaders,
+    }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      res.on("end", () => resolveResponse({
+        status: res.statusCode ?? 0,
+        headers: res.headers,
+        body: Buffer.concat(chunks),
+      }));
+    });
+    req.on("error", rejectResponse);
+    if (body !== undefined) {
+      req.write(body);
+    }
+    req.end();
+  });
+}
+
+function json(response: Response): Record<string, unknown> {
+  return JSON.parse(response.body.toString("utf8")) as Record<string, unknown>;
+}
+
+function delay(milliseconds: number): Promise<void> {
+  return new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
+}
+
+test("serves the six whitelisted assets with the original headers", async () => {
+  const running = await startServer(new FakeApplication());
+  try {
+    for (const [path, expectedType] of [
+      ["/", "text/html"],
+      ["/favicon.svg", "image/svg+xml"],
+      ["/app.js", "text/javascript"],
+      ["/style.css", "text/css"],
+      ["/training.js", "text/javascript"],
+      ["/training-summary.json", "application/json"],
+    ] as const) {
+      const response = await requestServer(running.port, "GET", path);
+      assert.equal(response.status, 200, path);
+      assert.ok(String(response.headers["content-type"]).startsWith(expectedType), path);
+      assert.ok(response.body.length > 0, path);
+      assert.equal(response.headers["cache-control"], "no-store");
+      assert.match(String(response.headers["content-security-policy"]), /frame-ancestors 'none'/);
+      assert.equal(response.headers["x-content-type-options"], "nosniff");
+      assert.equal(response.headers["x-frame-options"], "DENY");
+    }
+    const models = await requestServer(running.port, "GET", "/api/models");
+    assert.equal(models.status, 200);
+    const metadata = json(models);
+    assert.equal((metadata.models as Array<{ id: string }>)[0].id, "baseline");
+    assert.equal(metadata.max_upload_bytes, MAX_UPLOAD_BYTES);
+    assert.equal(metadata.server_preview, false);
+  } finally {
+    await running.close();
+  }
+});
+
+test("rejects foreign hosts, cross-origin requests and non-whitelisted paths", async () => {
+  const running = await startServer(new FakeApplication());
+  try {
+    const forbiddenHeaders: Array<Record<string, string>> = [
+      { Origin: "https://example.org" },
+      { Host: "foreign.example" },
+      { Host: "127.0.0.1:1" },
+    ];
+    for (const headers of forbiddenHeaders) {
+      const response = await requestServer(
+        running.port, "POST", "/api/predict", Buffer.from("png"), headers,
+      );
+      assert.equal(response.status, 403);
+    }
+    for (const path of ["/.git/config", "/../README.md", "/weights/best.pt", "/dataset/", "/api/unknown"]) {
+      assert.equal((await requestServer(running.port, "GET", path)).status, 404, path);
+    }
+  } finally {
+    await running.close();
+  }
+});
+
+test("round-trips binary uploads and honors the selected model", async () => {
+  const running = await startServer(new FakeApplication());
+  try {
+    const image = Buffer.from("not-a-real-png-but-round-tripped");
+    const selected = await requestServer(
+      running.port, "POST", "/api/predict", image, { "X-Model-Id": "candidate" },
+    );
+    assert.equal(selected.status, 200);
+    const result = json(selected);
+    assert.equal(result.model_id, "candidate");
+    assert.equal(result.source_sha256, createHash("sha256").update(image).digest("hex"));
+    assert.deepEqual(result.image_size, { width: 40, height: 50 });
+
+    const defaultModel = await requestServer(running.port, "POST", "/api/predict", image);
+    assert.equal(json(defaultModel).model_id, "baseline");
+  } finally {
+    await running.close();
+  }
+});
+
+test("returns the original status codes for empty, oversized, chunked and bad requests", async () => {
+  const application = new FakeApplication();
+  application.predict = async (modelId: string) => {
+    if (modelId === "../weights") {
+      throw new ApplicationError(422, "请选择页面提供的模型。");
+    }
+    throw new ApplicationError(422, "图片无法读取，请使用完整、尺寸合适的静态图片。");
+  };
+  const running = await startServer(application);
+  try {
+    assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.alloc(0))).status, 413);
+    assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("bad"), {
+      "X-Model-Id": "../weights",
+    })).status, 422);
+    assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("bad"))).status, 422);
+
+    const oversized = await new Promise<Response>((resolveResponse, rejectResponse) => {
+      const req = request({
+        host: "127.0.0.1",
+        port: running.port,
+        method: "POST",
+        path: "/api/predict",
+        headers: { "Content-Length": String(MAX_UPLOAD_BYTES + 1) },
+      }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => resolveResponse({
+          status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks),
+        }));
+      });
+      req.on("error", rejectResponse);
+      req.end();
+    });
+    assert.equal(oversized.status, 413);
+
+    const chunked = await requestServer(running.port, "POST", "/api/predict", Buffer.from("abc"), {
+      "Transfer-Encoding": "chunked",
+    });
+    assert.equal(chunked.status, 400);
+    assert.equal((await requestServer(running.port, "POST", "/api/unknown", Buffer.from("x"))).status, 404);
+  } finally {
+    await running.close();
+  }
+});
+
+test("preview mode rejects a second upload before reading its body and then recovers", async () => {
+  let started = false;
+  let startWorker!: () => void;
+  const startedPromise = new Promise<void>((resolveStarted) => {
+    startWorker = resolveStarted;
+  });
+  let finish!: () => void;
+  const finished = new Promise<void>((resolveFinish) => {
+    finish = resolveFinish;
+  });
+  const application = new FakeApplication();
+  application.predict = async (modelId: string) => {
+    started = true;
+    startWorker();
+    await finished;
+    return { model_id: modelId };
+  };
+  const running = await startServer(application, true);
+  try {
+    const first = requestServer(running.port, "POST", "/api/predict", Buffer.from("first"));
+    await Promise.race([
+      startedPromise,
+      delay(2_000).then(() => {
+        throw new Error("first upload did not reach prediction");
+      }),
+    ]);
+    assert.equal(started, true);
+
+    const busy = await requestServer(running.port, "POST", "/api/predict", undefined, {
+      "Content-Length": "128",
+    });
+    assert.equal(busy.status, 503);
+    assert.match(String(json(busy).error), /稍后/);
+
+    finish();
+    assert.equal((await first).status, 200);
+    assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("retry"))).status, 200);
+  } finally {
+    finish();
+    await running.close();
+  }
+});
+
+test("concurrent requests keep their own uploads and model ids", async () => {
+  const application = new FakeApplication();
+  application.predict = async (modelId: string, content: Buffer) => {
+    await delay(Number(content.toString("utf8")));
+    return { model_id: modelId, body: content.toString("utf8") };
+  };
+  const running = await startServer(application);
+  try {
+    const results = await Promise.all([40, 5, 20, 1, 10].map(async (milliseconds) => {
+      const response = await requestServer(
+        running.port, "POST", "/api/predict", Buffer.from(String(milliseconds)),
+        { "X-Model-Id": `m-${milliseconds}` },
+      );
+      return json(response);
+    }));
+    assert.deepEqual(results.map((result) => result.body), ["40", "5", "20", "1", "10"]);
+    assert.deepEqual(results.map((result) => result.model_id), ["m-40", "m-5", "m-20", "m-1", "m-10"]);
+  } finally {
+    await running.close();
+  }
+});
+
+test("an aborted upload releases preview occupancy and does not poison the next request", async () => {
+  let abortStarted!: () => void;
+  const abortStartedPromise = new Promise<void>((resolveStarted) => {
+    abortStarted = resolveStarted;
+  });
+  const application = new FakeApplication();
+  application.predict = async (modelId: string, content: Buffer, signal?: AbortSignal) => {
+    if (content.toString("utf8") === "abort") {
+      abortStarted();
+      return new Promise<PredictionResult>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    }
+    return { model_id: modelId };
+  };
+  const running = await startServer(application, true);
+  try {
+    const req = request({
+      host: "127.0.0.1",
+      port: running.port,
+      method: "POST",
+      path: "/api/predict",
+      headers: { "Content-Length": "5" },
+    });
+    req.on("error", () => undefined);
+    req.write("abort");
+    await Promise.race([
+      abortStartedPromise,
+      delay(2_000).then(() => {
+        throw new Error("aborted upload did not reach prediction");
+      }),
+    ]);
+    req.destroy();
+    await delay(100);
+    assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("next"))).status, 200);
+  } finally {
+    await running.close();
+  }
+});
+
+test("closing the server ends a pending request without leaving the server hanging", async () => {
+  const application = new FakeApplication();
+  let started!: () => void;
+  const startedPromise = new Promise<void>((resolveStarted) => {
+    started = resolveStarted;
+  });
+  application.predict = async (modelId: string, content: Buffer, signal?: AbortSignal) => {
+    started();
+    return new Promise<PredictionResult>((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+  };
+  const running = await startServer(application);
+  const pending = requestServer(running.port, "POST", "/api/predict", Buffer.from("pending"));
+  const pendingRejection = assert.rejects(pending);
+  await startedPromise;
+  const closed = running.close();
+  await Promise.race([
+    closed,
+    delay(2_000).then(() => {
+      throw new Error("server close timed out");
+    }),
+  ]);
+  await pendingRejection;
+});

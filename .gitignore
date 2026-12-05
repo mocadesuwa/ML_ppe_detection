@@ -3,6 +3,7 @@
 *.log
 node_modules/
 /护目镜识别.lnk
+/server/dist/test/
 __pycache__/
 *.py[cod]
 /dataset/

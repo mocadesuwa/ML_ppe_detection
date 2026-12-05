@@ -23,6 +23,21 @@ curl.exe -H "X-Model-Id: baseline" --data-binary "@head.jpg" http://127.0.0.1:87
 
 将 `head.jpg` 换成头像路径。返回 JSON 包含 `label`、两类分数、图片尺寸、设备和耗时。可用模型由第一个接口列出。持有实验检查点时，可在启动命令追加 `--candidate <实验模型目录>/best.pt`。
 
+### 阶段 2：Node 服务（并行验证）
+
+阶段 2 的 Node.js + TypeScript 服务复用同一页面、模型核心和接口约定，模型推理仍由常驻 Python 子进程完成。旧的 `src.backend.serve_demo`、图形启动器和 `start_demo.cmd` 保持不变，**默认入口尚未切换**。
+
+```powershell
+cd server
+npm ci
+npm run build
+npm start -- --device cpu --open-browser
+```
+
+默认使用 `results/classification/goggles_v2_control/best.pt`，存在 `goggles_v4_tail4` 时自动加载为候选；普通模式默认 GPU 0，`--server-preview` 默认 CPU 且一次只处理一张上传。端口同样默认 `8765`，请先停止旧服务再启动，或使用 `--port` 指定其他端口。`--port 0` 会自动分配并在就绪行显示实际端口。
+
+Node 会在 Python worker 握手成功且 HTTP 监听完成后才输出 `Local goggles demo: ...`。进程关闭时会拒绝待处理请求并按进程树结束自己启动的 Python；worker 意外退出时 Node 服务停止并释放端口，需要重新启动。不会自动重启或改写模型。构建、帧协议、测试和限制见 [server/README.md](../server/README.md)。
+
 ## 2 核 2 GB 是否够用
 
 在 i7-12700H 的 Windows 机器上把服务限制为两个逻辑处理器，串行提交合成 JPEG。首次 224×224 请求含模型加载耗时 21.5 秒，随后 20 次 HTTP 往返中位数 19.75 毫秒，服务主进程工作集约 607 MiB、私有提交约 1146 MiB。再处理一张 4000×4000 图片，累计工作集峰值约 790 MiB、私有提交峰值约 1329 MiB。

@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { ApplicationError } from "../src/application";
+import { InferenceWorker } from "../src/inference-worker";
+
+const FAKE_WORKER = String.raw`
+function frame(value) {
+  const content = Buffer.from(JSON.stringify(value), "utf8");
+  const prefix = Buffer.alloc(4);
+  prefix.writeUInt32BE(content.length, 0);
+  return Buffer.concat([prefix, content]);
+}
+process.stdout.write(frame({
+  type: "ready",
+  metadata: {
+    models: [{ id: "baseline", name: "fixture", run_name: "fixture", note: "fixture" }],
+    max_upload_bytes: 8388608
+  }
+}));
+console.error("fake worker ready");
+let pending = Buffer.alloc(0);
+process.stdin.on("data", (chunk) => {
+  pending = Buffer.concat([pending, chunk]);
+  for (;;) {
+    if (pending.length < 4) return;
+    const length = pending.readUInt32BE(0);
+    if (pending.length < 4 + length) return;
+    const header = JSON.parse(pending.subarray(4, 4 + length).toString("utf8"));
+    const total = 4 + length + header.meta_len + header.image_len;
+    if (pending.length < total) return;
+    const image = pending.subarray(4 + length + header.meta_len, total);
+    pending = pending.subarray(total);
+    const text = image.toString("utf8");
+    if (text === "CRASH") { process.exit(7); }
+    if (text === "BADFRAME") {
+      process.stdout.write(Buffer.from([0, 0, 0, 7, 110, 111, 116, 106, 115, 111, 110]));
+      return;
+    }
+    if (text === "ERROR") {
+      process.stdout.write(frame({ type: "error", id: header.id, status: 422, error: "fixture error" }));
+      return;
+    }
+    const delay = Number(text) || 0;
+    setTimeout(() => {
+      process.stdout.write(frame({
+        type: "result", id: header.id, status: 200,
+        body: { model_id: header.model, body: text }
+      }));
+    }, delay);
+  }
+});
+process.stdin.on("end", () => process.exit(0));
+`;
+
+function createWorker(options: { handshakeTimeoutMs?: number } = {}): {
+  worker: InferenceWorker;
+  logs: string[];
+  directory: string;
+} {
+  const directory = mkdtempSync(join(tmpdir(), "goggles-worker-"));
+  const script = join(directory, "fake-worker.js");
+  writeFileSync(script, FAKE_WORKER, "utf8");
+  const logs: string[] = [];
+  const worker = new InferenceWorker({
+    command: process.execPath,
+    args: [script],
+    cwd: directory,
+    handshakeTimeoutMs: options.handshakeTimeoutMs ?? 5_000,
+    log: (message) => logs.push(message),
+  });
+  return { worker, logs, directory };
+}
+
+function remove(directory: string): void {
+  rmSync(directory, { recursive: true, force: true });
+}
+
+test("reads the handshake and correlates out-of-order results", async () => {
+  const { worker, logs, directory } = createWorker();
+  try {
+    const metadata = await worker.ready();
+    assert.equal(metadata.models[0].id, "baseline");
+    assert.equal(metadata.max_upload_bytes, 8 * 1024 * 1024);
+    assert.equal(worker.metadata().models[0].run_name, "fixture");
+    const [slow, fast, middle] = await Promise.all([
+      worker.predict("slow-model", Buffer.from("30")),
+      worker.predict("fast-model", Buffer.from("0")),
+      worker.predict("middle-model", Buffer.from("10")),
+    ]);
+    assert.deepEqual(slow, { model_id: "slow-model", body: "30" });
+    assert.deepEqual(fast, { model_id: "fast-model", body: "0" });
+    assert.deepEqual(middle, { model_id: "middle-model", body: "10" });
+    assert.ok(logs.some((line) => line.includes("fake worker ready")));
+  } finally {
+    await worker.close();
+    remove(directory);
+  }
+});
+
+test("maps worker errors and survives one bad request", async () => {
+  const { worker, directory } = createWorker();
+  try {
+    await worker.ready();
+    await assert.rejects(
+      worker.predict("baseline", Buffer.from("ERROR")),
+      (error: Error) => error instanceof ApplicationError && error.status === 422
+        && error.message === "fixture error",
+    );
+    const result = await worker.predict("baseline", Buffer.from("ok"));
+    assert.deepEqual(result, { model_id: "baseline", body: "ok" });
+  } finally {
+    await worker.close();
+    remove(directory);
+  }
+});
+
+test("fails pending requests when the child crashes", async () => {
+  const { worker, directory } = createWorker();
+  try {
+    await worker.ready();
+    await assert.rejects(worker.predict("baseline", Buffer.from("CRASH")), /识别服务已退出/);
+    await assert.rejects(worker.predict("baseline", Buffer.from("after")), /识别服务已停止|识别服务已退出/);
+  } finally {
+    await worker.close();
+    remove(directory);
+  }
+});
+
+test("fails all pending requests on a corrupt worker frame", async () => {
+  const { worker, directory } = createWorker();
+  try {
+    await worker.ready();
+    const pending = worker.predict("baseline", Buffer.from("BADFRAME"));
+    await assert.rejects(pending, /无效的数据/);
+    assert.equal(worker.metadata().models[0].id, "baseline");
+  } finally {
+    await worker.close();
+    remove(directory);
+  }
+});
+
+test("closing rejects pending work and reaps the child", async () => {
+  const { worker, directory } = createWorker();
+  try {
+    await worker.ready();
+    const pending = worker.predict("baseline", Buffer.from("30"));
+    const pendingRejection = assert.rejects(pending, /识别服务已停止/);
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 20));
+    await worker.close();
+    await pendingRejection;
+    await assert.rejects(worker.predict("baseline", Buffer.from("after")), /识别服务已停止/);
+  } finally {
+    await worker.close();
+    remove(directory);
+  }
+});
+
+test("rejects the handshake when the child exits before becoming ready", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "goggles-worker-"));
+  try {
+    const worker = new InferenceWorker({
+      command: process.execPath,
+      args: ["-e", "process.exit(3)"],
+      cwd: directory,
+      handshakeTimeoutMs: 2_000,
+      log: () => undefined,
+    });
+    await assert.rejects(worker.ready(), /退出|启动/);
+    await worker.close();
+  } finally {
+    remove(directory);
+  }
+});

@@ -1,6 +1,6 @@
-﻿# 护目镜项目语言边界与迁移方案
+# 护目镜项目语言边界与迁移方案
 
-设计基线为本地提交 `2785a93`。本文供评审，实施尚未开始。
+设计基线为本地提交 `2785a93`。阶段 0–2 已按文末记录实施；阶段 3 起尚未开始。
 
 ## 评估结论
 
@@ -70,3 +70,33 @@
 
 2026-12-05 11:58 北京时间。阶段 1 网页 TypeScript 迁移完成，CodeBuddy 实施，主 Agent 独立验收。网页应用逻辑和图表源码在 web/src；npm 锁定 TypeScript 5.9.3，严格检查后仍输出原有两个普通 JS 文件。HTML、CSS、服务端和模型未改。更新根 README、web/README.md、.gitignore 及 web 构建配置。
 空目录仅复制配置、锁文件和源码，npm ci、npm run check、npm run build 均通过，两份 JS 的 SHA-256 与交付文件完全相同。项目回归 238 项通过（30.332 秒）。Chrome 验收前两次在选图后等待按钮可用超时；将实窗置前并调整浏览器后台节流参数后完整通过，未确认前两次超时的唯一原因。GPU 识别、下载字段与源图摘要、损坏及多图替换、训练指标和资料切换、清空、390px 布局均通过。未重测 Tk 实窗或重新评价准确率。本次授权阶段 0–1 至此结束。日志 .cache/ts-accept-build.log、.cache/ts-accept-focus.log 和 build.log。
+
+## 阶段 2 验收记录
+
+2026-12-05 12:21 北京时间，实施基线 `ba9568b`。阶段 2 的常驻 Python stdio worker 与 Node.js + TypeScript 本机服务已完成，CodeBuddy 实施，主 Agent 复核。旧 Python 服务、Tk 启动器、快捷方式和 `start_demo.cmd` 未改，默认入口仍是旧服务；阶段 3 尚未开始。
+
+### 实现范围
+
+- `src/backend/inference_worker.py`：4 字节大端长度前缀 + UTF-8 JSON header + 元数据 + 原始图片的帧协议；启动握手返回模型清单与上传上限；复用 `DemoApplication` / `ImageClassifier`，模型按进程缓存；日志只写 stderr；损坏帧、截断正文、超界长度直接关闭流，单次预测错误按 422/500 返回并保持后续帧可用。
+- `server/`：Node TypeScript 服务、worker 客户端、HTTP 层、CLI 与测试。`server/dist/src/*.js` 为提交的运行产物，`server/dist/test/` 由测试生成并忽略。Node 只在 worker 握手和 HTTP 监听都成功后打印原有就绪行。
+- HTTP 继续使用 `web/dist` 的六个静态路径、原 Content-Type、CSP、`no-store`、Host/Origin 检查和 `127.0.0.1` 绑定；保留 `GET /api/models`、`POST /api/predict`、`X-Model-Id`、8 MiB 上限、模型选择、预览单请求占用与中文错误。
+- 普通模式按 HTTP 请求 UUID 关联 worker 结果；预览模式在读取正文前占用名额，中断或完成后释放。关闭时拒绝待处理请求、停止监听、关闭管道并按进程树回收 Python（Windows 使用 `taskkill /T`，因为项目 `.venv` 的 `python.exe` 会再启动实际解释器）；worker 意外退出时服务以非零码结束并释放端口，不自动重启。
+
+### 验证结果
+
+- Python 回归 245 项通过（29.032 秒，包含新增 7 项 worker 协议测试）；Node 14 项通过（8.201 秒）。`npm ci`、`npm run check`、`npm run build` 通过；在只复制配置、锁文件和源码的空目录中构建，五个 `dist/src/*.js` 的 SHA-256 与交付文件完全一致。证据：`.cache/language-phase2/build-check-final.log`、`repo-hashes-final.txt`、`temp-hashes-final.txt`。
+- 真实新旧服务对照使用已登记验证头像 `sh17_p15200454`（1785 × 2634，`val`，`wearing_goggles`，源图 SHA-256 `98a41de71919780b1c6abe667e1da0121ade8c3fe330fe408d1bb5008b72512b`）。CPU 与 GPU 0 分别启动旧 Python 服务和新 Node 服务，端口均为 0；两侧模型清单、baseline/candidate 预测字段、损坏图及未知模型（422）、空正文（413）、跨源（403）、目录穿越（404）全部一致，浮点最大差 0.0，结束后两个端口均不可连接。
+- CPU：baseline 首次/第二次 `elapsed_ms` 旧 3307.7/36.5、新 2921.2/35.6；HTTP 墙钟旧 3467.1/201.3、新 3091.7/211.0 ms；candidate 首次旧 148.2、新 133.3 ms。整棵进程树峰值 RSS 旧 638.3 MiB、新 720.2 MiB；私有提交旧 1656.2 MiB、新 1687.1 MiB。启动到就绪旧 177.9 ms、新 317.1 ms；停止旧 67.2 ms、新 67.6 ms。
+- GPU 0：baseline 首次/第二次 `elapsed_ms` 旧 3530.0/83.5、新 3514.9/34.5；HTTP 墙钟旧 3683.4/281.0、新 3684.6/241.4 ms；candidate 首次旧 216.1、新 151.5 ms。整棵进程树峰值 RSS 旧 1061.9 MiB、新 1159.5 MiB；私有提交旧 2210.5 MiB、新 2267.1 MiB。启动到就绪旧 178.2 ms、新 317.4 ms；停止旧 116.0 ms、新 108.1 ms。以上为一次本机观测，不作为性能门槛。
+- 真实预览模式（新服务 CPU）：首张 200、`elapsed_ms` 3015.4，占用期间第二张 503 且返回原繁忙提示，首张结束后重试 200（35.6 ms），停止后端口关闭。证据：`.cache/language-phase2/preview-new.json`、`preview-new.log`。
+- 真实并发（新服务 CPU）：三张不同图片分别使用 baseline/candidate/baseline 并发提交，全部 200，`source_sha256` 与模型 ID 均对应自己的请求，端口关闭；证据：`.cache/language-phase2/concurrent-new.json`、`concurrent-new.log`。
+- 失败清理：终止新服务的 Python worker 进程树后，Node 以退出码 1 结束，端口关闭，后续连接被拒绝；证据：`.cache/language-phase2/worker-crash-new.json`、`worker-crash-new.log`。直接调用 worker 关闭后，系统中不再有 `src.backend.inference_worker` 进程。
+- 旧回归的跨源用例改为不发送正文，避免旧 Python 服务在读取正文前返回 403 时的 Windows 客户端竞态；修复后 245 项全量回归通过，该用例连续 5 次通过，旧服务代码未改。
+- 新旧服务都使用同一 `goggles_v2_control` 与 `goggles_v4_tail4` 权重；未重新训练、未改数据、未消耗封存测试集。完整输出见 `.cache/language-phase2/compare-cpu-final.json` / `.log`、`compare-gpu-final.json` / `.log`。
+
+### 限制与下一步
+
+- 本次未重新执行 Chrome 页面验收，也未重测 Tk 实窗；`web/dist` 文件未修改，Node 服务的六个静态路径与响应头由 Node 测试覆盖。阶段 3 切换入口时再按启动器、重复启动、停止、重启、端口占用和 60 秒超时验收。
+- Node 进程树比旧服务多 Node 本身与 Windows `conhost`；CPU 与 GPU 峰值 RSS 分别多约 82 MiB、98 MiB，私有提交多约 31 MiB、57 MiB。2 GB 主机上的余量仍需在阶段 3 或部署前单独测量。
+- 未实现 worker 自动重启、端口占用提示的启动器适配、跨平台实机验证或应用打包；这些属于后续阶段或另行授权范围。
+- 主 Agent 复核了实现范围和验证记录，本机重新构建并通过全部 14 项 Node 测试。阶段 2 独立本地提交。
