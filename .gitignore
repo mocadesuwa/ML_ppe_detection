@@ -1,5 +1,6 @@
 .venv/
 .cache/
+/.archive/
 *.log
 node_modules/
 /护目镜识别.lnk
