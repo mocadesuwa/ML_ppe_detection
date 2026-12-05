@@ -24,8 +24,8 @@
     const run = summary.experiments.find((item) => item.id === element("curve-run").value);
     const loss = element("curve-metric").value === "loss";
     const series = loss
-      ? [["train_loss", "训练损失", "#6911d4"], ["val_loss", "验证损失", "#00a493"]]
-      : [["val_macro_f1", "验证 macro-F1", "#6911d4"]];
+      ? [["train_loss", "训练损失", "#7d8498"], ["val_loss", "验证损失", "#31efb8"]]
+      : [["val_macro_f1", "验证 macro-F1", "#31efb8"]];
     const maximum = loss
       ? Math.max(...run.history.flatMap((row) => [row.train_loss, row.val_loss])) * 1.1
       : 1;
@@ -39,7 +39,7 @@
     for (let tick = 0; tick <= 4; tick++) {
       const value = maximum * tick / 4;
       chart.append(svgElement("line", {
-        x1: 48, x2: width - 20, y1: y(value), y2: y(value), stroke: "#eef0f2",
+        x1: 48, x2: width - 20, y1: y(value), y2: y(value), stroke: "#2c2f37",
       }));
       chart.append(svgElement("text", {
         x: 37, y: y(value) + 4, "text-anchor": "end", class: "chart-label",
@@ -47,6 +47,14 @@
     }
     for (const [field, title, color] of series) {
       const points = run.history.map((row) => `${x(row.epoch)},${y(row[field])}`).join(" ");
+      if (!loss) {
+        const first = run.history[0];
+        const last = run.history[run.history.length - 1];
+        chart.append(svgElement("polygon", {
+          points: `${x(first.epoch)},191 ${points} ${x(last.epoch)},191`,
+          fill: "rgba(49, 239, 184, 0.1)", stroke: "none",
+        }));
+      }
       chart.append(svgElement("polyline", {points, fill: "none", stroke: color, "stroke-width": 2.5}));
       for (const row of run.history) {
         const dot = svgElement("circle", {cx: x(row.epoch), cy: y(row[field]), r: 3.5, fill: color});
