@@ -11,7 +11,7 @@ from pathlib import Path
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from src.json_io import canonical, read_json
-from src.model.classification_model import completed_training_record, load_classifier, prediction_row
+from src.model.classification_model import completed_training_record, load_classifier, predict_image
 from src.common import local_caches, project_path, select_device, sha256
 
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
@@ -71,8 +71,8 @@ class ImageClassifier:
             if (sha256(self.weights) != self.weights_digest
                     or sha256(self.weights.parent / "experiment.json") != self.record_digest):
                 raise ValueError("模型文件或运行记录已变化，请重启演示服务。")
-            import torch
             if self.network is None:
+                import torch
                 from src.model.preprocessing import build_transform
                 local_caches()
                 torch.set_num_threads(2)
@@ -84,11 +84,10 @@ class ImageClassifier:
                     self.network = None
                     raise ValueError("模型检查点与已完成训练记录不一致。")
                 self.transform = build_transform()
-            with torch.inference_mode():
-                logits = self.network(self.transform(image).unsqueeze(0).to(self.device))
-                if logits.shape != (1, 2) or not torch.isfinite(logits).all():
-                    raise RuntimeError("模型没有返回有效的两类分数。")
-                row = prediction_row(logits.softmax(1).cpu().tolist()[0], CLASSES)
+            row = predict_image(
+                self.network, image, self.transform, self.device, CLASSES,
+                invalid_output_message="模型没有返回有效的两类分数。",
+            )
         return {**row, "image_size": size, "source_sha256": digest, "known_splits": known,
                 "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
                 "weights_sha256": self.weights_digest, "device": self.device,

@@ -154,3 +154,16 @@ def prediction_row(probabilities: list[float], classes: list[str]) -> dict:
     index = max(range(len(classes)), key=probabilities.__getitem__)
     return {"class_id": index, "label": classes[index], "score": probabilities[index],
             "probabilities": {name: value for name, value in zip(classes, probabilities)}}
+
+
+def predict_image(network, image, transform, device: str, classes: list[str], *,
+                  invalid_output_message: str = "Invalid classification output") -> dict:
+    """Classify one decoded RGB head using the loaded model and its class order."""
+    import torch
+
+    with torch.inference_mode():
+        batch = transform(image).unsqueeze(0).to(device)
+        logits = network(batch)
+        if logits.shape != (1, len(classes)) or not torch.isfinite(logits).all():
+            raise RuntimeError(invalid_output_message)
+        return prediction_row(logits.softmax(1).cpu().tolist()[0], classes)

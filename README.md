@@ -97,7 +97,7 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 | `server/` | Node.js + TypeScript 网页服务、Python stdio worker 客户端和测试；构建产物可直接运行。 |
 | `src/backend/` | 常驻 Python 推理进程接收 Node 转发的图片，调用所选模型并返回结果。 |
 | `src/inference/` | 单图解码与预测、设备选择、已登记头像匹配，以及命令行批量预测。 |
-| `src/model/` | 推理和训练共用的分类器检查点约定、模型加载与图像预处理。 |
+| `src/model/` | 分类器初始化、检查点加载、图像预处理，以及网页和离线入口共用的单张头像推理。 |
 | `src/training/` | 训练预检、训练计划、参数更新、验证与离线评估。 |
 | `src/data/` | 原始数据导入、头像裁剪、复核、划分及冻结数据集导出。 |
 
