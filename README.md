@@ -72,6 +72,8 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 
 在 24 张保留头像中，模型判断正确 19 张；6 张实际佩戴的头像中识别出 3 张。分类分数表示模型对两类的相对倾向。课程演示之外，实验室安全检查仍需人工确认。[实验结果](docs/goggles_improvement_report.md)
 
+可在本机用独立命令查看护目镜框与双眼的相对位置及拒判原因。[离线位置对照](docs/goggles_position_demo.md)
+
 ## 模型是怎样训练的
 
 网页使用的 `goggles_v2_control` 模型来自一次护目镜二分类训练。**核心训练代码是 `train_classification.py` 中的 `start()` 函数**，负责加载预训练模型、更新参数、逐轮验证和保存权重。[查看训练代码](src/training/train_classification.py) · [查看本次训练配置](configs/goggles_classification_v2_control.yaml)

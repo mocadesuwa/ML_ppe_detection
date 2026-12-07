@@ -2,6 +2,7 @@
 
 | 日期 | 主要变化 |
 | --- | --- |
+| 2026-12-07 | 新增本机护目镜与眼区的位置对照命令，记录覆盖判定和拒判原因。[离线实验说明](docs/goggles_position_demo.md) |
 | 2026-12-07 | 退役 16 个顶层 Python 转发模块。预检与训练共用模型初始化，网页与离线预测共用单图推理。[入口迁移说明](README.md#代码分区) |
 | 2026-12-05 | 移除 Windows 桌面启动器、快捷方式生成与应用启动 CMD；网页由 Node + Python 服务提供，补充构建、启动停止、反向代理与外部入口提示。[部署说明](docs/local_demo.md) · [阶段记录](docs/language_architecture_plan.md#阶段-3-验收记录) |
 | 2026-12-05 | 新增阶段 2 的 Node.js + TypeScript 本机服务与常驻 Python stdio worker，保留旧入口；完成新旧服务 CPU/GPU 对照、预览繁忙、并发关联、崩溃与进程清理验证。[实现说明](server/README.md) · [阶段记录](docs/language_architecture_plan.md#阶段-2-验收记录) |
