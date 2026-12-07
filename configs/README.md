@@ -16,8 +16,8 @@
 | [v4_smoke](goggles_classification_v4_smoke.yaml) | 第四轮最深解冻范围的两轮短跑 | 原v3，272张 |
 
 ```powershell
-python -m src.classification_data check --data dataset/goggles/classification_v3_20261022
-python -m src.train_classification --config configs/goggles_classification_v2_control.yaml --dry-run
+python -m src.data.classification_data check --data dataset/goggles/classification_v3_20261022
+python -m src.training.train_classification --config configs/goggles_classification_v2_control.yaml --dry-run
 ```
 
 分类训练入口默认与`--dry-run`均只检查和打印计划。真实训练必须显式提供`--start`并通过匹配预检；四轮实验均已完成，继续保留 control，详见[实际结果](../docs/goggles_improvement_report.md)。输出目录不能覆盖，新实验需新配置、新预检和新的独立保留评价。

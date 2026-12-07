@@ -103,6 +103,8 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 
 页面通过 `POST /api/predict` 调用后端，后端把图片字节交给 `src/inference/image_classifier.py`。调整模型输入尺寸或归一化时，共用实现位于 `src/model/preprocessing.py`。离线训练从 `python -m src.training.train_classification` 进入，实际训练仍需显式传入 `--start`。
 
+旧脚本中的顶层 Python 命令和导入需加上对应的子包名。例如，头像裁剪用 `src.data.prepare_head_crops`，分类预测用 `src.inference.predict_classification`，评估用 `src.training.evaluate_classification`，模型加载用 `src.model.classification_model`。命令参数沿用原格式。
+
 ## 项目文档
 
 - [Ubuntu 服务器私有预览](docs/local_demo.md#ubuntu-server-2404-云端试部署) — 在自己的电脑通过 SSH 隧道使用云端 CPU 识别。

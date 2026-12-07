@@ -205,7 +205,7 @@ def dataset_fingerprint(config: dict) -> str:
 def require_review(config: dict) -> None:
     review_path = Path(config["path"]) / "quality_review.json"
     if not review_path.is_file():
-        raise RuntimeError("Inspect the label sheets and record the data review first: python -m src.review_dataset --help")
+        raise RuntimeError("Inspect the label sheets and record the data review first: python -m src.data.review_dataset --help")
     try:
         review = json.loads(review_path.read_text(encoding="utf-8"))
     except (ValueError, OSError) as error:

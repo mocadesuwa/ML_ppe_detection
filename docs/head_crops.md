@@ -35,8 +35,8 @@
 以下为通用示例调用；真实处理使用独立的最终框清单，不直接运行示例路径：
 
 ```powershell
-python -X utf8 -m src.prepare_head_crops --manifest configs/head_crops.example.json --output dataset/goggles/heads_v1 --dry-run
-python -X utf8 -m src.prepare_head_crops --manifest configs/head_crops.example.json --output dataset/goggles/heads_v1
+python -X utf8 -m src.data.prepare_head_crops --manifest configs/head_crops.example.json --output dataset/goggles/heads_v1 --dry-run
+python -X utf8 -m src.data.prepare_head_crops --manifest configs/head_crops.example.json --output dataset/goggles/heads_v1
 ```
 
 `--dry-run`会读取原图尺寸与哈希、检查全部框并打印计划，不创建输出。它与不读取数据内容的训练计划dry-run用途不同。
@@ -60,7 +60,7 @@ heads_v1/
 ## 生成后只读检查
 
 ```powershell
-python -X utf8 -m src.check_head_crops --crops dataset/goggles/heads_v1
+python -X utf8 -m src.data.check_head_crops --crops dataset/goggles/heads_v1
 ```
 
 程序重新读取原始清单、原图和头像，检查：
@@ -77,8 +77,8 @@ python -X utf8 -m src.check_head_crops --crops dataset/goggles/heads_v1
 标签及来源组实际明确后，可单独生成划分清单。下例的`class_a/class_b`是中性格式示例，必须替换为已确认且与每项`label`精确一致的名称，不是课程类别要求。上面的两张无标签演示图不能运行此划分。
 
 ```powershell
-python -X utf8 -m src.split_head_crops --crops dataset/goggles/heads_v1 --classes class_a class_b --ratios 0.7 0.2 0.1 --seed 42 --output dataset/goggles/splits_v1 --dry-run
-python -X utf8 -m src.split_head_crops --crops dataset/goggles/heads_v1 --classes class_a class_b --ratios 0.7 0.2 0.1 --seed 42 --output dataset/goggles/splits_v1
+python -X utf8 -m src.data.split_head_crops --crops dataset/goggles/heads_v1 --classes class_a class_b --ratios 0.7 0.2 0.1 --seed 42 --output dataset/goggles/splits_v1 --dry-run
+python -X utf8 -m src.data.split_head_crops --crops dataset/goggles/heads_v1 --classes class_a class_b --ratios 0.7 0.2 0.1 --seed 42 --output dataset/goggles/splits_v1
 ```
 
 两个命令都会执行完整性检查，并验证输出目录为新目录、位于头像与原图目录之外；`--dry-run`只打印计划，不创建文件。正式运行在重新核对输入及计划后发布`splits_v1/splits_manifest.json`，不复制或修改图片、标签。
