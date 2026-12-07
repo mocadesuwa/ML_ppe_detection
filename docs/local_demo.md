@@ -155,13 +155,17 @@ Environment=PYTHONIOENCODING=utf-8
 WantedBy=multi-user.target
 ```
 
-**阿里云实机验证（2026-12-04）**。Ubuntu 24.04.5、2 vCPU、系统可见内存 1740 MiB、无 swap，单进程运行发布模型。通过 SSH 隧道测量 HTTP 往返时间，首张 224×224 合成图耗时 5.28 秒，随后 10 次中位数约 76 毫秒，一张 4000×4000 合成图耗时 610 毫秒。另一次上传占用处理名额时，新请求收到 HTTP 503；首个上传结束后重试成功。这次测量使用的是旧的 Python HTTP 入口；改为 Node 服务后的时延与内存没有在该主机复测。
+**阿里云实机验证（2026-12-04）**。Ubuntu 24.04.5、2 vCPU、系统可见内存 1740 MiB、无 swap，单进程运行发布模型。通过 SSH 隧道测量 HTTP 往返时间，首张 224×224 合成图耗时 5.28 秒，随后 10 次中位数约 76 毫秒，一张 4000×4000 合成图耗时 610 毫秒。另一次上传占用处理名额时，新请求收到 HTTP 503；首个上传结束后重试成功。这组数据来自当时的 Python HTTP 入口。
 
 systemd 记录的服务内存峰值约 674 MiB（同一 Python 入口），核查时整机可用内存约 651 MiB，服务重启次数和 OOM 次数均为 0。真实 Chrome 通过隧道提交测试图并下载了对应的 CPU 判断 JSON。这些结果覆盖单用户私有演示；使用合成图和项目图标只验证运行与资源占用。
+
+**ECS 常驻服务切换（2026-12-07）**。先在独立回环端口核对新版六个网页资源、模型清单、CPU 推理、坏图、繁忙与恢复，再将原 `goggles-preview.service` 切换到 Node 24.16.0 和常驻 Python 推理进程。在原端口 `127.0.0.1:8765` 重复上述检查，同一图片的两类分数与切换前一致。继续使用单模型 CPU 私有预览和原 SSH 隧道入口。
+
+实际部署复用旧目录中的 CPU 虚拟环境、权重和实验记录。新发布目录的 `.cache` 指向 systemd 的可写 `RuntimeDirectory`。服务启动命令由 `/etc/systemd/system/goggles-preview.service.d/60-node.conf` 覆盖。需要回退时，将该文件移出 drop-in 目录，执行 `sudo systemctl daemon-reload` 和 `sudo systemctl restart goggles-preview.service`，然后在原端口上传一张图片复核。原安装目录和原 unit 均保留。
 
 ## 限制
 
 - 服务一次只加载一套模型组合，不自动重启；Python worker 意外退出时 Node 服务停止并释放端口，需要重新启动。
 - 预览模式的单请求占用、普通模式的并发关联与进程清理由 Node 测试和阶段 2 实测覆盖；本轮未重新测量并发吞吐或准确率。
-- 反向代理与 systemd 示例未在本轮的真实 nginx、systemd 或云主机执行；本机只用等价转发脚本验证了转发所需的 Host/Origin 约定和页面行为。
+- 反向代理的 Host/Origin 约定在本机验证过，云端常驻服务通过回环入口验证。公网 nginx 入口尚未实测。
 - 不提供应用打包、Windows 桌面启动器或安装程序；浏览器直接访问服务地址即可。
