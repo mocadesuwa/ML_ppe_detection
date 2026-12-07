@@ -11,23 +11,14 @@ export interface DemoServerOptions {
   log?: (message: string) => void;
 }
 
-const STATIC_FILES: Record<string, string> = {
-  "/": "text/html; charset=utf-8",
-  "/favicon.svg": "image/svg+xml",
-  "/app.js": "text/javascript; charset=utf-8",
-  "/style.css": "text/css; charset=utf-8",
-  "/training.js": "text/javascript; charset=utf-8",
-  "/training-summary.json": "application/json; charset=utf-8",
-};
-
-const STATIC_NAMES: Record<string, string> = {
-  "/": "index.html",
-  "/favicon.svg": "favicon.svg",
-  "/app.js": "app.js",
-  "/style.css": "style.css",
-  "/training.js": "training.js",
-  "/training-summary.json": "training-summary.json",
-};
+const STATIC_FILES = new Map<string, { filename: string; contentType: string }>([
+  ["/", { filename: "index.html", contentType: "text/html; charset=utf-8" }],
+  ["/favicon.svg", { filename: "favicon.svg", contentType: "image/svg+xml" }],
+  ["/app.js", { filename: "app.js", contentType: "text/javascript; charset=utf-8" }],
+  ["/style.css", { filename: "style.css", contentType: "text/css; charset=utf-8" }],
+  ["/training.js", { filename: "training.js", contentType: "text/javascript; charset=utf-8" }],
+  ["/training-summary.json", { filename: "training-summary.json", contentType: "application/json; charset=utf-8" }],
+]);
 
 const SECURITY_HEADERS = {
   "Cache-Control": "no-store",
@@ -106,16 +97,16 @@ async function handleGet(
     sendJson(response, 200, { ...metadata, server_preview: options.serverPreview }, false);
     return;
   }
-  if (!(path in STATIC_FILES)) {
+  const file = STATIC_FILES.get(path);
+  if (!file) {
     sendJson(response, 404, { error: "页面不存在。" }, false);
     return;
   }
-  const filename = STATIC_NAMES[path];
   try {
-    const content = await readFile(join(options.staticRoot, filename));
-    sendBytes(response, 200, content, STATIC_FILES[path], false);
+    const content = await readFile(join(options.staticRoot, file.filename));
+    sendBytes(response, 200, content, file.contentType, false);
   } catch (error) {
-    options.log?.(`http: cannot read static file ${filename}: ${(error as Error).message}`);
+    options.log?.(`http: cannot read static file ${file.filename}: ${(error as Error).message}`);
     sendJson(response, 500, { error: "页面读取失败。" }, false);
   }
 }

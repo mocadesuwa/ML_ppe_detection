@@ -5,22 +5,14 @@ const node_http_1 = require("node:http");
 const promises_1 = require("node:fs/promises");
 const node_path_1 = require("node:path");
 const application_1 = require("./application");
-const STATIC_FILES = {
-    "/": "text/html; charset=utf-8",
-    "/favicon.svg": "image/svg+xml",
-    "/app.js": "text/javascript; charset=utf-8",
-    "/style.css": "text/css; charset=utf-8",
-    "/training.js": "text/javascript; charset=utf-8",
-    "/training-summary.json": "application/json; charset=utf-8",
-};
-const STATIC_NAMES = {
-    "/": "index.html",
-    "/favicon.svg": "favicon.svg",
-    "/app.js": "app.js",
-    "/style.css": "style.css",
-    "/training.js": "training.js",
-    "/training-summary.json": "training-summary.json",
-};
+const STATIC_FILES = new Map([
+    ["/", { filename: "index.html", contentType: "text/html; charset=utf-8" }],
+    ["/favicon.svg", { filename: "favicon.svg", contentType: "image/svg+xml" }],
+    ["/app.js", { filename: "app.js", contentType: "text/javascript; charset=utf-8" }],
+    ["/style.css", { filename: "style.css", contentType: "text/css; charset=utf-8" }],
+    ["/training.js", { filename: "training.js", contentType: "text/javascript; charset=utf-8" }],
+    ["/training-summary.json", { filename: "training-summary.json", contentType: "application/json; charset=utf-8" }],
+]);
 const SECURITY_HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
@@ -85,17 +77,17 @@ async function handleGet(request, response, options) {
         sendJson(response, 200, { ...metadata, server_preview: options.serverPreview }, false);
         return;
     }
-    if (!(path in STATIC_FILES)) {
+    const file = STATIC_FILES.get(path);
+    if (!file) {
         sendJson(response, 404, { error: "页面不存在。" }, false);
         return;
     }
-    const filename = STATIC_NAMES[path];
     try {
-        const content = await (0, promises_1.readFile)((0, node_path_1.join)(options.staticRoot, filename));
-        sendBytes(response, 200, content, STATIC_FILES[path], false);
+        const content = await (0, promises_1.readFile)((0, node_path_1.join)(options.staticRoot, file.filename));
+        sendBytes(response, 200, content, file.contentType, false);
     }
     catch (error) {
-        options.log?.(`http: cannot read static file ${filename}: ${error.message}`);
+        options.log?.(`http: cannot read static file ${file.filename}: ${error.message}`);
         sendJson(response, 500, { error: "页面读取失败。" }, false);
     }
 }

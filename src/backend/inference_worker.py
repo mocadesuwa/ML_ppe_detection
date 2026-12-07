@@ -14,7 +14,7 @@ import traceback
 from dataclasses import dataclass
 from typing import BinaryIO, Callable
 
-from src.backend.serve_demo import DemoApplication
+from src.backend.application import DemoApplication
 from src.common import project_path
 from src.inference.image_classifier import MAX_UPLOAD_BYTES
 
