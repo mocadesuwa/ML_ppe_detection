@@ -1,6 +1,7 @@
 """Shared classifier checkpoint contract and explicit confusion-matrix metrics."""
 from __future__ import annotations
 
+import hashlib
 import math
 from pathlib import Path
 
@@ -32,10 +33,10 @@ def configure_trainable_features(network, blocks: int) -> None:
     network.features.eval()  # Autograd remains enabled for the tail; BatchNorm statistics stay fixed.
 
 
-def feature_buffers_hash(network) -> str:
-    import hashlib
+def state_hash(network, *, buffers_only: bool = False) -> str:
     digest = hashlib.sha256()
-    for name, tensor in network.named_buffers():
+    tensors = network.named_buffers() if buffers_only else network.state_dict().items()
+    for name, tensor in tensors:
         digest.update(name.encode("utf-8"))
         digest.update(tensor.detach().cpu().numpy().tobytes())
     return digest.hexdigest()
@@ -119,6 +120,29 @@ def load_classifier(weights: Path, device: str, *, classes: list[str] | None = N
     if any(not torch.isfinite(value).all() for value in network.state_dict().values()):
         raise ValueError("Classifier checkpoint contains non-finite parameters")
     return network.to(device).eval(), checkpoint
+
+
+def initialize_training_classifier(plan: dict, dataset_fingerprint: str, blocks: int):
+    """Build the same initial network for preflight and gradient training."""
+    if blocks:
+        initial = Path(plan["init_checkpoint"])
+        parent = completed_training_record(initial)
+        network, checkpoint = load_classifier(
+            initial, "cpu", classes=plan["classes"], dataset_fingerprint=dataset_fingerprint
+        )
+        if checkpoint.get("config_sha256") != parent["config_sha256"] or checkpoint.get("mode") != "baseline":
+            raise ValueError("Fine-tuning checkpoint differs from its completed baseline record")
+    else:
+        import torch
+        from torchvision.models import mobilenet_v3_small
+
+        network = mobilenet_v3_small(weights=None)
+        weights = torch.load(plan["weights"], map_location="cpu", weights_only=True)
+        network.load_state_dict(weights, strict=True)
+        network.classifier[-1] = torch.nn.Linear(network.classifier[-1].in_features, len(plan["classes"]))
+
+    configure_trainable_features(network, blocks)
+    return network
 
 
 def prediction_row(probabilities: list[float], classes: list[str]) -> dict:

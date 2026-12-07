@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 
@@ -10,7 +9,12 @@ from src.model.preprocessing import build_transform
 from src.data.classification_data import inspect_dataset
 from src.common import load_yaml, local_caches, project_path, select_device, sha256, utc_now, write_json
 from src.environment import inspect_environment
-from src.model.classification_model import completed_training_record, configure_trainable_features, feature_blocks_to_train, load_classifier
+from src.model.classification_model import (
+    completed_training_record,
+    feature_blocks_to_train,
+    initialize_training_classifier,
+    state_hash,
+)
 
 
 def validate_runtime_plan(path: Path) -> tuple[dict, dict]:
@@ -53,14 +57,6 @@ def validate_runtime_plan(path: Path) -> tuple[dict, dict]:
     return plan, checked
 
 
-def state_hash(network) -> str:
-    digest = hashlib.sha256()
-    for name, tensor in network.state_dict().items():
-        digest.update(name.encode("utf-8"))
-        digest.update(tensor.detach().cpu().numpy().tobytes())
-    return digest.hexdigest()
-
-
 def run(config: Path, output: Path) -> dict:
     output = output.resolve()
     if output.exists() or output.is_symlink():
@@ -75,7 +71,6 @@ def run(config: Path, output: Path) -> dict:
     import torch
     from torch.utils.data import DataLoader
     from torchvision.datasets import ImageFolder
-    from torchvision.models import mobilenet_v3_small
 
     device = select_device(plan["device"])
     torch_device = "cpu" if device == "cpu" else f"cuda:{device}"
@@ -99,16 +94,8 @@ def run(config: Path, output: Path) -> dict:
     initializer_digest = None
     if blocks:
         initial = Path(plan["init_checkpoint"])
-        parent = completed_training_record(initial)
         initializer_digest = sha256(initial.parent / "experiment.json")
-        network, checkpoint = load_classifier(initial, "cpu", classes=plan["classes"], dataset_fingerprint=checked["dataset_fingerprint"])
-        if checkpoint.get("config_sha256") != parent["config_sha256"] or checkpoint.get("mode") != "baseline":
-            raise ValueError("Fine-tuning checkpoint metadata differs from its completed record")
-    else:
-        network = mobilenet_v3_small(weights=None)
-        network.load_state_dict(torch.load(plan["weights"], map_location="cpu", weights_only=True), strict=True)
-        network.classifier[-1] = torch.nn.Linear(network.classifier[-1].in_features, len(mapping))
-    configure_trainable_features(network, blocks)
+    network = initialize_training_classifier(plan, checked["dataset_fingerprint"], blocks)
     network.to(torch_device).eval()
     initial_state = state_hash(network)
     if torch_device != "cpu":

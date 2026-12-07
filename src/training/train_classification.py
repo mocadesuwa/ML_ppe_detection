@@ -9,10 +9,17 @@ from collections import Counter
 from pathlib import Path
 
 from src.model.preprocessing import build_transform
-from src.training.preflight_classification import state_hash, validate_runtime_plan
+from src.training.preflight_classification import validate_runtime_plan
 from src.data.classification_data import inspect_dataset, read_json
-from src.model.classification_model import (MODEL, PREPROCESSING, classification_metrics, completed_training_record,
-                                   configure_trainable_features, feature_blocks_to_train, feature_buffers_hash, load_classifier)
+from src.model.classification_model import (
+    MODEL,
+    PREPROCESSING,
+    classification_metrics,
+    feature_blocks_to_train,
+    initialize_training_classifier,
+    load_classifier,
+    state_hash,
+)
 from src.common import local_caches, project_path, publish_path, run_directory, select_device, sha256, utc_now, validate_run_name, write_json
 
 
@@ -71,10 +78,6 @@ def require_preflight(config: Path, plan: dict, checked: dict) -> None:
         raise ValueError("Fine-tuning preflight must match the initializer and trainable scope")
 
 
-def macro_f1(matrix: list[list[int]]) -> float:
-    return classification_metrics(matrix, [str(index) for index in range(len(matrix))])["macro_f1"]
-
-
 def weighted_loss_totals(batch_loss: float, batch_weight: float, numerator: float, denominator: float) -> tuple[float, float]:
     """Undo each batch's weighted-mean denominator before epoch aggregation."""
     if not math.isfinite(batch_loss) or not math.isfinite(batch_weight) or batch_weight <= 0:
@@ -125,7 +128,6 @@ def start(config: Path, plan: dict, checked: dict) -> dict:
         import torchvision
         from torch.utils.data import DataLoader, WeightedRandomSampler
         from torchvision.datasets import ImageFolder
-        from torchvision.models import mobilenet_v3_small
 
         torch.manual_seed(plan["seed"])
         device = select_device(plan["device"])
@@ -154,23 +156,16 @@ def start(config: Path, plan: dict, checked: dict) -> dict:
         loaders = {"train": DataLoader(datasets["train"], batch_size=plan["batch"], shuffle=sampler is None,
                                         sampler=sampler, num_workers=0, generator=generator),
                    "val": DataLoader(datasets["val"], batch_size=plan["batch"], shuffle=False, num_workers=0)}
+        network = initialize_training_classifier(plan, checked["dataset_fingerprint"], blocks)
         if blocks:
             initial = Path(plan["init_checkpoint"])
-            parent = completed_training_record(initial)
-            network, checkpoint = load_classifier(initial, "cpu", classes=plan["classes"], dataset_fingerprint=checked["dataset_fingerprint"])
-            if checkpoint.get("config_sha256") != parent["config_sha256"] or checkpoint.get("mode") != "baseline":
-                raise ValueError("Fine-tuning checkpoint differs from its completed baseline record")
             record["initializer_checkpoint_sha256"] = sha256(initial)
             record["initializer_record_sha256"] = sha256(initial.parent / "experiment.json")
-        else:
-            network = mobilenet_v3_small(weights=None)
-            network.load_state_dict(torch.load(plan["weights"], map_location="cpu", weights_only=True), strict=True)
-            network.classifier[-1] = torch.nn.Linear(network.classifier[-1].in_features, len(mapping))
-        configure_trainable_features(network, blocks)
         network.to(device)
         features_before, classifier_before = state_hash(network.features), state_hash(network.classifier)
         frozen_prefix = network.features[:-blocks] if blocks else network.features
-        prefix_before, buffers_before = state_hash(frozen_prefix), feature_buffers_hash(network.features)
+        prefix_before = state_hash(frozen_prefix)
+        buffers_before = state_hash(network.features, buffers_only=True)
         tail_before = state_hash(network.features[-blocks:]) if blocks else None
         class_weights = torch.tensor(plan["class_weights"], device=device)
         criterion = torch.nn.CrossEntropyLoss(weight=class_weights)
@@ -218,8 +213,8 @@ def start(config: Path, plan: dict, checked: dict) -> dict:
                         probe = (images.clone(), logits.cpu().clone())
                     for target, prediction in zip(labels.tolist(), predictions):
                         matrix[target][prediction] += 1
-            score = macro_f1(matrix)
             metrics = classification_metrics(matrix, plan["classes"])
+            score = metrics["macro_f1"]
             record["epochs"].append({"epoch": epoch, "train_loss": loss_sum / loss_weight,
                                      "val_loss": val_loss / len(datasets["val"]), "val_accuracy": metrics["accuracy"],
                                      "val_macro_f1": score, "val_confusion_matrix": matrix,
@@ -247,7 +242,7 @@ def start(config: Path, plan: dict, checked: dict) -> dict:
         record["frozen_features_unchanged"] = state_hash(network.features) == features_before
         record["classifier_updated"] = state_hash(network.classifier) != classifier_before
         record["frozen_feature_prefix_unchanged"] = state_hash(frozen_prefix) == prefix_before
-        record["feature_buffers_unchanged"] = feature_buffers_hash(network.features) == buffers_before
+        record["feature_buffers_unchanged"] = state_hash(network.features, buffers_only=True) == buffers_before
         record["trainable_features_updated"] = blocks > 0 and state_hash(network.features[-blocks:]) != tail_before
         scope_ok = (not record["frozen_features_unchanged"] and record["trainable_features_updated"]
                     if blocks else record["frozen_features_unchanged"])
