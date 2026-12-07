@@ -23,6 +23,8 @@ Linux：
 node server/dist/src/main.js --device cpu --port 8765
 ```
 
+原先调用 `python -m src.serve_demo` 或 `python -m src.backend.serve_demo` 的脚本，请改用上述 Node 入口。原有的 `--weights`、`--port` 和 `--server-preview` 参数可继续传入。
+
 服务先启动 Python 推理进程并等待握手，成功后才监听端口，随后输出：
 
 ```text

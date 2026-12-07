@@ -95,13 +95,13 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 | --- | --- |
 | `web/` | 浏览器端的上传、结果展示和实验图表。`src/` 为 TypeScript 源码，`npm run build` 生成 `dist/` 中的脚本；HTML、CSS 直接编辑。 |
 | `server/` | Node.js + TypeScript 网页服务、Python stdio worker 客户端和测试；构建产物可直接运行。 |
-| `src/backend/` | 兼容的 Python HTTP 服务与常驻推理子进程 `inference_worker.py`；Node 服务复用同一推理核心。 |
+| `src/backend/` | 常驻 Python 推理进程接收 Node 转发的图片，调用所选模型并返回结果。 |
 | `src/inference/` | 单图解码与预测、设备选择、已登记头像匹配，以及命令行批量预测。 |
 | `src/model/` | 推理和训练共用的分类器检查点约定、模型加载与图像预处理。 |
 | `src/training/` | 训练预检、训练计划、参数更新、验证与离线评估。 |
 | `src/data/` | 原始数据导入、头像裁剪、复核、划分及冻结数据集导出。 |
 
-页面通过 `POST /api/predict` 调用后端，后端把图片字节交给 `src/inference/image_classifier.py`。调整模型输入尺寸或归一化时，共用实现位于 `src/model/preprocessing.py`。离线训练从 `python -m src.training.train_classification` 进入，实际训练仍需显式传入 `--start`。原有的 `python -m src.serve_demo` 等命令可继续使用。
+页面通过 `POST /api/predict` 调用后端，后端把图片字节交给 `src/inference/image_classifier.py`。调整模型输入尺寸或归一化时，共用实现位于 `src/model/preprocessing.py`。离线训练从 `python -m src.training.train_classification` 进入，实际训练仍需显式传入 `--start`。
 
 ## 项目文档
 

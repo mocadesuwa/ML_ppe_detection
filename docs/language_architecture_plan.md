@@ -56,7 +56,7 @@ TypeScript 负责网页交互和面向浏览器的 HTTP 服务。Python 负责�
 
 当前交付范围为网页、Node 服务和部署说明。发布目标由用户评估后决定，部署步骤见[网页服务部署](local_demo.md)。
 
-旧兼容命令（`src.backend.serve_demo`、`python -m src.serve_demo`）与 Python 训练实现继续保留；退役前需核对文档、调用方与回退路径并取得用户确认。
+2026-12-07 已按用户确认完成 ECS 常驻服务迁移并退役仓库中的旧 Python HTTP 入口。网页使用 Node 启动，Python 负责训练与推理。原部署的回退步骤见[部署说明](local_demo.md)。下文保留各阶段验收时使用的命令。
 
 ## 阶段 0 验收记录
 
