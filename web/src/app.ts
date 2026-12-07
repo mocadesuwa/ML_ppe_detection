@@ -46,17 +46,13 @@
   }
 
   interface Prediction {
-    class_id: number;
     label: string;
-    score: number;
-    probabilities: { wearing_goggles: number; not_wearing_goggles: number };
+    reason?: string;
+    probabilities?: { wearing_goggles: number; not_wearing_goggles: number };
     image_size: { width: number; height: number };
-    source_sha256: string;
-    known_splits: string[];
+    known_splits?: string[];
     elapsed_ms: number;
-    weights_sha256: string;
     device: string;
-    probability_note: string;
     error?: string;
   }
 
@@ -239,27 +235,46 @@
   }
 
   function renderResult(result: Prediction) {
-    if (!["wearing_goggles", "not_wearing_goggles"].includes(result.label)) {
+    if (!["wearing_goggles", "not_wearing_goggles", "unable_to_determine"].includes(result.label)) {
       throw new Error("模型返回的类别不符合当前任务，请联系服务运行者。");
     }
+    const reasons: Record<string, string> = {
+      no_reliable_face: "未找到可靠的人脸，请换一张清晰的单人照片。",
+      multiple_faces: "检测到多张脸，请仅保留一个人。",
+      unreliable_eye_positions: "双眼位置不清楚，请换一张眼部清晰的照片。",
+      conflicting_eye_evidence: "眼部检测结果冲突，无法判断。",
+      goggles_box_contains_only_one_eye: "只检出一只眼被护目镜框覆盖。",
+      insufficient_eye_evidence: "眼区定位成功，但缺少足够的护目镜检测证据。",
+      goggles_box_contains_both_eyes: "护目镜检测框覆盖双眼。",
+      goggles_box_above_eye_line: "护目镜检测框位于眼线上方。",
+      no_goggles_box_contains_both_eyes: "检测到覆盖双眼的未佩戴区域。",
+    };
     const wearing = result.label === "wearing_goggles";
-    setResultState(wearing ? "positive" : "negative");
+    const uncertain = result.label === "unable_to_determine";
+    setResultState(uncertain ? "uncertain" : wearing ? "positive" : "negative");
     setResultTone(wearing ? "ok" : "warn");
-    element("result-state").textContent = "识别完成";
-    element("result-title").textContent = wearing ? "已佩戴护目镜" : "未佩戴护目镜";
-    element("result-description").textContent = file!.name;
-    element("scores").hidden = false;
+    element("result-state").textContent = uncertain ? "证据不足" : "识别完成";
+    element("result-title").textContent = uncertain
+      ? "无法判断" : wearing ? "已佩戴护目镜" : "未佩戴护目镜";
+    const description = result.reason
+      ? reasons[result.reason] ?? "请查看识别结果中的判定原因。" : file!.name;
+    element("result-description").textContent = uncertain
+      ? description + " 也可改用当前基线，提交单人头部裁剪图。" : description;
+    const probabilities = result.probabilities;
+    element("scores").hidden = !probabilities;
     element("scores").classList.remove("is-pending");
-    element("score-note").hidden = false;
-    for (const [prefix, key] of [
-      ["wearing", "wearing_goggles"],
-      ["not-wearing", "not_wearing_goggles"],
-    ] as const) {
-      const percent = result.probabilities[key] * 100;
-      element(prefix + "-score").textContent = percent.toFixed(1) + "%";
-      element(prefix + "-bar").style.width = percent + "%";
-      element(prefix + "-bar").classList.toggle("is-selected", result.label === key);
-      element(prefix + "-bar").setAttribute("aria-valuenow", percent.toFixed(1));
+    element("score-note").hidden = !probabilities;
+    if (probabilities) {
+      for (const [prefix, key] of [
+        ["wearing", "wearing_goggles"],
+        ["not-wearing", "not_wearing_goggles"],
+      ] as const) {
+        const percent = probabilities[key] * 100;
+        element(prefix + "-score").textContent = percent.toFixed(1) + "%";
+        element(prefix + "-bar").style.width = percent + "%";
+        element(prefix + "-bar").classList.toggle("is-selected", result.label === key);
+        element(prefix + "-bar").setAttribute("aria-valuenow", percent.toFixed(1));
+      }
     }
     element("dimensions").textContent = result.image_size.width + " × "
       + result.image_size.height + " px";
@@ -267,11 +282,13 @@
       + " 秒 · " + result.device;
     element("result-meta").hidden = false;
     const names: Record<string, string> = { train: "训练集", val: "验证集", test: "测试集" };
-    element("known-note").textContent = result.known_splits.length
-      ? "这张图与已登记头像完全重复：" + result.known_splits
-        .map((name) => names[name] || name).join("、") + "。它不属于独立新图。"
-      : "未匹配到已登记头像的相同字节或像素；这不保证图像来源独立。";
-    element("known-note").hidden = false;
+    if (result.known_splits) {
+      element("known-note").textContent = result.known_splits.length
+        ? "这张图与已登记头像完全重复：" + result.known_splits
+          .map((name) => names[name] || name).join("、") + "。它不属于独立新图。"
+        : "未匹配到已登记头像的相同字节或像素；这不保证图像来源独立。";
+    }
+    element("known-note").hidden = !result.known_splits;
     element("result-footer").hidden = false;
     resultURL = URL.createObjectURL(
       new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }),

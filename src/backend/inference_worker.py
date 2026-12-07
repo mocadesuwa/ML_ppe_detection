@@ -17,6 +17,7 @@ from typing import BinaryIO, Callable
 from src.backend.application import DemoApplication
 from src.common import project_path
 from src.inference.image_classifier import MAX_UPLOAD_BYTES
+from src.inference.predict_goggles_position import FACE_WEIGHTS, PPE_WEIGHTS, GogglesPositionClassifier
 
 MAX_HEADER_BYTES = 64 * 1024
 MAX_METADATA_BYTES = 64 * 1024
@@ -143,13 +144,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--weights", required=True)
     parser.add_argument("--candidate")
+    parser.add_argument("--position", action="store_true", help="Enable the optional CPU position experiment")
     parser.add_argument("--device", default="0", help="Inference device (default: GPU 0)")
     args = parser.parse_args()
     try:
+        position = None
+        if args.position:
+            position = GogglesPositionClassifier(project_path(FACE_WEIGHTS), project_path(PPE_WEIGHTS))
         application = DemoApplication(
             project_path(args.weights),
             project_path(args.candidate) if args.candidate else None,
             args.device,
+            position,
         )
     except (ValueError, OSError, KeyError) as error:
         print(f"worker: cannot load model records: {error}", file=sys.stderr, flush=True)

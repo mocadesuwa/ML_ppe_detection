@@ -9,6 +9,7 @@ import { InferenceWorker } from "./inference-worker";
 interface Options {
   weights: string;
   candidate: string | null;
+  position: boolean;
   device: string;
   port: number;
   python: string;
@@ -35,6 +36,7 @@ function usage(): string {
     "  --weights <path>       基线模型 best.pt（默认 results/classification/goggles_v2_control/best.pt）",
     "  --candidate <path>     可选的候选模型 best.pt",
     "  --no-candidate         不加载默认候选模型",
+    "  --position             启用本机 ONNX 权重的位置判定实验选项",
     "  --device <cpu|0>       推理设备；普通模式默认 0，预览模式默认 cpu",
     "  --port <0-65535>       监听端口（默认 8765；0 表示自动分配）",
     "  --python <path>        项目 Python 解释器（默认 .venv 中的解释器）",
@@ -49,6 +51,7 @@ function parseArgs(argv: string[]): Options | null {
   let candidate: string | null = null;
   let candidateExplicit = false;
   let noCandidate = false;
+  let position = false;
   let device: string | null = null;
   let port = 8765;
   let python: string | null = null;
@@ -75,6 +78,9 @@ function parseArgs(argv: string[]): Options | null {
         break;
       case "--no-candidate":
         noCandidate = true;
+        break;
+      case "--position":
+        position = true;
         break;
       case "--device":
         device = value();
@@ -132,6 +138,7 @@ function parseArgs(argv: string[]): Options | null {
   return {
     weights: resolvedWeights,
     candidate,
+    position,
     device: device ?? (serverPreview ? "cpu" : "0"),
     port,
     python: resolvedPython,
@@ -207,6 +214,7 @@ async function main(): Promise<void> {
       "--weights", options.weights,
       "--device", options.device,
       ...(options.candidate ? ["--candidate", options.candidate] : []),
+      ...(options.position ? ["--position"] : []),
     ],
     cwd: ROOT,
     env: { ...process.env, PYTHONIOENCODING: "utf-8" },

@@ -73,6 +73,25 @@ class DemoApplicationTests(unittest.TestCase):
         self.assertEqual([model["id"] for model in metadata["models"]], ["baseline"])
         self.assertEqual(metadata["models"][0]["run_name"], "control")
 
+    @patch("src.backend.application.ImageClassifier")
+    def test_position_is_opt_in_and_keeps_rejection_separate(self, classifier):
+        baseline = classifier.return_value
+        baseline.record = {"parameters": {"name": "control"}}
+        baseline.weights = Path("control/best.pt")
+        position = Mock()
+        position.predict.return_value = {
+            "label": "unable_to_determine", "reason": "no_reliable_face",
+        }
+        app = DemoApplication(baseline.weights, None, "cpu", position)
+        self.assertEqual([row["id"] for row in app.metadata()["models"]], ["baseline", "position"])
+        content = png_bytes()
+        result = app.predict("position", content)
+        self.assertEqual(result, {
+            "model_id": "position", "label": "unable_to_determine", "reason": "no_reliable_face",
+        })
+        position.predict.assert_called_once_with(content)
+        baseline.predict.assert_not_called()
+
 
 class TrainingSummaryTests(unittest.TestCase):
     def test_training_summary_separates_validation_from_historical_test(self):

@@ -880,6 +880,7 @@ select:disabled {
 #result-zone[data-state="busy"] .verdict-icon--busy { display: block; }
 #result-zone[data-state="positive"] .verdict-icon--positive { display: block; }
 #result-zone[data-state="negative"] .verdict-icon--negative { display: block; }
+#result-zone[data-state="uncertain"] .verdict-icon--error { display: block; }
 #result-zone[data-state="error"] .verdict-icon--error { display: block; }
 
 #result-zone[data-state="ready"] .verdict__icon {

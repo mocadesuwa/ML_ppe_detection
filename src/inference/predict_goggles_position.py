@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import math
 import sys
+import time
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -22,6 +23,8 @@ PPE_CONFIDENCE = 0.25
 WEARING = "wearing_goggles"
 NOT_WEARING = "not_wearing_goggles"
 UNKNOWN = "unable_to_determine"
+FACE_WEIGHTS = "weights/face_detection_yunet_2023mar.onnx"
+PPE_WEIGHTS = "weights/safetyvision-v2-640.onnx"
 
 
 def contains(box: Box, point: Point) -> bool:
@@ -68,12 +71,20 @@ def locate_face(image, detector):
     import numpy as np
     from PIL import Image
 
-    scaled = image.copy()
-    scaled.thumbnail((INPUT_SIZE, INPUT_SIZE), Image.Resampling.BILINEAR)
-    frame = Image.new("RGB", (INPUT_SIZE, INPUT_SIZE))
-    frame.paste(scaled)
-    _, faces = detector.detect(cv2.cvtColor(np.asarray(frame), cv2.COLOR_RGB2BGR))
-    if faces is None or len(faces) == 0:
+    for side in (min(INPUT_SIZE, max(image.size)), INPUT_SIZE // 2):
+        # A tightly cropped face can be too large in the first view, and a
+        # low-resolution crop can be too small. Retry at one standardized scale.
+        ratio = side / max(image.size)
+        dimensions = tuple(max(1, round(length * ratio)) for length in image.size)
+        scaled = image.resize(dimensions, Image.Resampling.BILINEAR)
+        offset_x = (INPUT_SIZE - scaled.width) // 2
+        offset_y = (INPUT_SIZE - scaled.height) // 2
+        frame = Image.new("RGB", (INPUT_SIZE, INPUT_SIZE))
+        frame.paste(scaled, (offset_x, offset_y))
+        _, faces = detector.detect(cv2.cvtColor(np.asarray(frame), cv2.COLOR_RGB2BGR))
+        if faces is not None and len(faces):
+            break
+    else:
         return None, "no_reliable_face"
     if len(faces) != 1:
         return None, "multiple_faces"
@@ -82,6 +93,8 @@ def locate_face(image, detector):
     if not all(math.isfinite(value) for value in coordinates):
         return None, "unreliable_eye_positions"
     x, y, width, height, x1, y1, x2, y2, nose_x, nose_y = coordinates
+    x, x1, x2, nose_x = (value - offset_x for value in (x, x1, x2, nose_x))
+    y, y1, y2, nose_y = (value - offset_y for value in (y, y1, y2, nose_y))
     left_eye, right_eye = sorted(((x1, y1), (x2, y2)))
     dx = right_eye[0] - left_eye[0]
     dy = right_eye[1] - left_eye[1]
@@ -146,6 +159,65 @@ def predict(image, face_detector, ppe_detector) -> dict:
     }
 
 
+class GogglesPositionClassifier:
+    """Load the position models on demand and reuse them across requests."""
+
+    def __init__(self, face_weights: Path, ppe_weights: Path):
+        for path in (face_weights, ppe_weights):
+            if path.suffix.lower() != ".onnx" or not path.is_file():
+                raise ValueError(f"Expected an existing local ONNX file: {path}")
+        self.face_weights = face_weights.resolve()
+        self.ppe_weights = ppe_weights.resolve()
+        self.face_digest = sha256(self.face_weights)
+        self.ppe_digest = sha256(self.ppe_weights)
+        self.detectors = None
+
+    def load(self):
+        local_caches()
+        import cv2
+        import numpy as np
+        import torch
+        from ultralytics import YOLO
+
+        cv2.setNumThreads(2)
+        torch.set_num_threads(2)
+        face_detector = cv2.FaceDetectorYN.create(
+            "onnx", np.frombuffer(self.face_weights.read_bytes(), np.uint8), (),
+            (INPUT_SIZE, INPUT_SIZE), FACE_CONFIDENCE,
+        )
+        # OpenCV on Windows cannot open an absolute ONNX path with a CJK parent.
+        cwd = Path.cwd()
+        ppe_path = self.ppe_weights
+        if ppe_path.is_relative_to(cwd):
+            ppe_path = ppe_path.relative_to(cwd)
+        return face_detector, YOLO(str(ppe_path), task="detect")
+
+    def predict(self, content: bytes) -> dict:
+        image = decode_image(content)
+        started = time.perf_counter()
+        if sha256(self.face_weights) != self.face_digest or sha256(self.ppe_weights) != self.ppe_digest:
+            raise RuntimeError("Position weights changed. Restart the service with the intended weights.")
+        # Model diagnostics must stay out of the worker's framed stdout.
+        with redirect_stdout(sys.stderr):
+            import cv2
+
+            try:
+                if self.detectors is None:
+                    self.detectors = self.load()
+                decision = predict(image, *self.detectors)
+            except cv2.error as error:
+                raise RuntimeError(f"Position model inference failed: {error}") from error
+        return {
+            **decision,
+            "image_size": {"width": image.width, "height": image.height},
+            "source_sha256": hashlib.sha256(content).hexdigest(),
+            "face_weights_sha256": self.face_digest,
+            "ppe_weights_sha256": self.ppe_digest,
+            "elapsed_ms": round((time.perf_counter() - started) * 1000, 1),
+            "device": "cpu",
+        }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True, help="A single static image")
@@ -153,38 +225,9 @@ def main() -> None:
     parser.add_argument("--ppe-weights", type=Path, required=True, help="Local 640px PPE ONNX file")
     args = parser.parse_args()
     try:
-        for path in (args.face_weights, args.ppe_weights):
-            if path.suffix.lower() != ".onnx" or not path.is_file():
-                raise ValueError(f"Expected an existing local ONNX file: {path}")
-        content = args.source.read_bytes()
-        image = decode_image(content)
-        local_caches()
-    except (OSError, ValueError) as error:
-        parser.error(str(error))
-
-    try:
-        import cv2
-        import numpy as np
-    except ImportError as error:
-        parser.error(str(error))
-
-    try:
-        face_bytes = args.face_weights.read_bytes()
-        face_detector = cv2.FaceDetectorYN.create(
-            "onnx", np.frombuffer(face_bytes, np.uint8), (), (INPUT_SIZE, INPUT_SIZE), FACE_CONFIDENCE,
-        )
-        with redirect_stdout(sys.stderr):
-            from ultralytics import YOLO
-
-            ppe_detector = YOLO(str(args.ppe_weights), task="detect")
-            decision = predict(image, face_detector, ppe_detector)
-        print(canonical({
-            **decision,
-            "source_sha256": hashlib.sha256(content).hexdigest(),
-            "face_weights_sha256": hashlib.sha256(face_bytes).hexdigest(),
-            "ppe_weights_sha256": sha256(args.ppe_weights),
-        }))
-    except (cv2.error, ImportError, OSError, RuntimeError, ValueError) as error:
+        classifier = GogglesPositionClassifier(args.face_weights, args.ppe_weights)
+        print(canonical(classifier.predict(args.source.read_bytes())))
+    except (ImportError, OSError, RuntimeError, ValueError) as error:
         parser.error(str(error))
 
 
