@@ -46,6 +46,13 @@ class ImageDecodeTests(unittest.TestCase):
         with patch("src.inference.image_classifier.MAX_UPLOAD_BYTES", 16), self.assertRaises(ValueError):
             decode_image(png_bytes())
 
+    def test_decoder_isolated_from_optional_model_patching_pillow_open(self):
+        content = png_bytes()
+        with patch.object(Image, "open", side_effect=ImportError("optional decoder missing")):
+            with self.assertRaisesRegex(ValueError, "图片无法读取"):
+                decode_image(b"invalid image")
+            self.assertEqual(decode_image(content).size, (40, 50))
+
 
 class DemoApplicationTests(unittest.TestCase):
     @patch("src.backend.application.ImageClassifier")
