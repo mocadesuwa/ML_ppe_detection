@@ -27,7 +27,7 @@ class DemoApplication:
         if self.position is not None:
             models.append({
                 "id": "combined",
-                "name": "联合判定",
+                "name": "双阶段识别",
                 "run_name": "位置 + MobileNetV3",
                 "note": "使用单人照片。位置证据不足时，用自动裁剪的头像交给原基线。",
             })

@@ -90,7 +90,9 @@ class DemoApplicationTests(unittest.TestCase):
             "label": "unable_to_determine", "reason": "no_reliable_face",
         }
         app = DemoApplication(baseline.weights, None, "cpu", position)
-        self.assertEqual([row["id"] for row in app.metadata()["models"]], ["baseline", "combined", "position"])
+        models = app.metadata()["models"]
+        self.assertEqual([row["id"] for row in models], ["baseline", "combined", "position"])
+        self.assertEqual(models[1]["name"], "双阶段识别")
         content = png_bytes()
         result = app.predict("position", content)
         self.assertEqual(result, {
