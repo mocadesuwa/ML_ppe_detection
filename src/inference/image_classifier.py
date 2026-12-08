@@ -62,13 +62,15 @@ class ImageClassifier:
                     self.known_bytes.setdefault(row["sha256"], set()).add(subset)
                     self.known_pixels.setdefault(row["pixel_sha256"], set()).add(subset)
 
-    def predict(self, content: bytes) -> dict:
+    def predict(self, content: bytes, *, crop: tuple[int, int, int, int] | None = None) -> dict:
         image = decode_image(content)
         size = {"width": image.width, "height": image.height}
         digest = hashlib.sha256(content).hexdigest()
         pixels = hashlib.sha256(canonical(size).encode("utf-8") + b"\0" + image.tobytes()).hexdigest()
         known = sorted(self.known_bytes.get(digest, set()) | self.known_pixels.get(pixels, set()))
         started = time.perf_counter()
+        if crop is not None:
+            image = image.crop(crop)
         with self.lock:
             if (sha256(self.weights) != self.weights_digest
                     or sha256(self.weights.parent / "experiment.json") != self.record_digest):

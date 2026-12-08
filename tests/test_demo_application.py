@@ -90,7 +90,7 @@ class DemoApplicationTests(unittest.TestCase):
             "label": "unable_to_determine", "reason": "no_reliable_face",
         }
         app = DemoApplication(baseline.weights, None, "cpu", position)
-        self.assertEqual([row["id"] for row in app.metadata()["models"]], ["baseline", "position"])
+        self.assertEqual([row["id"] for row in app.metadata()["models"]], ["baseline", "combined", "position"])
         content = png_bytes()
         result = app.predict("position", content)
         self.assertEqual(result, {
@@ -98,6 +98,47 @@ class DemoApplicationTests(unittest.TestCase):
         })
         position.predict.assert_called_once_with(content)
         baseline.predict.assert_not_called()
+
+    @patch("src.backend.application.ImageClassifier")
+    def test_combined_uses_baseline_only_on_the_localized_head(self, classifier):
+        content = png_bytes()
+        crop = (4, 5, 38, 46)
+        position = Mock()
+        position.predict.return_value = {
+            "label": "unable_to_determine", "reason": "insufficient_eye_evidence",
+            "crop_xyxy_pixels": crop,
+        }
+        classifier.return_value.predict.return_value = {
+            "label": "not_wearing_goggles", "probabilities": {"not_wearing_goggles": 0.8},
+        }
+        app = DemoApplication(Path("control/best.pt"), None, "cpu", position)
+        result = app.predict("combined", content)
+        classifier.return_value.predict.assert_called_once_with(content, crop=crop)
+        self.assertEqual(result["model_id"], "combined")
+        self.assertEqual(result["label"], "not_wearing_goggles")
+        self.assertEqual(result["decision_source"], "baseline")
+        self.assertEqual(result["position_label"], "unable_to_determine")
+        self.assertEqual(result["crop_xyxy_pixels"], crop)
+
+    @patch("src.backend.application.ImageClassifier")
+    def test_combined_preserves_position_judgments_and_unsafe_inputs(self, classifier):
+        app_position = Mock()
+        app = DemoApplication(Path("control/best.pt"), None, "cpu", app_position)
+        for label, reason, expected_source in (
+            ("wearing_goggles", "goggles_box_contains_both_eyes", "position"),
+            ("not_wearing_goggles", "goggles_box_above_eye_line", "position"),
+            ("unable_to_determine", "no_reliable_face", "undetermined"),
+            ("unable_to_determine", "multiple_faces", "undetermined"),
+            ("unable_to_determine", "unreliable_eye_positions", "undetermined"),
+            ("unable_to_determine", "conflicting_eye_evidence", "undetermined"),
+            ("unable_to_determine", "goggles_box_contains_only_one_eye", "undetermined"),
+        ):
+            with self.subTest(reason=reason):
+                app_position.predict.return_value = {"label": label, "reason": reason}
+                result = app.predict("combined", png_bytes())
+                self.assertEqual((result["label"], result["decision_source"]), (label, expected_source))
+                self.assertNotIn("probabilities", result)
+        classifier.return_value.predict.assert_not_called()
 
 
 class TrainingSummaryTests(unittest.TestCase):

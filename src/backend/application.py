@@ -1,8 +1,9 @@
 """Model selection and inference shared by the web service entry points."""
 from pathlib import Path
+from time import perf_counter
 
 from src.inference.image_classifier import MAX_UPLOAD_BYTES, ImageClassifier
-from src.inference.predict_goggles_position import GogglesPositionClassifier
+from src.inference.predict_goggles_position import UNKNOWN, GogglesPositionClassifier
 
 
 class DemoApplication:
@@ -25,6 +26,12 @@ class DemoApplication:
             })
         if self.position is not None:
             models.append({
+                "id": "combined",
+                "name": "联合判定",
+                "run_name": "位置 + MobileNetV3",
+                "note": "使用单人照片。位置证据不足时，用自动裁剪的头像交给原基线。",
+            })
+            models.append({
                 "id": "position",
                 "name": "位置判定（实验）",
                 "run_name": "YuNet + SafetyVision",
@@ -33,8 +40,24 @@ class DemoApplication:
         return {"models": models, "max_upload_bytes": MAX_UPLOAD_BYTES}
 
     def predict(self, model_id: str, content: bytes) -> dict:
-        if model_id == "position" and self.position is not None:
-            return {"model_id": model_id, **self.position.predict(content)}
+        if model_id in {"combined", "position"} and self.position is not None:
+            started = perf_counter()
+            position = self.position.predict(content)
+            if model_id == "position":
+                return {"model_id": model_id, **position}
+
+            source = "undetermined" if position["label"] == UNKNOWN else "position"
+            result = position
+            crop = position.get("crop_xyxy_pixels")
+            if (source == "undetermined" and position["reason"] == "insufficient_eye_evidence"
+                    and crop is not None):
+                baseline = self.models["baseline"].predict(content, crop=crop)
+                result = {**position, **baseline, "position_label": UNKNOWN}
+                source = "baseline"
+            return {
+                "model_id": model_id, **result, "decision_source": source,
+                "elapsed_ms": round((perf_counter() - started) * 1000, 1),
+            }
         if model_id not in self.models:
             raise ValueError("请选择页面提供的模型。")
         return {"model_id": model_id, **self.models[model_id].predict(content)}

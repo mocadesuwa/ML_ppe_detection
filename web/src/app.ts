@@ -48,6 +48,7 @@
   interface Prediction {
     label: string;
     reason?: string;
+    decision_source?: "position" | "baseline" | "undetermined";
     probabilities?: { wearing_goggles: number; not_wearing_goggles: number };
     image_size: { width: number; height: number };
     known_splits?: string[];
@@ -258,8 +259,14 @@
       ? "无法判断" : wearing ? "已佩戴护目镜" : "未佩戴护目镜";
     const description = result.reason
       ? reasons[result.reason] ?? "请查看识别结果中的判定原因。" : file!.name;
-    element("result-description").textContent = uncertain
-      ? description + " 也可改用当前基线，提交单人头部裁剪图。" : description;
+    if (result.decision_source === "baseline") {
+      element("result-description").textContent = "位置证据不足，结果来自原基线对自动裁剪头像的判断。";
+    } else if (result.decision_source === "position") {
+      element("result-description").textContent = "位置判定。" + description;
+    } else {
+      element("result-description").textContent = uncertain
+        ? description + " 也可改用当前基线，提交单人头部裁剪图。" : description;
+    }
     const probabilities = result.probabilities;
     element("scores").hidden = !probabilities;
     element("scores").classList.remove("is-pending");
