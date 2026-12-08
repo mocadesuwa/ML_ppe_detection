@@ -16,6 +16,7 @@ from typing import BinaryIO, Callable
 
 from src.backend.application import DemoApplication
 from src.common import project_path
+from src.inference import goggles_yolo
 from src.inference.image_classifier import MAX_UPLOAD_BYTES
 from src.inference.predict_goggles_position import FACE_WEIGHTS, PPE_WEIGHTS, GogglesPositionClassifier
 
@@ -145,17 +146,26 @@ def main() -> int:
     parser.add_argument("--weights", required=True)
     parser.add_argument("--candidate")
     parser.add_argument("--position", action="store_true", help="Enable the optional CPU position experiment")
+    parser.add_argument("--yolo", action="store_true", help="Enable the two-stage YOLO experiment")
     parser.add_argument("--device", default="0", help="Inference device (default: GPU 0)")
     args = parser.parse_args()
     try:
         position = None
         if args.position:
             position = GogglesPositionClassifier(project_path(FACE_WEIGHTS), project_path(PPE_WEIGHTS))
+        yolo = None
+        if args.yolo:
+            yolo = goggles_yolo.GogglesYoloClassifier(
+                project_path(goggles_yolo.FACE_WEIGHTS),
+                project_path(goggles_yolo.CLASSIFIER_WEIGHTS),
+                args.device,
+            )
         application = DemoApplication(
             project_path(args.weights),
             project_path(args.candidate) if args.candidate else None,
             args.device,
             position,
+            yolo,
         )
     except (ValueError, OSError, KeyError) as error:
         print(f"worker: cannot load model records: {error}", file=sys.stderr, flush=True)

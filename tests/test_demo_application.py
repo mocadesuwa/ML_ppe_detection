@@ -81,6 +81,23 @@ class DemoApplicationTests(unittest.TestCase):
         self.assertEqual(metadata["models"][0]["run_name"], "control")
 
     @patch("src.backend.application.ImageClassifier")
+    def test_yolo_is_optional_and_receives_the_full_image(self, classifier):
+        baseline = classifier.return_value
+        baseline.weights = Path("control/best.pt")
+        baseline.record = {"parameters": {}}
+        yolo = Mock()
+        yolo.predict.return_value = {"label": "unable_to_determine", "reason": "no_reliable_face"}
+        app = DemoApplication(baseline.weights, None, "cpu", yolo=yolo)
+        self.assertEqual([model["id"] for model in app.metadata()["models"]], ["baseline", "yolo_two_stage"])
+
+        content = png_bytes()
+        self.assertEqual(app.predict("yolo_two_stage", content), {
+            "model_id": "yolo_two_stage", "label": "unable_to_determine", "reason": "no_reliable_face",
+        })
+        yolo.predict.assert_called_once_with(content)
+        baseline.predict.assert_not_called()
+
+    @patch("src.backend.application.ImageClassifier")
     def test_position_is_opt_in_and_uses_the_standalone_rule(self, classifier):
         baseline = classifier.return_value
         baseline.record = {"parameters": {"name": "control"}}

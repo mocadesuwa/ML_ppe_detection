@@ -174,6 +174,8 @@
         const reasons = {
             no_reliable_face: "未找到可靠的人脸，请换一张清晰的单人照片。",
             multiple_faces: "检测到多张脸，请仅保留一个人。",
+            yolo_low_confidence: "已找到人脸，护目镜分类分数不足，暂时无法判断。",
+            yolo_classified: "已找到人脸，并完成护目镜佩戴分类。",
             unreliable_eye_positions: "双眼位置不清楚，请换一张眼部清晰的照片。",
             conflicting_eye_evidence: "眼部检测结果冲突，无法判断。",
             goggles_box_contains_only_one_eye: "只检出一只眼被护目镜框覆盖。",
