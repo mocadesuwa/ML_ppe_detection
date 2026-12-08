@@ -81,13 +81,13 @@ class DemoApplicationTests(unittest.TestCase):
         self.assertEqual(metadata["models"][0]["run_name"], "control")
 
     @patch("src.backend.application.ImageClassifier")
-    def test_position_is_opt_in_and_keeps_rejection_separate(self, classifier):
+    def test_position_is_opt_in_and_uses_the_standalone_rule(self, classifier):
         baseline = classifier.return_value
         baseline.record = {"parameters": {"name": "control"}}
         baseline.weights = Path("control/best.pt")
         position = Mock()
         position.predict.return_value = {
-            "label": "unable_to_determine", "reason": "no_reliable_face",
+            "label": "not_wearing_goggles", "reason": "no_reliable_face",
         }
         app = DemoApplication(baseline.weights, None, "cpu", position)
         models = app.metadata()["models"]
@@ -96,9 +96,9 @@ class DemoApplicationTests(unittest.TestCase):
         content = png_bytes()
         result = app.predict("position", content)
         self.assertEqual(result, {
-            "model_id": "position", "label": "unable_to_determine", "reason": "no_reliable_face",
+            "model_id": "position", "label": "not_wearing_goggles", "reason": "no_reliable_face",
         })
-        position.predict.assert_called_once_with(content)
+        position.predict.assert_called_once_with(content, standalone=True)
         baseline.predict.assert_not_called()
 
     @patch("src.backend.application.ImageClassifier")
@@ -115,6 +115,7 @@ class DemoApplicationTests(unittest.TestCase):
         }
         app = DemoApplication(Path("control/best.pt"), None, "cpu", position)
         result = app.predict("combined", content)
+        position.predict.assert_called_once_with(content, standalone=False)
         classifier.return_value.predict.assert_called_once_with(content, crop=crop)
         self.assertEqual(result["model_id"], "combined")
         self.assertEqual(result["label"], "not_wearing_goggles")

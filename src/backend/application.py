@@ -35,14 +35,14 @@ class DemoApplication:
                 "id": "position",
                 "name": "位置判定（实验）",
                 "run_name": "YuNet + SafetyVision",
-                "note": "请用带完整额头的单人原图。原验证头像 47 张中有 44 张无法判断。",
+                "note": "请用带完整额头的单人原图。未检出人脸或护目镜时按未佩戴处理。",
             })
         return {"models": models, "max_upload_bytes": MAX_UPLOAD_BYTES}
 
     def predict(self, model_id: str, content: bytes) -> dict:
         if model_id in {"combined", "position"} and self.position is not None:
             started = perf_counter()
-            position = self.position.predict(content)
+            position = self.position.predict(content, standalone=model_id == "position")
             if model_id == "position":
                 return {"model_id": model_id, **position}
 

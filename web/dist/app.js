@@ -180,6 +180,8 @@
             insufficient_eye_evidence: "眼区定位成功，但缺少足够的护目镜检测证据。",
             goggles_box_contains_both_eyes: "护目镜检测框覆盖双眼。",
             goggles_box_above_eye_line: "护目镜检测框位于眼线上方。",
+            goggles_box_outside_both_eyes: "双眼均在护目镜检测框之外。",
+            no_goggles_detected: "已定位双眼，未检出护目镜。",
             no_goggles_box_contains_both_eyes: "检测到覆盖双眼的未佩戴区域。",
         };
         const wearing = result.label === "wearing_goggles";

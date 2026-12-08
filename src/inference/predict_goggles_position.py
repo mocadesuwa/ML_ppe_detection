@@ -33,8 +33,18 @@ def contains(box: Box, point: Point) -> bool:
     return left <= x <= right and top <= y <= bottom
 
 
+def distance_to_box(box: Box, point: Point) -> float:
+    """Return the shortest pixel distance, including zero inside the box."""
+    left, top, right, bottom = box
+    x, y = point
+    dx = max(left - x, 0, x - right)
+    dy = max(top - y, 0, y - bottom)
+    return math.hypot(dx, dy)
+
+
 def decide_position(
-    eyes: tuple[Point, Point], goggles: list[Box], unprotected: list[Box]
+    eyes: tuple[Point, Point], goggles: list[Box], unprotected: list[Box],
+    *, standalone: bool = True,
 ) -> tuple[str, str]:
     """Require eye-region evidence even when a detector reports a goggles box."""
     left_eye, right_eye = sorted(eyes)
@@ -43,13 +53,14 @@ def decide_position(
     if x2 <= x1:
         return UNKNOWN, "unreliable_eye_positions"
 
-    covered = any(all(contains(box, eye) for eye in eyes) for box in goggles)
+    distances = [tuple(distance_to_box(box, eye) for eye in eyes) for box in goggles]
+    covered = any(left == right == 0 for left, right in distances)
     bare = any(all(contains(box, eye) for eye in eyes) for box in unprotected)
     if covered:
         if bare:
             return UNKNOWN, "conflicting_eye_evidence"
         return WEARING, "goggles_box_contains_both_eyes"
-    if any(any(contains(box, eye) for eye in eyes) for box in goggles):
+    if any(left == 0 or right == 0 for left, right in distances):
         return UNKNOWN, "goggles_box_contains_only_one_eye"
 
     # A box is above the tilted eye line only if all its corners are above it.
@@ -63,6 +74,9 @@ def decide_position(
         return NOT_WEARING, "goggles_box_above_eye_line"
     if bare:
         return NOT_WEARING, "no_goggles_box_contains_both_eyes"
+    if standalone:
+        reason = "goggles_box_outside_both_eyes" if goggles else "no_goggles_detected"
+        return NOT_WEARING, reason
     return UNKNOWN, "insufficient_eye_evidence"
 
 
@@ -122,10 +136,11 @@ def locate_face(image, detector):
     return (eyes, crop), None
 
 
-def predict(image, face_detector, ppe_detector) -> dict:
+def predict(image, face_detector, ppe_detector, *, standalone: bool = True) -> dict:
     face, reason = locate_face(image, face_detector)
     if face is None:
-        return {"label": UNKNOWN, "reason": reason}
+        label = NOT_WEARING if standalone and reason == "no_reliable_face" else UNKNOWN
+        return {"label": label, "reason": reason}
 
     eyes, crop = face
     result = ppe_detector.predict(
@@ -149,10 +164,15 @@ def predict(image, face_detector, ppe_detector) -> dict:
         if not (x1 < x2 and y1 < y2):
             continue
         box = (x1 + left, y1 + top, x2 + left, y2 + top)
-        detections.append({"name": name, "xyxy_pixels": box, "score": score})
-        (goggles if name == "Goggles" else unprotected).append(box)
+        detection = {"name": name, "xyxy_pixels": box, "score": score}
+        if name == "Goggles":
+            goggles.append(box)
+            detection["eye_distances_pixels"] = [distance_to_box(box, eye) for eye in eyes]
+        else:
+            unprotected.append(box)
+        detections.append(detection)
 
-    label, reason = decide_position(eyes, goggles, unprotected)
+    label, reason = decide_position(eyes, goggles, unprotected, standalone=standalone)
     return {
         "label": label, "reason": reason, "eyes_xy_pixels": eyes,
         "crop_xyxy_pixels": crop, "detections": detections,
@@ -192,7 +212,7 @@ class GogglesPositionClassifier:
             ppe_path = ppe_path.relative_to(cwd)
         return face_detector, YOLO(str(ppe_path), task="detect")
 
-    def predict(self, content: bytes) -> dict:
+    def predict(self, content: bytes, *, standalone: bool = True) -> dict:
         image = decode_image(content)
         started = time.perf_counter()
         if sha256(self.face_weights) != self.face_digest or sha256(self.ppe_weights) != self.ppe_digest:
@@ -204,7 +224,7 @@ class GogglesPositionClassifier:
             try:
                 if self.detectors is None:
                     self.detectors = self.load()
-                decision = predict(image, *self.detectors)
+                decision = predict(image, *self.detectors, standalone=standalone)
             except cv2.error as error:
                 raise RuntimeError(f"Position model inference failed: {error}") from error
         return {
