@@ -16,13 +16,15 @@ FACE_WEIGHTS = "weights/yolov8n-face.onnx"
 CLASSIFIER_WEIGHTS = "weights/goggles-yolo11n-cls.pt"
 FACE_SIZE = 640
 FACE_CONFIDENCE = 0.45
+FACE_NMS_IOU = 0.45
+MIN_FACE_SIDE = 24
 CLASSIFIER_CONFIDENCE = 0.70
 PATCH_SIZE = 224
 LABELS = {"wearing": "wearing_goggles", "not_wearing": "not_wearing_goggles"}
 UNKNOWN = "unable_to_determine"
 
 
-def locate_faces(frame, network):
+def _prepare_face_input(frame):
     import cv2
     import numpy as np
 
@@ -36,7 +38,18 @@ def locate_faces(frame, network):
     canvas[offset_y:offset_y + scaled_height, offset_x:offset_x + scaled_width] = (
         cv2.resize(frame, (scaled_width, scaled_height))
     )
-    network.setInput(cv2.dnn.blobFromImage(canvas, 1 / 255, swapRB=True))
+    blob = cv2.dnn.blobFromImage(canvas, 1 / 255, swapRB=True)
+    return blob, scale, offset_x, offset_y
+
+
+def locate_faces(frame, network):
+    """Detect face boxes and map them from letterboxed input to source pixels."""
+    import cv2
+    import numpy as np
+
+    height, width = frame.shape[:2]
+    blob, scale, offset_x, offset_y = _prepare_face_input(frame)
+    network.setInput(blob)
     prediction = network.forward()
     if prediction.shape != (1, 5, 8400):
         raise RuntimeError(f"Unexpected YOLO face output shape: {prediction.shape}")
@@ -45,7 +58,7 @@ def locate_faces(frame, network):
     scores = []
     candidates = prediction[0].T[prediction[0, 4] >= FACE_CONFIDENCE]
     for center_x, center_y, box_width, box_height, score in candidates:
-        if min(box_width, box_height) < 24:
+        if min(box_width, box_height) < MIN_FACE_SIDE:
             continue
         left = max(0, (center_x - box_width / 2 - offset_x) / scale)
         top = max(0, (center_y - box_height / 2 - offset_y) / scale)
@@ -57,7 +70,7 @@ def locate_faces(frame, network):
 
     if not rectangles:
         return []
-    keep = cv2.dnn.NMSBoxes(rectangles, scores, FACE_CONFIDENCE, 0.45)
+    keep = cv2.dnn.NMSBoxes(rectangles, scores, FACE_CONFIDENCE, FACE_NMS_IOU)
     boxes = []
     for index in np.asarray(keep).ravel():
         left, top, box_width, box_height = rectangles[index]
@@ -106,22 +119,25 @@ class GogglesYoloClassifier:
         self.classifier = None
         self.device = "cpu"
 
+    def _load_classifier(self):
+        if self.classifier is not None:
+            return
+        local_caches()
+        import torch
+        from ultralytics import YOLO
+
+        torch.set_num_threads(2)
+        selected = select_device(self.requested_device)
+        self.device = "cpu" if selected == "cpu" else f"cuda:{selected}"
+        if sha256(self.classifier_weights) != self.classifier_digest:
+            raise RuntimeError("YOLO classifier weights changed before loading")
+        classifier = YOLO(str(self.classifier_weights), task="classify")
+        if set(class_names(classifier.names).values()) != set(LABELS):
+            raise RuntimeError("YOLO classifier has unexpected goggles classes")
+        self.classifier = classifier
+
     def classify(self, patch):
-        if self.classifier is None:
-            local_caches()
-            import torch
-            from ultralytics import YOLO
-
-            torch.set_num_threads(2)
-            selected = select_device(self.requested_device)
-            self.device = "cpu" if selected == "cpu" else f"cuda:{selected}"
-            if sha256(self.classifier_weights) != self.classifier_digest:
-                raise RuntimeError("YOLO classifier weights changed before loading")
-            classifier = YOLO(str(self.classifier_weights), task="classify")
-            if set(class_names(classifier.names).values()) != set(LABELS):
-                raise RuntimeError("YOLO classifier has unexpected goggles classes")
-            self.classifier = classifier
-
+        self._load_classifier()
         result = self.classifier.predict(patch, device=self.device, verbose=False)[0]
         names = class_names(result.names)
         probabilities = {LABELS[name]: float(result.probs.data[index]) for index, name in names.items()}
@@ -132,6 +148,26 @@ class GogglesYoloClassifier:
             return {"label": UNKNOWN, "reason": "yolo_low_confidence", "probabilities": probabilities}
         return {"label": label, "reason": "yolo_classified", "probabilities": probabilities}
 
+    def _load_face(self):
+        if self.face is not None:
+            return
+        import cv2
+        import numpy as np
+
+        cv2.setNumThreads(2)
+        weights = self.face_weights.read_bytes()
+        if hashlib.sha256(weights).hexdigest() != self.face_digest:
+            raise RuntimeError("YOLO face weights changed before loading")
+        self.face = cv2.dnn.readNetFromONNX(np.frombuffer(weights, np.uint8))
+
+    def _predict_frame(self, frame):
+        faces = locate_faces(frame, self.face)
+        if len(faces) != 1:
+            reason = "multiple_faces" if faces else "no_reliable_face"
+            return {"label": UNKNOWN, "reason": reason}, "cpu"
+        decision = self.classify(crop_eye_region(frame, faces[0]))
+        return decision, self.device
+
     def predict(self, content: bytes) -> dict:
         image = decode_image(content)
         started = perf_counter()
@@ -140,19 +176,9 @@ class GogglesYoloClassifier:
             import numpy as np
 
             try:
-                if self.face is None:
-                    cv2.setNumThreads(2)
-                    weights = self.face_weights.read_bytes()
-                    if hashlib.sha256(weights).hexdigest() != self.face_digest:
-                        raise RuntimeError("YOLO face weights changed before loading")
-                    self.face = cv2.dnn.readNetFromONNX(np.frombuffer(weights, np.uint8))
+                self._load_face()
                 frame = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
-                faces = locate_faces(frame, self.face)
-                if len(faces) == 1:
-                    decision = self.classify(crop_eye_region(frame, faces[0]))
-                else:
-                    reason = "multiple_faces" if faces else "no_reliable_face"
-                    decision = {"label": UNKNOWN, "reason": reason}
+                decision, device = self._predict_frame(frame)
             except cv2.error as error:
                 raise RuntimeError(f"YOLO inference failed: {error}") from error
 
@@ -163,5 +189,5 @@ class GogglesYoloClassifier:
             "face_weights_sha256": self.face_digest,
             "weights_sha256": self.classifier_digest,
             "elapsed_ms": round((perf_counter() - started) * 1000, 1),
-            "device": self.device if len(faces) == 1 else "cpu",
+            "device": device,
         }
