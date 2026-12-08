@@ -15,7 +15,6 @@
     replace: HTMLButtonElement;
     clear: HTMLButtonElement;
     file: HTMLInputElement;
-    model: HTMLSelectElement;
     "model-note": HTMLElement;
     error: HTMLElement;
     predict: HTMLButtonElement;
@@ -35,7 +34,6 @@
     "result-meta": HTMLElement;
     dimensions: HTMLElement;
     timing: HTMLElement;
-    "known-note": HTMLElement;
     download: HTMLAnchorElement;
   }
 
@@ -48,10 +46,8 @@
   interface Prediction {
     label: string;
     reason?: string;
-    decision_source?: "position" | "baseline" | "undetermined";
     probabilities?: { wearing_goggles: number; not_wearing_goggles: number };
     image_size: { width: number; height: number };
-    known_splits?: string[];
     elapsed_ms: number;
     device: string;
     error?: string;
@@ -89,7 +85,6 @@
       ? "识别中…"
       : reading ? "正在读取…" : "开始识别";
     element("predict").dataset.mode = busy || reading ? "busy" : "idle";
-    element("model").disabled = !metadataReady || busy || connecting;
     element("reconnect").disabled = busy || connecting;
     element("reconnect").textContent = connecting ? "正在连接…" : "重新连接";
     element("result-zone").setAttribute("aria-busy", String(busy || reading));
@@ -128,7 +123,6 @@
     element("scores").classList.add("is-pending");
     element("score-note").hidden = true;
     element("result-meta").hidden = true;
-    element("known-note").hidden = true;
     element("result-footer").hidden = true;
     element("download").hidden = true;
     element("download").removeAttribute("href");
@@ -231,10 +225,6 @@
     }
   }
 
-  function updateModelNote() {
-    element("model-note").textContent = element("model").selectedOptions[0]?.dataset.note || "";
-  }
-
   function renderResult(result: Prediction) {
     if (!["wearing_goggles", "not_wearing_goggles", "unable_to_determine"].includes(result.label)) {
       throw new Error("模型返回的类别不符合当前任务，请联系服务运行者。");
@@ -244,15 +234,6 @@
       multiple_faces: "检测到多张脸，请仅保留一个人。",
       yolo_low_confidence: "已找到人脸，护目镜分类分数不足，暂时无法判断。",
       yolo_classified: "已找到人脸，并完成护目镜佩戴分类。",
-      unreliable_eye_positions: "双眼位置不清楚，请换一张眼部清晰的照片。",
-      conflicting_eye_evidence: "眼部检测结果冲突，无法判断。",
-      goggles_box_contains_only_one_eye: "只检出一只眼被护目镜框覆盖。",
-      insufficient_eye_evidence: "眼区定位成功，但缺少足够的护目镜检测证据。",
-      goggles_box_contains_both_eyes: "护目镜检测框覆盖双眼。",
-      goggles_box_above_eye_line: "护目镜检测框位于眼线上方。",
-      goggles_box_outside_both_eyes: "双眼均在护目镜检测框之外。",
-      no_goggles_detected: "已定位双眼，未检出护目镜。",
-      no_goggles_box_contains_both_eyes: "检测到覆盖双眼的未佩戴区域。",
     };
     const wearing = result.label === "wearing_goggles";
     const uncertain = result.label === "unable_to_determine";
@@ -263,14 +244,7 @@
       ? "无法判断" : wearing ? "已佩戴护目镜" : "未佩戴护目镜";
     const description = result.reason
       ? reasons[result.reason] ?? "请查看识别结果中的判定原因。" : file!.name;
-    if (result.decision_source === "baseline") {
-      element("result-description").textContent = "位置证据不足，结果来自原基线对自动裁剪头像的判断。";
-    } else if (result.decision_source === "position") {
-      element("result-description").textContent = "位置判定。" + description;
-    } else {
-      element("result-description").textContent = uncertain
-        ? description + " 也可改用头像基线，提交单人头部裁剪图。" : description;
-    }
+    element("result-description").textContent = description;
     const probabilities = result.probabilities;
     element("scores").hidden = !probabilities;
     element("scores").classList.remove("is-pending");
@@ -292,14 +266,6 @@
     element("timing").textContent = "本次耗时 " + (result.elapsed_ms / 1000).toFixed(2)
       + " 秒 · " + result.device;
     element("result-meta").hidden = false;
-    const names: Record<string, string> = { train: "训练集", val: "验证集", test: "测试集" };
-    if (result.known_splits) {
-      element("known-note").textContent = result.known_splits.length
-        ? "这张图与已登记头像完全重复：" + result.known_splits
-          .map((name) => names[name] || name).join("、") + "。它不属于独立新图。"
-        : "未匹配到已登记头像的相同字节或像素；这不保证图像来源独立。";
-    }
-    element("known-note").hidden = !result.known_splits;
     element("result-footer").hidden = false;
     resultURL = URL.createObjectURL(
       new Blob([JSON.stringify(result, null, 2)], { type: "application/json" }),
@@ -330,7 +296,7 @@
         method: "POST",
         headers: {
           "Content-Type": file.type || "application/octet-stream",
-          "X-Model-Id": element("model").value,
+          "X-Model-Id": "yolo_two_stage",
         },
         body: file,
         signal: controller.signal,
@@ -391,24 +357,11 @@
         throw new Error("服务未就绪");
       }
       const metadata = (await response.json()) as ModelsMetadata;
-      if (!Array.isArray(metadata.models) || !metadata.models.length) {
-        throw new Error("服务没有提供可用模型");
+      const model = metadata.models.find((item) => item.id === "yolo_two_stage");
+      if (!model) {
+        throw new Error("服务没有提供双阶段 YOLO");
       }
-      const previousModel = element("model").value;
-      const options = metadata.models.map((model) => {
-        const option = document.createElement("option");
-        option.value = model.id;
-        option.textContent = model.name + " · " + model.run_name;
-        option.dataset.note = model.note;
-        return option;
-      });
-      element("model").replaceChildren(...options);
-      if (metadata.models.some((model) => model.id === previousModel)) {
-        element("model").value = previousModel;
-      } else if (metadataReady) {
-        cancelRequest();
-        clearResult();
-      }
+      element("model-note").textContent = model.note;
       serviceName = metadata.server_preview || externalEntry ? "服务器" : "本机服务";
       element("processing-note").textContent = metadata.server_preview
         ? "点击识别后，图片将上传至服务器，在内存中处理"
@@ -417,13 +370,13 @@
           : "图片仅在本机处理";
       metadataReady = true;
       maxUploadBytes = metadata.max_upload_bytes || maxUploadBytes;
-      updateModelNote();
       setConnection(true, serviceName + "已连接");
       if (connectionError) {
         clearResult();
         connectionError = false;
       }
     } catch {
+      metadataReady = false;
       setConnection(false, serviceName + "未连接");
       element("model-note").textContent = "请确认服务可用，再点“重新连接”。";
     } finally {
@@ -473,13 +426,6 @@
   for (const type of ["dragover", "drop"]) {
     window.addEventListener(type, (event) => event.preventDefault());
   }
-  element("model").addEventListener("change", () => {
-    cancelRequest();
-    connectionError = false;
-    clearResult();
-    updateModelNote();
-    updateControls();
-  });
   element("predict").addEventListener("click", predict);
   element("reconnect").addEventListener("click", connect);
   window.addEventListener("pagehide", () => {

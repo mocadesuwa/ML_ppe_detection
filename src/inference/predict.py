@@ -5,10 +5,10 @@ import argparse
 import hashlib
 import json
 import math
-import re
 import time
 from pathlib import Path
 
+from src.inference.yolo_labels import class_names
 from src.common import IMAGE_SUFFIXES, config_path, local_caches, normalize_device, project_path, run_directory, select_device, sha256, utc_now, validate_run_name, write_json
 
 HEAD_STATES = {"wearing_goggles", "not_wearing_goggles"}
@@ -63,23 +63,6 @@ def build_plan(args) -> dict:
         raise FileNotFoundError(f"Trained weights must exist: {weights}")
     files, fingerprint = source_snapshot(source)
     return {"source": str(source), "source_files": files, "source_fingerprint": fingerprint, "weights": str(weights), "weights_sha256": sha256(weights), "project": str(project), "name": args.name, "device": device, "confidence": args.conf, "imgsz": args.imgsz}
-
-
-def class_names(names: object) -> dict[int, str]:
-    message = "Model class names must have distinct non-empty names and contiguous integer IDs"
-    if not isinstance(names, (dict, list)) or not names:
-        raise ValueError(message)
-    normalized = {}
-    for key, name in (enumerate(names) if isinstance(names, list) else names.items()):
-        if isinstance(key, bool) or not (isinstance(key, int) or isinstance(key, str) and re.fullmatch(r"[0-9]+", key)):
-            raise ValueError(message)
-        index = int(key)
-        if index in normalized or not isinstance(name, str) or not name.strip():
-            raise ValueError(message)
-        normalized[index] = name
-    if sorted(normalized) != list(range(len(normalized))) or len(set(normalized.values())) != len(normalized):
-        raise ValueError(message)
-    return normalized
 
 
 def finite_number(value: object, field: str) -> float:

@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 from src.backend.application import DemoApplication
-from src.inference.image_classifier import MAX_UPLOAD_BYTES, decode_image
+from src.inference.image_io import MAX_UPLOAD_BYTES, decode_image
 
 
 def png_bytes(size=(40, 50)):
@@ -41,9 +41,9 @@ class ImageDecodeTests(unittest.TestCase):
     def test_dimensions_and_upload_size_are_bounded(self):
         with self.assertRaises(ValueError):
             decode_image(png_bytes((15, 30)))
-        with patch("src.inference.image_classifier.MAX_IMAGE_PIXELS", 1000), self.assertRaises(ValueError):
+        with patch("src.inference.image_io.MAX_IMAGE_PIXELS", 1000), self.assertRaises(ValueError):
             decode_image(png_bytes())
-        with patch("src.inference.image_classifier.MAX_UPLOAD_BYTES", 16), self.assertRaises(ValueError):
+        with patch("src.inference.image_io.MAX_UPLOAD_BYTES", 16), self.assertRaises(ValueError):
             decode_image(png_bytes())
 
     def test_decoder_isolated_from_optional_model_patching_pillow_open(self):
@@ -55,110 +55,25 @@ class ImageDecodeTests(unittest.TestCase):
 
 
 class DemoApplicationTests(unittest.TestCase):
-    @patch("src.backend.application.ImageClassifier")
-    def test_selected_model_receives_original_image(self, classifier):
-        baseline, candidate = Mock(), Mock()
-        classifier.side_effect = [baseline, candidate]
-        candidate.predict.return_value = {"label": "wearing_goggles"}
-        app = DemoApplication(Path("control/best.pt"), Path("candidate/best.pt"), "cpu")
-        content = png_bytes()
-        result = app.predict("candidate", content)
-        self.assertEqual(result, {"model_id": "candidate", "label": "wearing_goggles"})
-        candidate.predict.assert_called_once_with(content)
-        baseline.predict.assert_not_called()
-        with self.assertRaises(ValueError):
-            app.predict("unknown", content)
-
-    @patch("src.backend.application.ImageClassifier")
-    def test_baseline_model_metadata(self, classifier):
-        engine = classifier.return_value
-        engine.weights = Path("control/best.pt")
-        engine.record = {"parameters": {}}
-        app = DemoApplication(engine.weights, None, "cpu")
-        metadata = app.metadata()
-        self.assertEqual(metadata["max_upload_bytes"], MAX_UPLOAD_BYTES)
-        self.assertEqual([model["id"] for model in metadata["models"]], ["baseline"])
-        self.assertEqual(metadata["models"][0]["run_name"], "control")
-
-    @patch("src.backend.application.ImageClassifier")
-    def test_yolo_is_optional_and_receives_the_full_image(self, classifier):
-        baseline = classifier.return_value
-        baseline.weights = Path("control/best.pt")
-        baseline.record = {"parameters": {}}
+    def test_only_yolo_receives_the_original_image(self):
         yolo = Mock()
-        yolo.predict.return_value = {"label": "unable_to_determine", "reason": "no_reliable_face"}
-        app = DemoApplication(baseline.weights, None, "cpu", yolo=yolo)
-        self.assertEqual([model["id"] for model in app.metadata()["models"]], ["yolo_two_stage", "baseline"])
-
+        app = DemoApplication(yolo)
+        self.assertEqual(app.metadata()["max_upload_bytes"], MAX_UPLOAD_BYTES)
+        self.assertEqual([row["id"] for row in app.metadata()["models"]], ["yolo_two_stage"])
         content = png_bytes()
+        yolo.predict.return_value = {"label": "unable_to_determine", "reason": "no_reliable_face"}
         self.assertEqual(app.predict("yolo_two_stage", content), {
-            "model_id": "yolo_two_stage", "label": "unable_to_determine", "reason": "no_reliable_face",
+            "model_id": "yolo_two_stage", **yolo.predict.return_value,
         })
         yolo.predict.assert_called_once_with(content)
-        baseline.predict.assert_not_called()
 
-    @patch("src.backend.application.ImageClassifier")
-    def test_position_is_opt_in_and_uses_the_standalone_rule(self, classifier):
-        baseline = classifier.return_value
-        baseline.record = {"parameters": {"name": "control"}}
-        baseline.weights = Path("control/best.pt")
-        position = Mock()
-        position.predict.return_value = {
-            "label": "not_wearing_goggles", "reason": "no_reliable_face",
-        }
-        app = DemoApplication(baseline.weights, None, "cpu", position)
-        models = app.metadata()["models"]
-        self.assertEqual([row["id"] for row in models], ["baseline", "combined", "position"])
-        self.assertEqual(models[1]["name"], "双阶段识别")
-        content = png_bytes()
-        result = app.predict("position", content)
-        self.assertEqual(result, {
-            "model_id": "position", "label": "not_wearing_goggles", "reason": "no_reliable_face",
-        })
-        position.predict.assert_called_once_with(content, standalone=True)
-        baseline.predict.assert_not_called()
-
-    @patch("src.backend.application.ImageClassifier")
-    def test_combined_uses_baseline_only_on_the_localized_head(self, classifier):
-        content = png_bytes()
-        crop = (4, 5, 38, 46)
-        position = Mock()
-        position.predict.return_value = {
-            "label": "unable_to_determine", "reason": "insufficient_eye_evidence",
-            "crop_xyxy_pixels": crop,
-        }
-        classifier.return_value.predict.return_value = {
-            "label": "not_wearing_goggles", "probabilities": {"not_wearing_goggles": 0.8},
-        }
-        app = DemoApplication(Path("control/best.pt"), None, "cpu", position)
-        result = app.predict("combined", content)
-        position.predict.assert_called_once_with(content, standalone=False)
-        classifier.return_value.predict.assert_called_once_with(content, crop=crop)
-        self.assertEqual(result["model_id"], "combined")
-        self.assertEqual(result["label"], "not_wearing_goggles")
-        self.assertEqual(result["decision_source"], "baseline")
-        self.assertEqual(result["position_label"], "unable_to_determine")
-        self.assertEqual(result["crop_xyxy_pixels"], crop)
-
-    @patch("src.backend.application.ImageClassifier")
-    def test_combined_preserves_position_judgments_and_unsafe_inputs(self, classifier):
-        app_position = Mock()
-        app = DemoApplication(Path("control/best.pt"), None, "cpu", app_position)
-        for label, reason, expected_source in (
-            ("wearing_goggles", "goggles_box_contains_both_eyes", "position"),
-            ("not_wearing_goggles", "goggles_box_above_eye_line", "position"),
-            ("unable_to_determine", "no_reliable_face", "undetermined"),
-            ("unable_to_determine", "multiple_faces", "undetermined"),
-            ("unable_to_determine", "unreliable_eye_positions", "undetermined"),
-            ("unable_to_determine", "conflicting_eye_evidence", "undetermined"),
-            ("unable_to_determine", "goggles_box_contains_only_one_eye", "undetermined"),
-        ):
-            with self.subTest(reason=reason):
-                app_position.predict.return_value = {"label": label, "reason": reason}
-                result = app.predict("combined", png_bytes())
-                self.assertEqual((result["label"], result["decision_source"]), (label, expected_source))
-                self.assertNotIn("probabilities", result)
-        classifier.return_value.predict.assert_not_called()
+    def test_retired_and_unknown_ids_are_rejected_before_inference(self):
+        yolo = Mock()
+        app = DemoApplication(yolo)
+        for model_id in ("baseline", "candidate", "position", "combined", "unknown"):
+            with self.subTest(model=model_id), self.assertRaisesRegex(ValueError, "yolo_two_stage"):
+                app.predict(model_id, b"image")
+        yolo.predict.assert_not_called()
 
 
 class TrainingSummaryTests(unittest.TestCase):

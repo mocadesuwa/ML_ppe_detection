@@ -7,10 +7,6 @@ import { createDemoServer } from "./http";
 import { InferenceWorker } from "./inference-worker";
 
 interface Options {
-  weights: string;
-  candidate: string | null;
-  position: boolean;
-  yolo: boolean;
   device: string;
   port: number;
   python: string;
@@ -19,8 +15,6 @@ interface Options {
 }
 
 const ROOT = resolve(dirname(__filename), "..", "..", "..");
-const DEFAULT_WEIGHTS = "results/classification/goggles_v2_control/best.pt";
-const DEFAULT_CANDIDATE = "results/classification/goggles_v4_tail4/best.pt";
 
 function log(message: string): void {
   process.stderr.write(`${message}\n`);
@@ -34,11 +28,6 @@ function usage(): string {
   return [
     "用法：node server/dist/src/main.js [选项]",
     "",
-    "  --weights <path>       基线模型 best.pt（默认 results/classification/goggles_v2_control/best.pt）",
-    "  --candidate <path>     可选的候选模型 best.pt",
-    "  --no-candidate         不加载默认候选模型",
-    "  --position             启用本机 ONNX 权重的位置判定实验选项",
-    "  --yolo                 启用双阶段 YOLO 实验选项（使用本地权重）",
     "  --device <cpu|0>       推理设备；普通模式默认 0，预览模式默认 cpu",
     "  --port <0-65535>       监听端口（默认 8765；0 表示自动分配）",
     "  --python <path>        项目 Python 解释器（默认 .venv 中的解释器）",
@@ -49,12 +38,6 @@ function usage(): string {
 }
 
 function parseArgs(argv: string[]): Options | null {
-  let weights = DEFAULT_WEIGHTS;
-  let candidate: string | null = null;
-  let candidateExplicit = false;
-  let noCandidate = false;
-  let position = false;
-  let yolo = false;
   let device: string | null = null;
   let port = 8765;
   let python: string | null = null;
@@ -72,21 +55,9 @@ function parseArgs(argv: string[]): Options | null {
       return next;
     };
     switch (argument) {
-      case "--weights":
-        weights = value();
-        break;
-      case "--candidate":
-        candidate = value();
-        candidateExplicit = true;
-        break;
+      // Older deployed launchers pass these switches for the same YOLO service.
       case "--no-candidate":
-        noCandidate = true;
-        break;
-      case "--position":
-        position = true;
-        break;
       case "--yolo":
-        yolo = true;
         break;
       case "--device":
         device = value();
@@ -126,26 +97,7 @@ function parseArgs(argv: string[]): Options | null {
   if (!existsSync(resolvedPython)) {
     throw new Error(`找不到项目 Python 环境：${resolvedPython}`);
   }
-  const resolvedWeights = absolute(weights);
-  if (!existsSync(resolvedWeights)) {
-    throw new Error(`找不到基线模型：${resolvedWeights}`);
-  }
-  if (!candidateExplicit && !noCandidate) {
-    const fallback = absolute(DEFAULT_CANDIDATE);
-    if (existsSync(fallback)) {
-      candidate = fallback;
-    }
-  } else if (candidate) {
-    candidate = absolute(candidate);
-    if (!existsSync(candidate)) {
-      throw new Error(`找不到候选模型：${candidate}`);
-    }
-  }
   return {
-    weights: resolvedWeights,
-    candidate,
-    position,
-    yolo,
     device: device ?? (serverPreview ? "cpu" : "0"),
     port,
     python: resolvedPython,
@@ -218,11 +170,7 @@ async function main(): Promise<void> {
     command: options.python,
     args: [
       "-X", "utf8", "-u", "-m", "src.backend.inference_worker",
-      "--weights", options.weights,
       "--device", options.device,
-      ...(options.candidate ? ["--candidate", options.candidate] : []),
-      ...(options.position ? ["--position"] : []),
-      ...(options.yolo ? ["--yolo"] : []),
     ],
     cwd: ROOT,
     env: { ...process.env, PYTHONIOENCODING: "utf-8" },
@@ -260,7 +208,7 @@ async function main(): Promise<void> {
     const actualPort = typeof address === "object" && address ? address.port : options.port;
     const url = `http://127.0.0.1:${actualPort}`;
     process.stdout.write(`Local goggles demo: ${url}\n`);
-    process.stdout.write("Static head images only. Uploads stay in memory; Ctrl+C stops the server.\n");
+    process.stdout.write("Single-person photos only. Uploads stay in memory; Ctrl+C stops the server.\n");
     if (options.openBrowser) {
       openBrowser(url);
     }

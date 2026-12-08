@@ -189,16 +189,8 @@
 
             <div class="inference-tools">
               <div class="model-field">
-                <label class="model-label" for="model">识别模型</label>
-                <div class="model-control">
-                  <div class="select-wrap">
-                    <select id="model" aria-describedby="model-note" disabled>
-                      <option>正在读取可用模型…</option>
-                    </select>
-                    <svg class="icon select-wrap__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
-                  </div>
-                  <p id="model-note" class="model-note">连接就绪后即可识别。</p>
-                </div>
+                <strong class="model-label">双阶段 YOLO</strong>
+                <p id="model-note" class="model-note">连接就绪后即可识别。</p>
               </div>
               <button id="predict" class="button primary" type="button" data-mode="idle" disabled>
                 <span id="predict-text">开始识别</span>
@@ -272,7 +264,6 @@
               <span id="dimensions"></span>
               <span id="timing"></span>
             </div>
-            <p id="known-note" class="known-note" hidden></p>
             <a id="download" class="download" download="goggles-result.json" hidden>
               <span class="download__label">
                 <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>

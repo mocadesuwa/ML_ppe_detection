@@ -6,8 +6,6 @@ const node_path_1 = require("node:path");
 const http_1 = require("./http");
 const inference_worker_1 = require("./inference-worker");
 const ROOT = (0, node_path_1.resolve)((0, node_path_1.dirname)(__filename), "..", "..", "..");
-const DEFAULT_WEIGHTS = "results/classification/goggles_v2_control/best.pt";
-const DEFAULT_CANDIDATE = "results/classification/goggles_v4_tail4/best.pt";
 function log(message) {
     process.stderr.write(`${message}\n`);
 }
@@ -18,11 +16,6 @@ function usage() {
     return [
         "用法：node server/dist/src/main.js [选项]",
         "",
-        "  --weights <path>       基线模型 best.pt（默认 results/classification/goggles_v2_control/best.pt）",
-        "  --candidate <path>     可选的候选模型 best.pt",
-        "  --no-candidate         不加载默认候选模型",
-        "  --position             启用本机 ONNX 权重的位置判定实验选项",
-        "  --yolo                 启用双阶段 YOLO 实验选项（使用本地权重）",
         "  --device <cpu|0>       推理设备；普通模式默认 0，预览模式默认 cpu",
         "  --port <0-65535>       监听端口（默认 8765；0 表示自动分配）",
         "  --python <path>        项目 Python 解释器（默认 .venv 中的解释器）",
@@ -32,12 +25,6 @@ function usage() {
     ].join("\n");
 }
 function parseArgs(argv) {
-    let weights = DEFAULT_WEIGHTS;
-    let candidate = null;
-    let candidateExplicit = false;
-    let noCandidate = false;
-    let position = false;
-    let yolo = false;
     let device = null;
     let port = 8765;
     let python = null;
@@ -54,21 +41,9 @@ function parseArgs(argv) {
             return next;
         };
         switch (argument) {
-            case "--weights":
-                weights = value();
-                break;
-            case "--candidate":
-                candidate = value();
-                candidateExplicit = true;
-                break;
+            // Older deployed launchers pass these switches for the same YOLO service.
             case "--no-candidate":
-                noCandidate = true;
-                break;
-            case "--position":
-                position = true;
-                break;
             case "--yolo":
-                yolo = true;
                 break;
             case "--device":
                 device = value();
@@ -107,27 +82,7 @@ function parseArgs(argv) {
     if (!(0, node_fs_1.existsSync)(resolvedPython)) {
         throw new Error(`找不到项目 Python 环境：${resolvedPython}`);
     }
-    const resolvedWeights = absolute(weights);
-    if (!(0, node_fs_1.existsSync)(resolvedWeights)) {
-        throw new Error(`找不到基线模型：${resolvedWeights}`);
-    }
-    if (!candidateExplicit && !noCandidate) {
-        const fallback = absolute(DEFAULT_CANDIDATE);
-        if ((0, node_fs_1.existsSync)(fallback)) {
-            candidate = fallback;
-        }
-    }
-    else if (candidate) {
-        candidate = absolute(candidate);
-        if (!(0, node_fs_1.existsSync)(candidate)) {
-            throw new Error(`找不到候选模型：${candidate}`);
-        }
-    }
     return {
-        weights: resolvedWeights,
-        candidate,
-        position,
-        yolo,
         device: device ?? (serverPreview ? "cpu" : "0"),
         port,
         python: resolvedPython,
@@ -197,11 +152,7 @@ async function main() {
         command: options.python,
         args: [
             "-X", "utf8", "-u", "-m", "src.backend.inference_worker",
-            "--weights", options.weights,
             "--device", options.device,
-            ...(options.candidate ? ["--candidate", options.candidate] : []),
-            ...(options.position ? ["--position"] : []),
-            ...(options.yolo ? ["--yolo"] : []),
         ],
         cwd: ROOT,
         env: { ...process.env, PYTHONIOENCODING: "utf-8" },
@@ -237,7 +188,7 @@ async function main() {
         const actualPort = typeof address === "object" && address ? address.port : options.port;
         const url = `http://127.0.0.1:${actualPort}`;
         process.stdout.write(`Local goggles demo: ${url}\n`);
-        process.stdout.write("Static head images only. Uploads stay in memory; Ctrl+C stops the server.\n");
+        process.stdout.write("Single-person photos only. Uploads stay in memory; Ctrl+C stops the server.\n");
         if (options.openBrowser) {
             openBrowser(url);
         }

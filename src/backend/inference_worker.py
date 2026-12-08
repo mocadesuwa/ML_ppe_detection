@@ -2,7 +2,7 @@
 
 Frames are a 4-byte big-endian header length, a UTF-8 JSON header, then the
 declared metadata and image byte lengths. The model is loaded lazily by the
-existing ImageClassifier and kept for the life of the process.
+two-stage YOLO pipeline and kept for the life of the process.
 """
 from __future__ import annotations
 
@@ -17,8 +17,7 @@ from typing import BinaryIO, Callable
 from src.backend.application import DemoApplication
 from src.common import project_path
 from src.inference import goggles_yolo
-from src.inference.image_classifier import MAX_UPLOAD_BYTES
-from src.inference.predict_goggles_position import FACE_WEIGHTS, PPE_WEIGHTS, GogglesPositionClassifier
+from src.inference.image_io import MAX_UPLOAD_BYTES
 
 MAX_HEADER_BYTES = 64 * 1024
 MAX_METADATA_BYTES = 64 * 1024
@@ -143,32 +142,17 @@ def serve(source: BinaryIO, sink: BinaryIO, application, log: Callable[[str], No
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--weights", required=True)
-    parser.add_argument("--candidate")
-    parser.add_argument("--position", action="store_true", help="Enable the optional CPU position experiment")
-    parser.add_argument("--yolo", action="store_true", help="Enable the two-stage YOLO experiment")
     parser.add_argument("--device", default="0", help="Inference device (default: GPU 0)")
     args = parser.parse_args()
     try:
-        position = None
-        if args.position:
-            position = GogglesPositionClassifier(project_path(FACE_WEIGHTS), project_path(PPE_WEIGHTS))
-        yolo = None
-        if args.yolo:
-            yolo = goggles_yolo.GogglesYoloClassifier(
-                project_path(goggles_yolo.FACE_WEIGHTS),
-                project_path(goggles_yolo.CLASSIFIER_WEIGHTS),
-                args.device,
-            )
-        application = DemoApplication(
-            project_path(args.weights),
-            project_path(args.candidate) if args.candidate else None,
+        yolo = goggles_yolo.GogglesYoloClassifier(
+            project_path(goggles_yolo.FACE_WEIGHTS),
+            project_path(goggles_yolo.CLASSIFIER_WEIGHTS),
             args.device,
-            position,
-            yolo,
         )
+        application = DemoApplication(yolo)
     except (ValueError, OSError, KeyError) as error:
-        print(f"worker: cannot load model records: {error}", file=sys.stderr, flush=True)
+        print(f"worker: cannot open YOLO weights: {error}", file=sys.stderr, flush=True)
         return 2
     return serve(sys.stdin.buffer, sys.stdout.buffer, application,
                  lambda message: print(message, file=sys.stderr, flush=True))

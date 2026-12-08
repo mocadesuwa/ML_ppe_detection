@@ -4,13 +4,13 @@
 
 # 实验室护目镜佩戴识别
 
-双阶段 YOLO 网页支持单人原图，先定位人脸，再判断护目镜佩戴，可查看分数并下载 JSON。头像基线 `goggles_v2_control` 也可用。下文提供 Windows 头像基线的安装步骤，双阶段启动和反向代理配置见网页部署说明。图片在运行服务的机器内存中处理。[网页部署说明](docs/local_demo.md)
+双阶段 YOLO 网页支持单人原图，先定位人脸，再判断护目镜佩戴，可查看分数并下载 JSON。图片在运行服务的机器内存中处理。[网页部署说明](docs/local_demo.md)
 
-**[快速开始](#快速开始)** · [启动识别](#启动识别) · [模型是怎样训练的](#模型是怎样训练的) · [常见问题](#常见问题) · [模型发布页](https://github.com/mocadesuwa/ML_ppe_detection/releases/tag/goggles-v2-control-model)
+**[快速开始](#快速开始)** · [启动识别](#启动识别) · [模型是怎样训练的](#模型是怎样训练的) · [常见问题](#常见问题)
 
 ## 快速开始
 
-以下步骤适用于 **64 位 Windows**。首次安装需要联网下载程序、依赖和模型。完成一次后，下次可直接跳到“启动识别”。
+以下步骤适用于 **64 位 Windows**。首次安装需要联网下载程序和依赖，并准备两份推理权重。完成一次后，下次可直接跳到“启动识别”。
 
 ### 1. 下载并解压项目
 
@@ -29,24 +29,22 @@ py -3.12 --version
 
 看到 `Python 3.12.x` 就直接进入第 3 步，末尾的数字可以不同。如果提示找不到 `py` 或没有对应版本，在下面的官方下载页找到 **Files → Windows installer (64-bit)**，下载并运行，保留 Python Launcher 安装选项，点 **Install Now**。安装完成后关闭 PowerShell，按第 1 步在项目文件夹重新打开，再检查一次版本。[Python 3.12 Windows 安装程序下载页](https://www.python.org/downloads/release/python-31210/)
 
-### 3. 安装识别工具，下载模型
+### 3. 安装依赖，准备推理权重
 
 先逐行运行下面三条命令。每行都等窗口重新出现 `PS ...>` 提示符，再执行下一行。下载依赖可能需要几分钟。
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cpu
-.\.venv\Scripts\python.exe -m pip install Pillow
+.\.venv\Scripts\python.exe -m pip install ultralytics==8.4.174
 ```
 
-接着在**同一个窗口**逐行运行以下命令。这会把训练好的模型放到程序能找到的位置。最后一行显示 `True` 就可以启动了。
+从已有部署的 `weights/` 目录或项目维护者处取得以下两份权重，放进本项目的 `weights/`。项目 ZIP 不包含权重。可用 `Get-FileHash weights/yolov8n-face.onnx, weights/goggles-yolo11n-cls.pt` 检查 SHA-256。
 
-```powershell
-$modelZip = Join-Path $env:TEMP 'goggles_v2_control-model.zip'
-Invoke-WebRequest -UseBasicParsing 'https://github.com/mocadesuwa/ML_ppe_detection/releases/download/goggles-v2-control-model/goggles_v2_control-model.zip' -OutFile $modelZip
-Expand-Archive -LiteralPath $modelZip -DestinationPath results/classification
-(Test-Path results/classification/goggles_v2_control/best.pt) -and (Test-Path results/classification/goggles_v2_control/experiment.json)
-```
+| 文件 | 用途 | SHA-256 |
+| --- | --- | --- |
+| `yolov8n-face.onnx` | 定位人脸 | `fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046` |
+| `goggles-yolo11n-cls.pt` | 判断护目镜佩戴 | `bfe419da8b943a689a87a64d531e5daab2cc14e547b0b00626112ea400d68dc5` |
 
 ## 启动识别
 
@@ -58,9 +56,9 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 
 浏览器打开后，右上方会显示 **本机服务已连接**。
 
-1. 点 **选择图片**，选一张只包含一个人头部的清晰照片。合照或全身照请先裁出头部，保留完整眼部。
+1. 点 **选择图片**，选一张眼部清晰的单人原图。服务会自动定位人脸并裁剪。
 2. 看一眼预览，确认选对了人，再点 **开始识别**。第一次需要加载模型，请等结果出现。
-3. 页面会显示 **已佩戴护目镜** 或 **未佩戴护目镜**。要保存，点 **下载本次判断 JSON**；只想看结果，读到这里就完成了。
+3. 页面会显示 **已佩戴护目镜**、**未佩戴护目镜** 或 **无法判断**。要保存，点 **下载本次判断 JSON**；只想看结果，读到这里就完成了。
 
 用完后切回 PowerShell，按 **Ctrl+C** 停止服务。下次使用时，在同一文件夹重新运行这一条启动命令即可。
 
@@ -91,7 +89,7 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 | 看到的情况 | 可以怎么做 |
 | --- | --- |
 | 启动时提示找不到路径或模块 | 确认所在文件夹能看到 `src` 和 `README.md`。若第 3 步的安装命令报错，从报错的那一行重新执行。 |
-| 提示缺少模型或 `experiment.json` | 回到第 3 步，检查最后一行是否为 `True`。手动解压时，`best.pt` 和 `experiment.json` 应直接位于 `results/classification/goggles_v2_control/`。 |
+| 启动时提示缺少 YOLO 权重 | 按第 3 步核对两份文件的路径和 SHA-256。 |
 | 浏览器没有自动打开 | 保持启动服务的 PowerShell 窗口运行，在浏览器地址栏输入 `http://127.0.0.1:8765`。若刚关闭过窗口，请先重新启动服务。 |
 | 图片选了却无法识别 | 试用一张静态 JPG 或 PNG。也支持 BMP 和 WebP；单张最多 8 MiB，宽高各至少 16 像素，总像素最多 1600 万。 |
 
@@ -101,13 +99,13 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 | --- | --- |
 | `web/` | 浏览器端的上传、结果展示和实验图表。`src/` 为 TypeScript 源码，`npm run build` 生成 `dist/` 中的脚本；HTML、CSS 直接编辑。 |
 | `server/` | Node.js + TypeScript 网页服务、Python stdio worker 客户端和测试；构建产物可直接运行。 |
-| `src/backend/` | 常驻 Python 推理进程接收 Node 转发的图片，调用所选模型并返回结果。 |
-| `src/inference/` | 单图解码与预测、设备选择、已登记头像匹配，以及命令行批量预测。 |
-| `src/model/` | 分类器初始化、检查点加载、图像预处理，以及网页和离线入口共用的单张头像推理。 |
+| `src/backend/` | 常驻 Python 推理进程接收 Node 转发的图片，调用双阶段 YOLO并返回结果。 |
+| `src/inference/` | 正式推理管线、图片解码和 YOLO 类别解析，以及独立的离线预测入口。 |
+| `src/model/` | 分类器初始化、检查点加载、图像预处理，以及历史头像分类实验使用的推理函数。 |
 | `src/training/` | 训练预检、训练计划、参数更新、验证与离线评估。 |
 | `src/data/` | 原始数据导入、头像裁剪、复核、划分及冻结数据集导出。 |
 
-页面通过 `POST /api/predict` 调用后端，后端把图片字节交给 `src/inference/image_classifier.py`。调整模型输入尺寸或归一化时，共用实现位于 `src/model/preprocessing.py`。离线训练从 `python -m src.training.train_classification` 进入，实际训练仍需显式传入 `--start`。
+网页上传图片后，`server/src/http.ts` 把请求交给常驻的 `src/backend/inference_worker.py`。worker 调用 `src/inference/goggles_yolo.py`，依次完成人脸定位、眼周裁剪和佩戴分类。服务部署只需 Python 运行环境、推理模块、两份权重与已构建的网页和 Node 服务。训练及离线实验独立运行。
 
 旧脚本中的顶层 Python 命令和导入需加上对应的子包名。例如，头像裁剪用 `src.data.prepare_head_crops`，分类预测用 `src.inference.predict_classification`，评估用 `src.training.evaluate_classification`，模型加载用 `src.model.classification_model`。命令参数沿用原格式。
 

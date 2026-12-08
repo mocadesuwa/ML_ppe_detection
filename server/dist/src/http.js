@@ -155,7 +155,7 @@ async function handlePost(request, response, options, previewSlot) {
         }
     });
     const modelHeader = request.headers["x-model-id"];
-    const modelId = typeof modelHeader === "string" ? modelHeader : "baseline";
+    const modelId = typeof modelHeader === "string" ? modelHeader : "yolo_two_stage";
     try {
         const result = await options.application.predict(modelId, content, controller.signal);
         if (!response.writableEnded && !response.destroyed) {

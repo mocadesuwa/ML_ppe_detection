@@ -2,11 +2,23 @@
 
 识别页面没有桌面客户端：Node.js 服务提供 HTTP、静态文件与进程管理，常驻 Python 子进程负责模型推理。Python 环境、依赖和模型安装仍按 [README](../README.md) 完成，本页说明构建产物、启动停止、本机接口、回环访问、反向代理与资源占用。
 
+## 服务目录与请求路径
+
+| 目录 | 运行职责 |
+| --- | --- |
+| `web/src/`、`web/dist/` | 浏览器上传、结果展示和静态资源 |
+| `server/src/` | HTTP、上传限制、并发控制和 Python 子进程管理 |
+| `src/backend/` | 接收请求帧、校验模型 ID、调用推理并回传结果 |
+| `src/inference/` | `image_io.py` 解码，`goggles_yolo.py` 定位及分类，`yolo_labels.py` 解析类别 |
+| `weights/` | 两份正式推理权重，见安装说明 |
+
+一次请求经过浏览器、Node HTTP 服务和常驻 Python worker。解码、YOLO 定位和分类都在同一 worker 内完成。训练与评估另由 `scripts/` 和 `src/training/` 的离线入口调用。目录组织参考了 [InvokeAI 的应用、前端与后端分工](https://github.com/invoke-ai/InvokeAI/tree/main/invokeai) 和 [Ultralytics 的预测、训练及验证入口](https://github.com/ultralytics/ultralytics/tree/main/ultralytics/models/yolo/classify)。
+
 ## 前置条件
 
 - Node.js 20 或更高版本（本机以 v24.16.0、npm 11.13.0 验证）。
-- 项目 `.venv` 中的 Python 及 `torch`、`torchvision`、`Pillow`。
-- `results/classification/goggles_v2_control/best.pt` 与同目录 `experiment.json`；存在 `results/classification/goggles_v4_tail4/best.pt` 时会自动加载为候选模型。
+- 项目 Python 环境含 PyTorch、Ultralytics、OpenCV 和 Pillow。
+- 将两份已核对的 YOLO 权重放入项目 `weights/`，文件名和哈希见 [快速开始](../README.md#快速开始)。
 - `web/dist` 与 `server/dist/src` 是随源码提交的构建产物，直接运行不需要 npm 安装。只有修改 `web/src` 或 `server/src` 时才需要构建，命令见 [web/README](../web/README.md) 与 [server/README](../server/README.md)。
 
 ## 启动与停止
@@ -23,29 +35,26 @@ Linux：
 node server/dist/src/main.js --device cpu --port 8765
 ```
 
-原先调用 `python -m src.serve_demo` 或 `python -m src.backend.serve_demo` 的脚本，请改用上述 Node 入口。原有的 `--weights`、`--port` 和 `--server-preview` 参数可继续传入。
-
 服务先启动 Python 推理进程并等待握手，成功后才监听端口，随后输出：
 
 ```text
-推理进程就绪：baseline, candidate（device cpu）
+推理进程就绪：yolo_two_stage（device cpu）
 Local goggles demo: http://127.0.0.1:8765
 ```
 
-浏览器打开该地址即可上传头像。停止时在运行窗口按 Ctrl+C（Windows 与 Linux 均可），Linux 下也可向 Node 进程发送 SIGTERM；服务会拒绝待处理请求、停止监听、结束自己启动的 Python 进程并释放端口。
+浏览器打开该地址即可上传单人原图。停止时在运行窗口按 Ctrl+C（Windows 与 Linux 均可），Linux 下也可向 Node 进程发送 SIGTERM；服务会拒绝待处理请求、停止监听、结束自己启动的 Python 进程并释放端口。
 
 常用参数：
 
 - `--device cpu` 使用 CPU（无 GPU 的服务器）；本机 GPU 可省略并使用默认 GPU 0。
 - `--server-preview` 使用 CPU，且同一时间只处理一张上传，其余请求得到 503 繁忙提示。
 - `--port 0` 自动分配端口，实际地址见就绪行；`--open-browser` 就绪后打开浏览器。
-- `--python <path>` 指定项目外解释器；`--weights`、`--candidate`、`--no-candidate` 覆盖模型。
-- `--yolo` 将双阶段 YOLO 设为网页默认模型。启动前将已验证的 YOLOv8n-face 和 YOLO11n-cls 权重分别放到 `weights/yolov8n-face.onnx` 和 `weights/goggles-yolo11n-cls.pt`，并在同一 Python 环境安装 OpenCV 和 Ultralytics。头像基线仍可在模型菜单中切换。
+- `--python <path>` 指定 Python 解释器。已有部署命令可继续传入 `--yolo --no-candidate`。
 - 完整列表：`node server/dist/src/main.js --help`。
 
 首次请求需要加载模型，可能等待数秒到十几秒；之后同一进程复用模型。服务不写入上传图片，也不保存识别结果。
 
-双阶段 YOLO 使用单人整图。YOLOv8n-face 使用 CPU 查找人脸，找到唯一人脸才裁剪额头和眼周，交给 YOLO11n-cls。第二阶段沿用 `--device`，最高类别分数低于 0.70 时返回无法判断。选项中的分数未经概率校准。该模式适用于实验演示，历史 7 张开发集佩戴图中判对 4 张。
+双阶段 YOLO 使用单人整图。YOLOv8n-face 使用 CPU 查找人脸，找到唯一人脸才裁剪额头和眼周，交给 YOLO11n-cls。第二阶段沿用 `--device`，最高类别分数低于 0.70 时返回无法判断。返回的分类分数未经概率校准。该模式适用于实验演示，历史 7 张开发集佩戴图中判对 4 张。
 
 ## 本机接口
 
@@ -53,10 +62,10 @@ Local goggles demo: http://127.0.0.1:8765
 
 ```powershell
 curl.exe http://127.0.0.1:8765/api/models
-curl.exe -H "X-Model-Id: baseline" --data-binary "@head.jpg" http://127.0.0.1:8765/api/predict
+curl.exe --data-binary "@photo.jpg" http://127.0.0.1:8765/api/predict
 ```
 
-将 `head.jpg` 换成头像路径。需要双阶段识别时，使用 `X-Model-Id: yolo_two_stage` 并传入单人原图。省略请求头会调用兼容的头像基线。可用模型由第一个接口列出。
+将 `photo.jpg` 换成单人原图。接口默认使用 `yolo_two_stage`，也接受显式指定该 ID。请求其他模型返回 HTTP 422。
 
 页面使用六个静态路径：`/`、`/favicon.svg`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`。页面图标是 `web/dist/favicon.svg`，不另设 `favicon.ico`；浏览器请求图标时使用 HTML 中登记的这个路径。
 
@@ -134,9 +143,9 @@ git clone https://github.com/mocadesuwa/ML_ppe_detection.git
 cd ML_ppe_detection
 python3 -m venv .venv
 .venv/bin/python -m pip install --no-cache-dir torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cpu
-.venv/bin/python -m pip install --no-cache-dir Pillow
-curl -fL --retry 2 -o goggles-model.zip https://github.com/mocadesuwa/ML_ppe_detection/releases/download/goggles-v2-control-model/goggles_v2_control-model.zip
-echo '6dc8b0376e0bed242c1ed9a2d208f53b66c5c0b4cb46b98a5dedfc4c6caa3265  goggles-model.zip' | sha256sum -c - && unzip -n goggles-model.zip -d results/classification
+.venv/bin/python -m pip install --no-cache-dir ultralytics==8.4.174
+# 按 README 将两份权重复制到 weights/ 并核对摘要
+sha256sum weights/yolov8n-face.onnx weights/goggles-yolo11n-cls.pt
 node server/dist/src/main.js --server-preview --device cpu --port 8765
 ```
 

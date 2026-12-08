@@ -5,7 +5,7 @@ import struct
 import unittest
 
 from src.backend.inference_worker import MAX_METADATA_BYTES, ProtocolError, read_request, serve
-from src.inference.image_classifier import MAX_UPLOAD_BYTES
+from src.inference.image_io import MAX_UPLOAD_BYTES
 
 
 class FakeApplication:
@@ -14,7 +14,7 @@ class FakeApplication:
 
     def metadata(self):
         return {
-            "models": [{"id": "baseline", "name": "当前基线", "run_name": "fixture", "note": "fixture"}],
+            "models": [{"id": "yolo_two_stage", "name": "双阶段 YOLO", "run_name": "fixture", "note": "fixture"}],
             "max_upload_bytes": MAX_UPLOAD_BYTES,
         }
 
@@ -29,7 +29,7 @@ class FakeApplication:
         return {"model_id": model_id, "source_sha256": "fixture", "byte_count": len(content)}
 
 
-def frame(request_id="r1", model="baseline", metadata=b"{}", image=b"image",
+def frame(request_id="r1", model="yolo_two_stage", metadata=b"{}", image=b"image",
           *, meta_len=None, image_len=None, op="predict", raw_header=None):
     header = raw_header if raw_header is not None else {
         "op": op,
@@ -68,12 +68,12 @@ class WorkerProtocolTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(logs, [])
         self.assertEqual(frames[0]["type"], "ready")
-        self.assertEqual(frames[0]["metadata"]["models"][0]["id"], "baseline")
+        self.assertEqual(frames[0]["metadata"]["models"][0]["id"], "yolo_two_stage")
         self.assertEqual(frames[1], {
             "type": "result", "id": "request-一", "status": 200,
-            "body": {"model_id": "baseline", "source_sha256": "fixture", "byte_count": 10},
+            "body": {"model_id": "yolo_two_stage", "source_sha256": "fixture", "byte_count": 10},
         })
-        self.assertEqual(application.calls, [("baseline", b"\x89PNG bytes")])
+        self.assertEqual(application.calls, [("yolo_two_stage", b"\x89PNG bytes")])
 
     def test_clean_end_of_stream_returns_zero(self):
         code, frames, logs, _ = self.run_worker(b"")

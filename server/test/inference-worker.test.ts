@@ -17,7 +17,7 @@ function frame(value) {
 process.stdout.write(frame({
   type: "ready",
   metadata: {
-    models: [{ id: "baseline", name: "fixture", run_name: "fixture", note: "fixture" }],
+    models: [{ id: "yolo_two_stage", name: "fixture", run_name: "fixture", note: "fixture" }],
     max_upload_bytes: 8388608
   }
 }));
@@ -83,7 +83,7 @@ test("reads the handshake and correlates out-of-order results", async () => {
   const { worker, logs, directory } = createWorker();
   try {
     const metadata = await worker.ready();
-    assert.equal(metadata.models[0].id, "baseline");
+    assert.equal(metadata.models[0].id, "yolo_two_stage");
     assert.equal(metadata.max_upload_bytes, 8 * 1024 * 1024);
     assert.equal(worker.metadata().models[0].run_name, "fixture");
     const [slow, fast, middle] = await Promise.all([
@@ -106,12 +106,12 @@ test("maps worker errors and survives one bad request", async () => {
   try {
     await worker.ready();
     await assert.rejects(
-      worker.predict("baseline", Buffer.from("ERROR")),
+      worker.predict("yolo_two_stage", Buffer.from("ERROR")),
       (error: Error) => error instanceof ApplicationError && error.status === 422
         && error.message === "fixture error",
     );
-    const result = await worker.predict("baseline", Buffer.from("ok"));
-    assert.deepEqual(result, { model_id: "baseline", body: "ok" });
+    const result = await worker.predict("yolo_two_stage", Buffer.from("ok"));
+    assert.deepEqual(result, { model_id: "yolo_two_stage", body: "ok" });
   } finally {
     await worker.close();
     remove(directory);
@@ -122,8 +122,8 @@ test("fails pending requests when the child crashes", async () => {
   const { worker, directory } = createWorker();
   try {
     await worker.ready();
-    await assert.rejects(worker.predict("baseline", Buffer.from("CRASH")), /识别服务已退出/);
-    await assert.rejects(worker.predict("baseline", Buffer.from("after")), /识别服务已停止|识别服务已退出/);
+    await assert.rejects(worker.predict("yolo_two_stage", Buffer.from("CRASH")), /识别服务已退出/);
+    await assert.rejects(worker.predict("yolo_two_stage", Buffer.from("after")), /识别服务已停止|识别服务已退出/);
   } finally {
     await worker.close();
     remove(directory);
@@ -134,9 +134,9 @@ test("fails all pending requests on a corrupt worker frame", async () => {
   const { worker, directory } = createWorker();
   try {
     await worker.ready();
-    const pending = worker.predict("baseline", Buffer.from("BADFRAME"));
+    const pending = worker.predict("yolo_two_stage", Buffer.from("BADFRAME"));
     await assert.rejects(pending, /无效的数据/);
-    assert.equal(worker.metadata().models[0].id, "baseline");
+    assert.equal(worker.metadata().models[0].id, "yolo_two_stage");
   } finally {
     await worker.close();
     remove(directory);
@@ -147,12 +147,12 @@ test("closing rejects pending work and reaps the child", async () => {
   const { worker, directory } = createWorker();
   try {
     await worker.ready();
-    const pending = worker.predict("baseline", Buffer.from("30"));
+    const pending = worker.predict("yolo_two_stage", Buffer.from("30"));
     const pendingRejection = assert.rejects(pending, /识别服务已停止/);
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 20));
     await worker.close();
     await pendingRejection;
-    await assert.rejects(worker.predict("baseline", Buffer.from("after")), /识别服务已停止/);
+    await assert.rejects(worker.predict("yolo_two_stage", Buffer.from("after")), /识别服务已停止/);
   } finally {
     await worker.close();
     remove(directory);

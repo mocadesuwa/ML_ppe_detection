@@ -10,8 +10,8 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from src.common import local_caches, sha256
-from src.inference.image_classifier import decode_image
-from src.inference.predict import class_names
+from src.inference.image_io import decode_image
+from src.inference.yolo_labels import class_names
 from src.json_io import canonical
 
 

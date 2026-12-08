@@ -21,7 +21,7 @@ class FakeApplication implements DemoApplication {
 
   metadata(): ModelsMetadata {
     return {
-      models: [{ id: "baseline", name: "当前基线", run_name: "fixture", note: "fixture" }],
+      models: [{ id: "yolo_two_stage", name: "双阶段 YOLO", run_name: "fixture", note: "fixture" }],
       max_upload_bytes: MAX_UPLOAD_BYTES,
     };
   }
@@ -134,7 +134,7 @@ test("serves the six whitelisted assets with the original headers", async () => 
     const models = await requestServer(running.port, "GET", "/api/models");
     assert.equal(models.status, 200);
     const metadata = json(models);
-    assert.equal((metadata.models as Array<{ id: string }>)[0].id, "baseline");
+    assert.equal((metadata.models as Array<{ id: string }>)[0].id, "yolo_two_stage");
     assert.equal(metadata.max_upload_bytes, MAX_UPLOAD_BYTES);
     assert.equal(metadata.server_preview, false);
   } finally {
@@ -169,16 +169,16 @@ test("round-trips binary uploads and honors the selected model", async () => {
   try {
     const image = Buffer.from("not-a-real-png-but-round-tripped");
     const selected = await requestServer(
-      running.port, "POST", "/api/predict", image, { "X-Model-Id": "candidate" },
+      running.port, "POST", "/api/predict", image, { "X-Model-Id": "yolo_two_stage" },
     );
     assert.equal(selected.status, 200);
     const result = json(selected);
-    assert.equal(result.model_id, "candidate");
+    assert.equal(result.model_id, "yolo_two_stage");
     assert.equal(result.source_sha256, createHash("sha256").update(image).digest("hex"));
     assert.deepEqual(result.image_size, { width: 40, height: 50 });
 
     const defaultModel = await requestServer(running.port, "POST", "/api/predict", image);
-    assert.equal(json(defaultModel).model_id, "baseline");
+    assert.equal(json(defaultModel).model_id, "yolo_two_stage");
   } finally {
     await running.close();
   }

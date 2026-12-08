@@ -1,6 +1,6 @@
 # 本机识别服务（Node.js + TypeScript）
 
-Node 提供 HTTP、静态文件和进程管理，常驻 Python 子进程复用现有 `ImageClassifier`、Pillow、torchvision 与 PyTorch 完成模型推理。网页不再提供 Windows 桌面启动器或应用启动 CMD；部署方式、反向代理与资源占用见 [网页服务部署](../docs/local_demo.md)。
+Node 提供 HTTP、静态文件和进程管理，常驻 Python 子进程复用双阶段 YOLO 管线、Pillow、OpenCV 和 Ultralytics 完成模型推理。网页不再提供 Windows 桌面启动器或应用启动 CMD；部署方式、反向代理与资源占用见 [网页服务部署](../docs/local_demo.md)。
 
 ## 环境与构建
 
@@ -18,7 +18,7 @@ npm test        # 编译后运行 Node 测试
 
 ## 启动
 
-在项目根目录或 `server/` 下运行：
+在 `server/` 下运行：
 
 ```bash
 npm start -- --device cpu --open-browser
@@ -26,10 +26,10 @@ npm start -- --device cpu --open-browser
 
 默认参数：
 
-- 基线模型 `results/classification/goggles_v2_control/best.pt`；存在 `results/classification/goggles_v4_tail4/best.pt` 时自动作为 `candidate`。
+- 使用项目 `weights/` 下的 `yolov8n-face.onnx` 和 `goggles-yolo11n-cls.pt`。
 - 普通模式默认 GPU 0；加 `--server-preview` 时默认 CPU，并且同一时间只处理一张上传。
 - 默认端口 `8765`；`--port 0` 自动分配。服务只监听 `127.0.0.1`。
-- `--weights`、`--candidate`、`--no-candidate`、`--device`、`--python` 可覆盖默认值。
+- `--device`、`--python` 可覆盖默认值。
 - 就绪后只在成功握手并监听后输出：
   `Local goggles demo: http://127.0.0.1:<端口>`
 - Windows 使用 `.venv/Scripts/python.exe`，Linux 使用 `.venv/bin/python`；`--open-browser` 分别调用 `cmd` 与 `xdg-open`。
@@ -39,7 +39,7 @@ npm start -- --device cpu --open-browser
 ```bash
 npm start -- --device 0
 npm start -- --server-preview --port 0
-npm start -- --weights results/classification/goggles_v2_control/best.pt --python .venv/Scripts/python.exe
+npm start -- --python .venv/Scripts/python.exe
 ```
 
 Python 环境缺失或模型路径不存在时，服务在启动阶段报错退出，不会自行下载或改写模型。
@@ -48,7 +48,7 @@ Python 环境缺失或模型路径不存在时，服务在启动阶段报错退�
 
 - 静态资源仍只映射原有六个路径：`/`、`/favicon.svg`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`；文件来自 `web/dist`。
 - `GET /api/models` 返回模型清单、8 MiB 上限和 `server_preview`。
-- `POST /api/predict` 接受原始图片字节，`X-Model-Id` 缺省为 `baseline`；上传只在内存中传输，不写入训练数据或临时图片。
+- `POST /api/predict` 接受原始图片字节，`X-Model-Id` 缺省为 `yolo_two_stage`，其他模型 ID 返回 422；上传只在内存中传输，不写入训练数据或临时图片。
 - Host 必须是 `127.0.0.1:<端口>` 或 `localhost:<端口>`；跨源 Origin、未知路径、超限/空正文、分块传输、损坏图片和未知模型沿用原状态码与中文错误。
 - 预览模式在读取正文前占用单请求名额，第二个请求立即得到 503；首个请求结束或中断后释放。
 - 普通模式允许多个 HTTP 请求并发；每个请求带 UUID，worker 顺序推理并按 ID 关联结果，不会把上一张图的结果交给下一张。
