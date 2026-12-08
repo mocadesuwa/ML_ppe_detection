@@ -2,6 +2,8 @@
 
 [goggles_head_detection_v1.yaml](goggles_head_detection_v1.yaml) 用于单人整图 YOLO11n 离线实验。标签和验收见[头部检测报告](../docs/goggles_head_detection.md)。
 
+[goggles_head_detection_v2.yaml](goggles_head_detection_v2.yaml) 使用补充原图与新的保留验收组。[第二轮对照](../docs/goggles_head_detection_v2.md)
+
 用户已确认头像二分类，只输出佩戴状态、不输出框。当前选定配置是[goggles_classification_v2_control.yaml](goggles_classification_v2_control.yaml)，绑定272张v3数据、ImageNet初始权重及匹配预检；实际结果见[改进报告](../docs/goggles_improvement_report.md)。配置中的v2指第二轮模型方案，数据版本为v3。
 
 | 配置 | 用途 | 数据版本 |

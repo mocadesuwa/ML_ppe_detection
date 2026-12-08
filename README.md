@@ -74,7 +74,7 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 
 可在本机用独立命令查看护目镜框与双眼的相对位置及拒判原因。[离线位置对照](docs/goggles_position_demo.md)
 
-单人整图的 YOLO11n 离线基线同时输出头部位置和佩戴状态。[数据复核、运行命令与验收](docs/goggles_head_detection.md)
+单人整图的 YOLO11n 离线实验同时输出头部位置和佩戴状态。[第一轮基线](docs/goggles_head_detection.md) · [第二轮复盘、运行命令与对照](docs/goggles_head_detection_v2.md)
 
 ## 模型是怎样训练的
 
