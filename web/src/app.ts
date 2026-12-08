@@ -86,8 +86,8 @@
   function updateControls() {
     element("predict").disabled = !file || !metadataReady || busy || reading || connecting;
     element("predict-text").textContent = busy
-      ? "正在识别，请稍候…"
-      : reading ? "正在读取图片…" : "开始识别";
+      ? "识别中…"
+      : reading ? "正在读取…" : "开始识别";
     element("predict").dataset.mode = busy || reading ? "busy" : "idle";
     element("model").disabled = !metadataReady || busy || connecting;
     element("reconnect").disabled = busy || connecting;

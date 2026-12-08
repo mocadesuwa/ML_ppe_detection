@@ -102,8 +102,14 @@
           <span class="brand__text">护目镜识别</span>
         </a>
         <nav class="topnav" aria-label="页面导航">
-          <a href="#try-image">识别</a>
-          <a href="#support">模型资料</a>
+          <a href="#try-image">
+            <svg class="icon" aria-hidden="true"><use href="#i-image-insert"/></svg>
+            图片识别
+          </a>
+          <a href="#support">
+            <svg class="icon" aria-hidden="true"><use href="#i-columns"/></svg>
+            模型资料
+          </a>
         </nav>
         <div class="connection-tools">
           <span id="connection" class="connection" role="status">正在连接识别服务</span>
@@ -121,49 +127,34 @@
         <div class="masthead__intro">
           <h1 id="page-title">护目镜佩戴识别</h1>
           <p class="lead">
-            选择一张眼部清晰的单人头像，查看护目镜是否正确覆盖双眼。
-          </p>
-          <p class="privacy-note">
-            <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
-            <span>
-              <span id="processing-note">点击“开始识别”时提交图片</span>
-              <span class="privacy-note__sep" aria-hidden="true">/</span>
-              <span>不会自动加入训练</span>
-            </span>
+            查看单人头像中的护目镜是否正确覆盖双眼。
           </p>
         </div>
-
-        <dl class="facts" aria-label="识别任务说明">
-          <div>
-            <dt>输入</dt>
-            <dd>头像缩放至 224 × 224</dd>
-          </div>
-          <div>
-            <dt>输出</dt>
-            <dd>佩戴 / 未佩戴</dd>
-          </div>
-          <div>
-            <dt>模型</dt>
-            <dd>MobileNetV3 Small</dd>
-          </div>
-        </dl>
+        <p class="privacy-note">
+          <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
+          <span>
+            <span id="processing-note">点击“开始识别”时提交图片</span>
+            <span class="privacy-note__sep" aria-hidden="true">·</span>
+            <span>不会自动加入训练</span>
+          </span>
+        </p>
       </section>
 
       <section id="try-image" class="workspace" aria-label="头像识别工作区">
         <div class="card upload-card">
           <div class="card-heading">
-            <div class="card-heading__text">
-              <h2>上传头像</h2>
-              <p>支持拖放或从本机选择图片。</p>
-            </div>
+            <h2>
+              <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
+              上传头像
+            </h2>
           </div>
 
           <div class="card-body">
             <div id="dropzone" class="dropzone" data-mode="empty" aria-label="头像图片拖放区域">
               <div id="empty-preview" class="empty-preview">
                 <svg class="empty-preview__glyph" aria-hidden="true"><use href="#i-image-insert"/></svg>
-                <h3>把单人头像放到这里</h3>
-                <p class="empty-preview__hint">完整眼部清晰可见，不要多人合影或整张场景照。</p>
+                <h3>拖放一张单人头像</h3>
+                <p class="empty-preview__hint">请选择双眼清晰可见的照片。</p>
                 <button id="choose" class="button secondary" type="button">
                   <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
                   选择图片
@@ -194,37 +185,38 @@
               <input id="file" type="file" accept=".jpg,.jpeg,.png,.bmp,.webp" aria-label="上传单人头像" hidden>
             </div>
 
-            <div class="model-field">
-              <label class="model-label" for="model">识别模型</label>
-              <div class="model-control">
-                <div class="select-wrap">
-                  <select id="model" disabled>
-                    <option>正在读取可用模型…</option>
-                  </select>
-                  <svg class="icon select-wrap__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
-                </div>
-                <p id="model-note" class="model-note">连接就绪后即可识别。</p>
-              </div>
-            </div>
-
             <p id="error" class="error" role="alert" hidden></p>
 
-            <button id="predict" class="button primary" type="button" data-mode="idle" disabled>
-              <span id="predict-text">开始识别</span>
-              <span class="primary__icon" aria-hidden="true">
-                <svg class="icon primary__arrow"><use href="#i-arrow-right"/></svg>
-                <svg class="icon primary__spinner"><use href="#i-spinner"/></svg>
-              </span>
-            </button>
+            <div class="inference-tools">
+              <div class="model-field">
+                <label class="model-label" for="model">识别模型</label>
+                <div class="model-control">
+                  <div class="select-wrap">
+                    <select id="model" aria-describedby="model-note" disabled>
+                      <option>正在读取可用模型…</option>
+                    </select>
+                    <svg class="icon select-wrap__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+                  </div>
+                  <p id="model-note" class="model-note">连接就绪后即可识别。</p>
+                </div>
+              </div>
+              <button id="predict" class="button primary" type="button" data-mode="idle" disabled>
+                <span id="predict-text">开始识别</span>
+                <span class="primary__icon" aria-hidden="true">
+                  <svg class="icon primary__arrow"><use href="#i-arrow-right"/></svg>
+                  <svg class="icon primary__spinner"><use href="#i-spinner"/></svg>
+                </span>
+              </button>
+            </div>
           </div>
         </div>
 
         <div class="card result-card">
           <div class="card-heading">
-            <div class="card-heading__text">
-              <h2>识别结果</h2>
-              <p>只给出佩戴状态，不给出位置框。</p>
-            </div>
+            <h2>
+              <svg class="icon" aria-hidden="true"><use href="#i-goggles-check"/></svg>
+              识别结果
+            </h2>
             <span id="result-state" class="status-pill" data-tone="idle">等待图片</span>
           </div>
 
@@ -245,7 +237,6 @@
                 </p>
               </div>
             </div>
-            <p class="result-footnote">判定口径：防护镜完整覆盖眼部记为佩戴。</p>
           </div>
 
           <div id="scores" class="scores is-pending" aria-label="两类分类分数">
@@ -450,10 +441,6 @@
         </section>
       </section>
 
-      <footer>
-        <span>静态头像识别 · 不输出位置框</span>
-        <span>请用未参与训练的新图检验效果</span>
-      </footer>
     </main>
   </body>
 </html>

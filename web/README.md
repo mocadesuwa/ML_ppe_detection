@@ -18,8 +18,8 @@ npm run watch   # 修改源码时持续编译
 
 ## 页面组成
 
-- `dist/index.html`：紧凑页首说明任务边界，上传与结果双栏为主体；模型资料默认收起，通过三个小按钮打开。品牌、状态、资料与操作图标使用页内 SVG 符号表，不依赖字体图标。
-- `dist/style.css`：参照 Penpot Hub / ApeWTF 的《Dashboard UI Starter Kit》重做。取近黑 `#141416` / `#0c0c0d` 画布、1px `#353945` 细描边与直角卡片、霓虹薄荷 `#31EFB8`、琥珀 `#F5B544` 与粉色 `#FB1076` 警示、10–11px 字距标签与 900 字重大数字；保留可见焦点、窄屏重排和减少动态效果支持。
+- `dist/index.html`：桌面首屏并列显示上传画布和结果。文件预览下方可以选模与启动识别，结果区并排显示两类分数。训练曲线、实验对照和数据规则从下方工具条展开。
+- `dist/style.css`：沿用 Penpot Hub / ApeWTF 的《Dashboard UI Starter Kit》深色画布、细描边与薄荷色重点，以点阵区区分可拖入文件的画布，以琥珀色显示未佩戴或证据不足，以粉色显示错误。窄屏改用单列，并保留键盘焦点及减少动态效果支持。图标由页内 SVG 提供。
 - `src/app.ts` → `dist/app.js`：拖放/选择预览、结果缩略图、异步推理、重连、错误处理与 JSON 下载；接口与 DOM 约定未变。页面按 `location.hostname` 区分入口：回环地址显示本机文案，经代理或其他地址打开时提示图片会上传到这台服务器。
 - `src/training.ts` → `dist/training.js`、`dist/training-summary.json`：资料面板展开/收起、四组已保存实验的曲线切换、验证对照与历史测试说明；图表线条与模板同源。
 - `dist/favicon.svg`：与页首一致的护目镜标记；在 `server/src/http.ts` 的静态资源表中登记。
