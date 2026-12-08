@@ -13,6 +13,7 @@ from src.common import IMAGE_SUFFIXES, config_path, local_caches, normalize_devi
 
 HEAD_STATES = {"wearing_goggles", "not_wearing_goggles"}
 MIN_HEAD_PIXELS = 32
+HEAD_NMS_IOU = 0.55
 
 
 def source_snapshot(source: Path) -> tuple[list[dict], str]:
@@ -182,8 +183,11 @@ def main() -> None:
         parser.error(str(error))
     partial, final = directory / "predictions.jsonl.part", directory / "predictions.jsonl"
     record = {"format_version": 2, "started_at": utc_now(), "status": "running", "source": str(source), "source_files": plan["source_files"], "source_fingerprint": plan["source_fingerprint"], "weights": str(weights), "weights_sha256": plan["weights_sha256"], "class_names": names, "confidence": plan["confidence"], "imgsz": plan["imgsz"], "device": device, "image_count": 0}
+    prediction_options = {}
     if args.head_state:
-        record["head_state"] = {"min_head_pixels": MIN_HEAD_PIXELS}
+        # Competing states must both reach the decision so a conflict can be rejected.
+        prediction_options = {"iou": HEAD_NMS_IOU, "agnostic_nms": False}
+        record["head_state"] = {"min_head_pixels": MIN_HEAD_PIXELS, "same_class_nms_iou": HEAD_NMS_IOU}
     allowed = {Path(item["path"]) for item in plan["source_files"]}
     seen = set()
     count = 0
@@ -193,7 +197,12 @@ def main() -> None:
         # One checked image per call keeps directories and unrelated media out.
         with partial.open("w", encoding="utf-8", buffering=1) as handle:
             for item in plan["source_files"]:
-                stream = model.predict(source=item["path"], imgsz=plan["imgsz"], conf=plan["confidence"], device=device, save=True, stream=True, project=str(directory.parent), name=directory.name, exist_ok=True)
+                stream = model.predict(
+                    source=item["path"], imgsz=plan["imgsz"], conf=plan["confidence"],
+                    device=device, save=True, stream=True,
+                    project=str(directory.parent), name=directory.name, exist_ok=True,
+                    **prediction_options,
+                )
                 try:
                     for result in stream:
                         path, row = image_record(result, names, allowed, seen, count)

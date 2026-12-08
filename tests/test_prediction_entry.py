@@ -211,6 +211,12 @@ class PredictionTests(unittest.TestCase):
             ("absent", None, "unknown", "no_reliable_head"),
             ("small", boxes([[10, 20, 50, 58]]), "unknown", "head_too_small"),
             (
+                "conflicting_states",
+                boxes([large, large], [0, 1], [0.9, 0.8]),
+                "unknown",
+                "multiple_head_detections",
+            ),
+            (
                 "multiple",
                 boxes([large, [200, 30, 310, 150]], [0, 1], [0.9, 0.8]),
                 "unknown",
@@ -231,8 +237,12 @@ class PredictionTests(unittest.TestCase):
                     row["decision"],
                     {"status": status, "reason": reason, "head": expected_head},
                 )
-                self.assertEqual(self.record(name)["confidence"], 0.50)
+                record = self.record(name)
+                self.assertEqual(record["confidence"], 0.50)
+                self.assertEqual(record["head_state"]["same_class_nms_iou"], 0.55)
                 self.model.predict.assert_called_once()
+                self.assertEqual(self.model.predict.call_args.kwargs["iou"], 0.55)
+                self.assertIs(self.model.predict.call_args.kwargs["agnostic_nms"], False)
 
     def test_successful_jsonl_and_run_record_bind_the_actual_inputs(self):
         self.model.names = ["正确佩戴", "未佩戴"]
@@ -251,6 +261,7 @@ class PredictionTests(unittest.TestCase):
         self.assertEqual(record["format_version"], 2)
         self.assertFalse((directory / "predictions.jsonl.part").exists())
         self.assertTrue(self.model.predict.call_args.kwargs["stream"])
+        self.assertNotIn("iou", self.model.predict.call_args.kwargs)
 
     def test_directory_predicts_each_checked_image_once_and_ignores_video(self):
         second = self.source.with_name("second.jpg")
