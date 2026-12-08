@@ -11,6 +11,10 @@ from pathlib import Path
 
 from src.common import IMAGE_SUFFIXES, config_path, local_caches, normalize_device, project_path, run_directory, select_device, sha256, utc_now, validate_run_name, write_json
 
+HEAD_STATES = {"wearing_goggles", "not_wearing_goggles"}
+MIN_HEAD_PIXELS = 32
+
+
 def source_snapshot(source: Path) -> tuple[list[dict], str]:
     """Validate static images one at a time and bind their paths and content."""
     from PIL import Image
@@ -122,15 +126,37 @@ def image_record(result, names: dict, allowed: set[Path], seen: set[Path], index
     return source, {"source": str(source), "image_index": index, "image_size": {"width": width, "height": height}, "detections": detections}
 
 
+def head_decision(row: dict, imgsz: int) -> dict:
+    """Reject absent, multiple, or too-small head candidates."""
+    detections = row["detections"]
+    if not detections:
+        return {"status": "unknown", "reason": "no_reliable_head", "head": None}
+    if len(detections) != 1:
+        return {"status": "unknown", "reason": "multiple_head_detections", "head": None}
+
+    head = detections[0]
+    x1, y1, x2, y2 = head["xyxy_pixels"]
+    longest_image_side = max(row["image_size"].values())
+    scale = min(1, imgsz / longest_image_side)
+    if min(x2 - x1, y2 - y1) * scale < MIN_HEAD_PIXELS:
+        return {"status": "unknown", "reason": "head_too_small", "head": None}
+    return {"status": head["name"], "reason": "single_reliable_head", "head": head}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Predict on static JPG/JPEG, PNG, BMP or WebP images")
     parser.add_argument("--source", required=True, help="Image or directory of images; no recursive scanning")
     parser.add_argument("--weights", required=True, help="Existing detection weights; no task weights are selected by default")
     parser.add_argument("--name", default="baseline_examples")
-    parser.add_argument("--conf", type=float, default=0.25)
+    parser.add_argument(
+        "--conf", type=float, help="Detection confidence (default: 0.25, or 0.50 in head-state mode)"
+    )
     parser.add_argument("--imgsz", type=int, default=640)
     parser.add_argument("--device", default="auto", help="auto, cpu, or a non-negative CUDA device index")
+    parser.add_argument("--head-state", action="store_true", help="Report a single head's goggles state or unknown")
     args = parser.parse_args()
+    if args.conf is None:
+        args.conf = 0.50 if args.head_state else 0.25
     try:
         plan = build_plan(args)
     except (ValueError, OSError) as error:
@@ -144,6 +170,8 @@ def main() -> None:
         if getattr(model, "task", None) != "detect":
             raise ValueError("Prediction requires an object detection model")
         names = class_names(getattr(model, "names", None))
+        if args.head_state and set(names.values()) != HEAD_STATES:
+            raise ValueError("Head-state weights must contain wearing_goggles and not_wearing_goggles")
     except ImportError as error:
         parser.error(f"Ultralytics/PyTorch dependencies are unavailable; prepare the model environment before prediction: {error}")
     except (ValueError, OSError, RuntimeError) as error:
@@ -154,6 +182,8 @@ def main() -> None:
         parser.error(str(error))
     partial, final = directory / "predictions.jsonl.part", directory / "predictions.jsonl"
     record = {"format_version": 2, "started_at": utc_now(), "status": "running", "source": str(source), "source_files": plan["source_files"], "source_fingerprint": plan["source_fingerprint"], "weights": str(weights), "weights_sha256": plan["weights_sha256"], "class_names": names, "confidence": plan["confidence"], "imgsz": plan["imgsz"], "device": device, "image_count": 0}
+    if args.head_state:
+        record["head_state"] = {"min_head_pixels": MIN_HEAD_PIXELS}
     allowed = {Path(item["path"]) for item in plan["source_files"]}
     seen = set()
     count = 0
@@ -167,6 +197,8 @@ def main() -> None:
                 try:
                     for result in stream:
                         path, row = image_record(result, names, allowed, seen, count)
+                        if args.head_state:
+                            row["decision"] = head_decision(row, plan["imgsz"])
                         handle.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
                         seen.add(path)
                         count += 1

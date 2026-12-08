@@ -198,6 +198,42 @@ class PredictionTests(unittest.TestCase):
             with self.subTest(names=names):
                 self.rejected(message="class", before_model=False)
 
+    def test_head_state_requires_both_task_classes(self):
+        self.rejected(["--head-state"], message="wearing_goggles", before_model=False)
+
+    def test_head_state_reports_one_reliable_head_or_abstains(self):
+        self.model.names = {0: "wearing_goggles", 1: "not_wearing_goggles"}
+        self.model.predict.side_effect = None
+        large = [10, 20, 120, 160]
+        cases = (
+            ("wearing", boxes([large]), "wearing_goggles", "single_reliable_head"),
+            ("not_wearing", boxes([large], [1]), "not_wearing_goggles", "single_reliable_head"),
+            ("absent", None, "unknown", "no_reliable_head"),
+            ("small", boxes([[10, 20, 50, 58]]), "unknown", "head_too_small"),
+            (
+                "multiple",
+                boxes([large, [200, 30, 310, 150]], [0, 1], [0.9, 0.8]),
+                "unknown",
+                "multiple_head_detections",
+            ),
+        )
+        for name, detected, status, reason in cases:
+            with self.subTest(name=name):
+                self.model.predict.reset_mock()
+                self.model.predict.return_value = iter(
+                    [self.image_result(orig_shape=(800, 1280), boxes=detected)]
+                )
+                self.invoke(["--head-state", "--name", name])
+                result = self.outputs / name / "predictions.jsonl"
+                row = json.loads(result.read_text(encoding="utf-8"))
+                expected_head = row["detections"][0] if status != "unknown" else None
+                self.assertEqual(
+                    row["decision"],
+                    {"status": status, "reason": reason, "head": expected_head},
+                )
+                self.assertEqual(self.record(name)["confidence"], 0.50)
+                self.model.predict.assert_called_once()
+
     def test_successful_jsonl_and_run_record_bind_the_actual_inputs(self):
         self.model.names = ["正确佩戴", "未佩戴"]
         self.invoke(["--conf", "0"])

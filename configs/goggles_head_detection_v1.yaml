@@ -1,0 +1,17 @@
+data: dataset/goggles/head_detection_v1/data.yaml
+model: weights/yolo11n.pt
+project: results/detection
+name: goggles_head_yolo11n_v1
+epochs: 24
+patience: 24
+batch: 8
+imgsz: 640
+device: 0
+workers: 0
+seed: 42
+deterministic: true
+amp: false
+plots: false
+mosaic: 0.0
+mixup: 0.0
+cutmix: 0.0

@@ -74,6 +74,8 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 
 可在本机用独立命令查看护目镜框与双眼的相对位置及拒判原因。[离线位置对照](docs/goggles_position_demo.md)
 
+单人整图的 YOLO11n 离线基线同时输出头部位置和佩戴状态。[数据复核、运行命令与验收](docs/goggles_head_detection.md)
+
 ## 模型是怎样训练的
 
 网页使用的 `goggles_v2_control` 模型来自一次护目镜二分类训练。**核心训练代码是 `train_classification.py` 中的 `start()` 函数**，负责加载预训练模型、更新参数、逐轮验证和保存权重。[查看训练代码](src/training/train_classification.py) · [查看本次训练配置](configs/goggles_classification_v2_control.yaml)
