@@ -11,10 +11,11 @@
     "experiment-rows": HTMLElement;
     "data-count": HTMLElement;
     "split-counts": HTMLElement;
-    "validation-accuracy": HTMLElement;
-    "validation-f1": HTMLElement;
-    "test-accuracy": HTMLElement;
-    "test-recall": HTMLElement;
+    "comparison-counts": HTMLElement;
+    "development-correct": HTMLElement;
+    "development-wearing": HTMLElement;
+    "test-correct": HTMLElement;
+    "test-wearing": HTMLElement;
     "data-breakdown": HTMLElement;
     experiments: HTMLElement;
     "data-details": HTMLElement;
@@ -25,49 +26,47 @@
     wearing_goggles: number;
   }
 
-  interface Scores {
-    accuracy: number;
-    macro_f1: number;
-    wearing_recall: number;
-  }
-
   interface HistoryRow {
     epoch: number;
     train_loss: number;
     val_loss: number;
-    val_macro_f1: number;
+    val_top1: number;
   }
 
-  type HistoryField = "train_loss" | "val_loss" | "val_macro_f1";
+  type HistoryField = "train_loss" | "val_loss" | "val_top1";
 
-  interface Experiment {
+  interface ClassifierRun {
     id: string;
     title: string;
-    name: string;
-    selected: boolean;
-    best_epoch: number;
-    updates: number;
-    validation: Scores;
+    training_crops: number;
     history: HistoryRow[];
-    weights_sha256: string;
-    source_record_sha256: string;
+  }
+
+  interface Variant {
+    id: string;
+    title: string;
+    located: number;
+    wearing_correct: number;
+    not_wearing_correct: number;
+    false_wearing: number;
+    excluded_rejected: number;
   }
 
   interface TrainingSummary {
     format_version: number;
-    recorded_on: string;
-    model: string;
-    dataset_fingerprint: string;
-    counts: Record<string, Counts>;
-    experiments: Experiment[];
-    historical_test: Scores & {
-      model_id: string;
-      recorded_on: string;
-      images: number;
-      source_sha256: string;
+    published_variant: string;
+    crop_counts: Record<"train" | "val", Counts>;
+    classifier_runs: ClassifierRun[];
+    development: Counts & {
+      excluded: number;
+      variants: Variant[];
     };
-    new_training_performed: boolean;
-    new_test_evaluated: boolean;
+    historical_test: {
+      images: number;
+      correct: number;
+      wearing_images: number;
+      wearing_correct: number;
+    };
   }
 
   function element<K extends keyof Elements>(id: K): Elements[K];
@@ -95,11 +94,11 @@
     if (!summary || element("training").hidden) {
       return;
     }
-    const run = summary.experiments.find((item) => item.id === element("curve-run").value)!;
+    const run = summary.classifier_runs.find((item) => item.id === element("curve-run").value)!;
     const loss = element("curve-metric").value === "loss";
     const series: Array<[HistoryField, string, string]> = loss
       ? [["train_loss", "训练损失", "#7d8498"], ["val_loss", "验证损失", "#31efb8"]]
-      : [["val_macro_f1", "验证 macro-F1", "#31efb8"]];
+      : [["val_top1", "验证 Top-1", "#31efb8"]];
     const maximum = loss
       ? Math.max(...run.history.flatMap((row) => [row.train_loss, row.val_loss])) * 1.1
       : 1;
@@ -107,7 +106,7 @@
     const width = Math.max(230, chart.getBoundingClientRect().width);
     chart.setAttribute("viewBox", "0 0 " + width + " 240");
     chart.replaceChildren();
-    chart.setAttribute("aria-label", run.title + (loss ? "训练与验证损失" : "验证macro-F1"));
+    chart.setAttribute("aria-label", run.title + (loss ? "训练与验证损失" : "验证 Top-1"));
     const x = (epoch: number) => 48 + (epoch - 1) * (width - 68) / Math.max(1, run.history.length - 1);
     const y = (value: number) => 191 - value / maximum * 163;
     for (let tick = 0; tick <= 4; tick++) {
@@ -118,7 +117,7 @@
       }));
       chart.append(svgElement("text", {
         x: 37, y: y(value) + 4, "text-anchor": "end", class: "chart-label",
-      }, value.toFixed(2)));
+      }, loss ? value.toFixed(2) : `${Math.round(value * 100)}%`));
     }
     for (const [field, title, color] of series) {
       const points = run.history.map((row) => `${x(row.epoch)},${y(row[field])}`).join(" ");
@@ -133,7 +132,8 @@
       chart.append(svgElement("polyline", {points, fill: "none", stroke: color, "stroke-width": 2.5}));
       for (const row of run.history) {
         const dot = svgElement("circle", {cx: x(row.epoch), cy: y(row[field]), r: 3.5, fill: color});
-        dot.append(svgElement("title", {}, `第${row.epoch}轮 · ${title} ${row[field].toFixed(4)}`));
+        const value = loss ? row[field].toFixed(4) : percentage(row[field]);
+        dot.append(svgElement("title", {}, `第${row.epoch}轮 · ${title} ${value}`));
         chart.append(dot);
       }
     }
@@ -149,37 +149,51 @@
     chart.append(svgElement("text", {
       x: width / 2, y: 231, "text-anchor": "middle", class: "chart-label",
     }, "训练轮次 / epoch"));
+    const scope = `${run.training_crops} 张训练裁剪 · ${run.history.length} 轮`;
     element("curve-caption").textContent = loss
-      ? "灰色：训练损失；青色：验证损失。增强与类别加权会影响损失，不能单独用它代表识别正确率。"
-      : `共${run.history.length}轮、${run.updates}次参数更新；第${run.best_epoch}轮验证macro-F1最佳，为${run.validation.macro_f1.toFixed(4)}。`;
+      ? `${scope}。灰色为训练损失，青色为验证损失。`
+      : `${scope}。Top-1 按最高分选类，未计入整图找脸和 0.70 拒判门槛。`;
   }
 
   function renderSummary(data: TrainingSummary) {
-    summary = data;
-    const totals = Object.entries(data.counts).map(([name, counts]) => ({
+    if (data.format_version !== 2) {
+      throw new Error("训练摘要版本不匹配");
+    }
+    const development = data.development;
+    const current = development.variants.find((variant) => variant.id === data.published_variant)!;
+    const total = development.wearing_goggles + development.not_wearing_goggles;
+    const totals = Object.entries(data.crop_counts).map(([name, counts]) => ({
       name,
       ...counts,
       total: counts.not_wearing_goggles + counts.wearing_goggles,
     }));
+    const splitNames: Record<string, string> = {train: "训练", val: "验证"};
     element("data-count").textContent = totals.reduce((sum, item) => sum + item.total, 0) + " 张";
-    element("split-counts").textContent = totals.map((item) => `${item.name} ${item.total}`).join(" / ");
-    const control = data.experiments.find((run) => run.selected)!;
-    element("validation-accuracy").textContent = percentage(control.validation.accuracy);
-    element("validation-f1").textContent = "验证 macro-F1 " + control.validation.macro_f1.toFixed(4);
-    element("test-accuracy").textContent = percentage(data.historical_test.accuracy);
-    element("test-recall").textContent = "历史佩戴召回 " + percentage(data.historical_test.wearing_recall) + " · 已封存";
-    for (const run of data.experiments) {
+    element("split-counts").textContent = totals.map((item) => `${splitNames[item.name]} ${item.total}`).join(" / ");
+    element("comparison-counts").textContent = `${total} 张整图 + ${development.excluded} 张排除图`;
+    element("development-correct").textContent = `${current.wearing_correct + current.not_wearing_correct}/${total}`;
+    element("development-wearing").textContent = `佩戴判对 ${current.wearing_correct}/${development.wearing_goggles}`;
+    const test = data.historical_test;
+    element("test-correct").textContent = `${test.correct}/${test.images}`;
+    element("test-wearing").textContent = `佩戴判对 ${test.wearing_correct}/${test.wearing_images} · 已封存`;
+    for (const run of data.classifier_runs) {
       const option = document.createElement("option");
       option.value = run.id;
       option.textContent = run.title;
       element("curve-run").append(option);
+    }
+    for (const variant of development.variants) {
       const row = document.createElement("tr");
-      if (run.selected) {
+      if (variant.id === data.published_variant) {
         row.className = "selected-run";
       }
-      const values = [run.title, run.history.length, run.best_epoch,
-        percentage(run.validation.accuracy), run.validation.macro_f1.toFixed(4),
-        percentage(run.validation.wearing_recall)];
+      const values = [
+        variant.title, `${variant.located}/${total}`,
+        `${variant.wearing_correct + variant.not_wearing_correct}/${total}`,
+        `${variant.wearing_correct}/${development.wearing_goggles}`,
+        `${variant.not_wearing_correct}/${development.not_wearing_goggles}`,
+        variant.false_wearing, `${variant.excluded_rejected}/${development.excluded}`,
+      ];
       for (const value of values) {
         const cell = document.createElement("td");
         cell.textContent = String(value);
@@ -187,16 +201,16 @@
       }
       element("experiment-rows").append(row);
     }
-    const names: Record<string, string> = {train: "训练集", val: "验证集", test: "已封存测试"};
     for (const item of totals) {
       const box = document.createElement("p");
       const title = document.createElement("strong");
-      title.textContent = `${names[item.name]} · ${item.total}张`;
+      title.textContent = `${splitNames[item.name]}裁剪 · ${item.total} 张`;
       const detail = document.createElement("span");
       detail.textContent = `未佩戴 ${item.not_wearing_goggles} / 佩戴 ${item.wearing_goggles}`;
       box.append(title, detail);
       element("data-breakdown").append(box);
     }
+    summary = data;
     drawCurve();
   }
 

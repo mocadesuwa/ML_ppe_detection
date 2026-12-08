@@ -4,7 +4,7 @@
 
 # 实验室护目镜佩戴识别
 
-打开识别网页，拖入一张单人头像，即可查看护目镜佩戴判断和两类分数，也可下载 JSON 结果。已有服务地址的用户只需要浏览器。自己搭建服务可按下文在 Windows 上用 CPU 启动，Linux 和反向代理配置见[网页部署说明](docs/local_demo.md)。图片在运行服务的机器内存中处理。
+双阶段 YOLO 网页支持单人原图，先定位人脸，再判断护目镜佩戴，可查看分数并下载 JSON。头像基线 `goggles_v2_control` 也可用。下文提供 Windows 头像基线的安装步骤，双阶段启动和反向代理配置见网页部署说明。图片在运行服务的机器内存中处理。[网页部署说明](docs/local_demo.md)
 
 **[快速开始](#快速开始)** · [启动识别](#启动识别) · [模型是怎样训练的](#模型是怎样训练的) · [常见问题](#常见问题) · [模型发布页](https://github.com/mocadesuwa/ML_ppe_detection/releases/tag/goggles-v2-control-model)
 
@@ -68,9 +68,9 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 
 ## 识别范围
 
-防护镜正确覆盖双眼属于“佩戴”。普通眼镜、太阳镜或推到额头上的护目镜均属于“未佩戴”。模型只给出两种判断，照片模糊时也可能给出高分。
+防护镜正确覆盖双眼属于“佩戴”。普通眼镜、太阳镜或推到额头上的护目镜均属于“未佩戴”。双阶段 YOLO 在未定位到唯一人脸或分类分数低于 0.70 时返回无法判断。[双阶段实验对照](docs/goggles_two_stage_benchmarks.md)
 
-在 24 张保留头像中，模型判断正确 19 张；6 张实际佩戴的头像中识别出 3 张。分类分数表示模型对两类的相对倾向。课程演示之外，实验室安全检查仍需人工确认。[实验结果](docs/goggles_improvement_report.md)
+头像基线在 24 张保留头像中判对 19 张，6 张佩戴头像中判对 3 张。分类分数表示模型对两类的相对倾向。课程演示之外，实验室安全检查仍需人工确认。[头像基线实验结果](docs/goggles_improvement_report.md)
 
 可在本机用独立命令查看护目镜框与双眼的相对位置及拒判原因。[离线位置对照](docs/goggles_position_demo.md)
 
@@ -78,11 +78,13 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 
 ## 模型是怎样训练的
 
-网页使用的 `goggles_v2_control` 模型来自一次护目镜二分类训练。**核心训练代码是 `train_classification.py` 中的 `start()` 函数**，负责加载预训练模型、更新参数、逐轮验证和保存权重。[查看训练代码](src/training/train_classification.py) · [查看本次训练配置](configs/goggles_classification_v2_control.yaml)
+双阶段 YOLO 复用 YOLOv8n-face 定位，第二阶段训练 YOLO11n-cls 判定佩戴。网页资料列出真实训练曲线和整图实验结果。[双阶段训练入口](scripts/ppe_two_stage_yolo.py) · [版本对照](docs/goggles_two_stage_benchmarks.md)
+
+头像基线 `goggles_v2_control` 由 `train_classification.py` 中的 `start()` 函数训练，负责加载预训练模型、更新参数、逐轮验证和保存权重。[查看训练代码](src/training/train_classification.py) · [查看头像基线配置](configs/goggles_classification_v2_control.yaml)
 
 1. **准备头像。** 将已复核的单人头像按来源分组划分，201 张用于训练，47 张用于验证，另留 24 张用于最后测试。读取头像时，预处理代码保留宽高比，将图片填充到 224 × 224 像素，再做归一化。[数据集导出代码](src/data/classification_data.py) · [图像预处理代码](src/model/preprocessing.py)
 2. **学习佩戴状态。** 训练程序加载预训练的 MobileNetV3 Small，固定负责提取图像特征的部分，只更新区分“佩戴”和“未佩戴”的分类头。训练时按类别频次给损失加权，让数量较少的佩戴样本获得更高权重。[训练预检](src/training/preflight_classification.py) · [训练实现](src/training/train_classification.py)
-3. **选出网页使用的权重。** 每轮训练后，在验证集上分别计算两类的 F1 并取平均值（macro-F1）。本次第 3 轮取得最佳值 0.8494，对应权重保存为 `results/classification/goggles_v2_control/best.pt`。训练结束后，程序重新加载该文件核对预测结果，并将最佳轮次、指标和权重哈希写入同目录的 `experiment.json`。[实验对照与选模结果](docs/goggles_improvement_report.md)
+3. **选出头像基线权重。** 每轮训练后，在验证集上分别计算两类的 F1 并取平均值（macro-F1）。本次第 3 轮取得最佳值 0.8494，对应权重保存为 `results/classification/goggles_v2_control/best.pt`。训练结束后，程序重新加载该文件核对预测结果，并将最佳轮次、指标和权重哈希写入同目录的 `experiment.json`。[实验对照与选模结果](docs/goggles_improvement_report.md)
 
 ## 常见问题
 

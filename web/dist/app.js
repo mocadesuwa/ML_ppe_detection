@@ -49,7 +49,7 @@
         setResultState(file ? "ready" : "empty");
         setResultTone("idle");
         element("result-state").textContent = file ? "图片就绪" : "等待图片";
-        element("result-title").textContent = file ? "图片已就绪" : "等待一张头像";
+        element("result-title").textContent = file ? "图片已就绪" : "等待一张照片";
         element("result-description").textContent = file
             ? "点击“开始识别”查看模型判断。"
             : "上传图片后点击“开始识别”，判断会显示在这里。";
@@ -108,7 +108,7 @@
         const supported = acceptedTypes.has(nextFile.type)
             || /\.(jpe?g|png|bmp|webp)$/i.test(nextFile.name);
         if (!supported || nextFile.size === 0) {
-            showError("请选择完整的静态 JPG、PNG、BMP 或 WebP 头像。");
+            showError("请选择完整的静态 JPG、PNG、BMP 或 WebP 照片。");
             updateControls();
             return;
         }
@@ -203,7 +203,7 @@
         }
         else {
             element("result-description").textContent = uncertain
-                ? description + " 也可改用当前基线，提交单人头部裁剪图。" : description;
+                ? description + " 也可改用头像基线，提交单人头部裁剪图。" : description;
         }
         const probabilities = result.probabilities;
         element("scores").hidden = !probabilities;
@@ -252,7 +252,7 @@
         setResultTone("busy");
         element("scores").hidden = true;
         element("result-state").textContent = "识别中";
-        element("result-title").textContent = "模型正在查看头像";
+        element("result-title").textContent = "模型正在查看照片";
         element("result-description").textContent = "首次识别需要加载模型，可能稍慢。请保持页面打开。";
         updateControls();
         let receivedResponse = false;
@@ -399,7 +399,7 @@
             selectionId += 1;
             reading = false;
             updateControls();
-            showError("每次请只放入一张单人头像。");
+            showError("每次请只放入一张单人照片。");
             return;
         }
         setFile(event.dataTransfer.files[0]);

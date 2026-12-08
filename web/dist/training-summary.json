@@ -1,305 +1,455 @@
 {
-  "format_version": 1,
-  "recorded_on": "2026-10-26",
-  "model": "MobileNetV3 Small",
-  "dataset_fingerprint": "5859b079a61f07f9436f5a7c75383d9c8854fe73fb98c0211cb4045643ae550c",
-  "counts": {
+  "format_version": 2,
+  "published_variant": "original",
+  "crop_counts": {
     "train": {
-      "not_wearing_goggles": 157,
-      "wearing_goggles": 44
+      "wearing_goggles": 28,
+      "not_wearing_goggles": 62
     },
     "val": {
-      "not_wearing_goggles": 38,
-      "wearing_goggles": 9
-    },
-    "test": {
-      "not_wearing_goggles": 18,
-      "wearing_goggles": 6
+      "wearing_goggles": 6,
+      "not_wearing_goggles": 18
     }
   },
-  "experiments": [
+  "classifier_runs": [
     {
-      "id": "control",
-      "title": "原方案 / 当前基线",
-      "name": "goggles_v2_control",
-      "selected": true,
-      "best_epoch": 3,
-      "updates": 143,
-      "validation": {
-        "accuracy": 0.9148936170212766,
-        "macro_f1": 0.8493589743589743,
-        "wearing_recall": 0.6666666666666666
-      },
+      "id": "original",
+      "title": "原版 · 当前发布",
+      "training_crops": 90,
       "history": [
         {
           "epoch": 1,
-          "train_loss": 0.7127187754558015,
-          "val_loss": 0.5939690407286299,
-          "val_macro_f1": 0.6948051948051948
+          "train_loss": 0.65816,
+          "val_loss": 0.5032,
+          "val_top1": 0.79167
         },
         {
           "epoch": 2,
-          "train_loss": 0.5205527449878307,
-          "val_loss": 0.38352113581718283,
-          "val_macro_f1": 0.6875593542260209
+          "train_loss": 0.67076,
+          "val_loss": 0.41413,
+          "val_top1": 0.83333
         },
         {
           "epoch": 3,
-          "train_loss": 0.412223884452295,
-          "val_loss": 0.34649095636733035,
-          "val_macro_f1": 0.8493589743589743
+          "train_loss": 0.3556,
+          "val_loss": 0.34787,
+          "val_top1": 0.79167
         },
         {
           "epoch": 4,
-          "train_loss": 0.35396174707766226,
-          "val_loss": 0.32822179794311523,
-          "val_macro_f1": 0.7768281101614435
+          "train_loss": 0.21152,
+          "val_loss": 0.27004,
+          "val_top1": 0.79167
         },
         {
           "epoch": 5,
-          "train_loss": 0.31213588468809783,
-          "val_loss": 0.33709868471673193,
-          "val_macro_f1": 0.7134146341463414
+          "train_loss": 0.21805,
+          "val_loss": 0.1925,
+          "val_top1": 0.875
         },
         {
           "epoch": 6,
-          "train_loss": 0.26410818206424436,
-          "val_loss": 0.3574071082663029,
-          "val_macro_f1": 0.5523809523809524
+          "train_loss": 0.08969,
+          "val_loss": 0.215,
+          "val_top1": 0.91667
         },
         {
           "epoch": 7,
-          "train_loss": 0.23230809791559345,
-          "val_loss": 0.3266794630821715,
-          "val_macro_f1": 0.7134146341463414
+          "train_loss": 0.10696,
+          "val_loss": 0.38075,
+          "val_top1": 0.79167
         },
         {
           "epoch": 8,
-          "train_loss": 0.19529789844149978,
-          "val_loss": 0.347595288398418,
-          "val_macro_f1": 0.6396495071193866
+          "train_loss": 0.09163,
+          "val_loss": 0.38972,
+          "val_top1": 0.79167
         },
         {
           "epoch": 9,
-          "train_loss": 0.17432433779457485,
-          "val_loss": 0.3731793013024837,
-          "val_macro_f1": 0.6396495071193866
+          "train_loss": 0.0972,
+          "val_loss": 0.49999,
+          "val_top1": 0.79167
         },
         {
           "epoch": 10,
-          "train_loss": 0.14455575564584744,
-          "val_loss": 0.3941225980190521,
-          "val_macro_f1": 0.6396495071193866
+          "train_loss": 0.13325,
+          "val_loss": 0.50353,
+          "val_top1": 0.91667
         },
         {
           "epoch": 11,
-          "train_loss": 0.12564490413176826,
-          "val_loss": 0.4441606212169566,
-          "val_macro_f1": 0.5523809523809524
+          "train_loss": 0.10472,
+          "val_loss": 0.88214,
+          "val_top1": 0.91667
+        },
+        {
+          "epoch": 12,
+          "train_loss": 0.36011,
+          "val_loss": 0.44536,
+          "val_top1": 0.875
+        },
+        {
+          "epoch": 13,
+          "train_loss": 0.05453,
+          "val_loss": 0.60844,
+          "val_top1": 0.83333
+        },
+        {
+          "epoch": 14,
+          "train_loss": 0.08708,
+          "val_loss": 0.89167,
+          "val_top1": 0.83333
+        },
+        {
+          "epoch": 15,
+          "train_loss": 0.02807,
+          "val_loss": 0.69702,
+          "val_top1": 0.83333
+        },
+        {
+          "epoch": 16,
+          "train_loss": 0.09894,
+          "val_loss": 0.84067,
+          "val_top1": 0.875
+        },
+        {
+          "epoch": 17,
+          "train_loss": 0.07442,
+          "val_loss": 0.8298,
+          "val_top1": 0.875
+        },
+        {
+          "epoch": 18,
+          "train_loss": 0.0295,
+          "val_loss": 0.90302,
+          "val_top1": 0.875
+        },
+        {
+          "epoch": 19,
+          "train_loss": 0.15655,
+          "val_loss": 0.92036,
+          "val_top1": 0.83333
+        },
+        {
+          "epoch": 20,
+          "train_loss": 0.06418,
+          "val_loss": 0.70129,
+          "val_top1": 0.83333
         }
-      ],
-      "weights_sha256": "c66432ef67e71efb9341c7aceed7a2291e1f45cf4de313548ad3d9a03c6be8d7",
-      "source_record_sha256": "58ad66d31b77247f1505de25266ab8e671bdaf6f4106e812593d31c425846546"
+      ]
     },
     {
-      "id": "joint",
-      "title": "类别与来源联合均衡",
-      "name": "goggles_v3_joint",
-      "selected": false,
-      "best_epoch": 2,
-      "updates": 130,
-      "validation": {
-        "accuracy": 0.9148936170212766,
-        "macro_f1": 0.8321428571428571,
-        "wearing_recall": 0.5555555555555556
-      },
+      "id": "merged",
+      "title": "合并旧头像训练数据",
+      "training_crops": 182,
       "history": [
         {
           "epoch": 1,
-          "train_loss": 0.5575896620157346,
-          "val_loss": 0.4576807225004156,
-          "val_macro_f1": 0.7626262626262625
+          "train_loss": 0.58688,
+          "val_loss": 0.47593,
+          "val_top1": 0.79167
         },
         {
           "epoch": 2,
-          "train_loss": 0.35268986084271425,
-          "val_loss": 0.31443341234897043,
-          "val_macro_f1": 0.8321428571428571
+          "train_loss": 0.49191,
+          "val_loss": 0.42802,
+          "val_top1": 0.75
         },
         {
           "epoch": 3,
-          "train_loss": 0.20626876581071027,
-          "val_loss": 0.2930301047386007,
-          "val_macro_f1": 0.8321428571428571
+          "train_loss": 0.29797,
+          "val_loss": 0.95398,
+          "val_top1": 0.79167
         },
         {
           "epoch": 4,
-          "train_loss": 0.15421983714572232,
-          "val_loss": 0.4109372813650902,
-          "val_macro_f1": 0.6396495071193866
+          "train_loss": 0.27171,
+          "val_loss": 0.42384,
+          "val_top1": 0.83333
         },
         {
           "epoch": 5,
-          "train_loss": 0.09567505536387809,
-          "val_loss": 0.41254643683737896,
-          "val_macro_f1": 0.6396495071193866
+          "train_loss": 0.22945,
+          "val_loss": 0.68866,
+          "val_top1": 0.79167
         },
         {
           "epoch": 6,
-          "train_loss": 0.06287578447022248,
-          "val_loss": 0.41754641431443235,
-          "val_macro_f1": 0.6396495071193866
+          "train_loss": 0.23071,
+          "val_loss": 0.6612,
+          "val_top1": 0.79167
         },
         {
           "epoch": 7,
-          "train_loss": 0.061475603085993535,
-          "val_loss": 0.47494479950438157,
-          "val_macro_f1": 0.5523809523809524
+          "train_loss": 0.10245,
+          "val_loss": 0.28956,
+          "val_top1": 0.875
         },
         {
           "epoch": 8,
-          "train_loss": 0.04617107894957362,
-          "val_loss": 0.4405165885357147,
-          "val_macro_f1": 0.5523809523809524
+          "train_loss": 0.22108,
+          "val_loss": 1.00835,
+          "val_top1": 0.75
         },
         {
           "epoch": 9,
-          "train_loss": 0.05342024101398477,
-          "val_loss": 0.45438268336843934,
-          "val_macro_f1": 0.5523809523809524
+          "train_loss": 0.15717,
+          "val_loss": 0.64259,
+          "val_top1": 0.79167
         },
         {
           "epoch": 10,
-          "train_loss": 0.03212312282762717,
-          "val_loss": 0.49738711245516515,
-          "val_macro_f1": 0.6396495071193866
+          "train_loss": 0.15125,
+          "val_loss": 0.3382,
+          "val_top1": 0.875
+        },
+        {
+          "epoch": 11,
+          "train_loss": 0.15432,
+          "val_loss": 0.39315,
+          "val_top1": 0.875
+        },
+        {
+          "epoch": 12,
+          "train_loss": 0.12401,
+          "val_loss": 0.20841,
+          "val_top1": 0.875
+        },
+        {
+          "epoch": 13,
+          "train_loss": 0.06919,
+          "val_loss": 0.09007,
+          "val_top1": 0.95833
+        },
+        {
+          "epoch": 14,
+          "train_loss": 0.08881,
+          "val_loss": 0.10448,
+          "val_top1": 0.95833
+        },
+        {
+          "epoch": 15,
+          "train_loss": 0.12707,
+          "val_loss": 0.13401,
+          "val_top1": 0.95833
+        },
+        {
+          "epoch": 16,
+          "train_loss": 0.20087,
+          "val_loss": 0.04798,
+          "val_top1": 1.0
+        },
+        {
+          "epoch": 17,
+          "train_loss": 0.10034,
+          "val_loss": 0.13083,
+          "val_top1": 0.91667
+        },
+        {
+          "epoch": 18,
+          "train_loss": 0.0885,
+          "val_loss": 0.10005,
+          "val_top1": 0.91667
+        },
+        {
+          "epoch": 19,
+          "train_loss": 0.08791,
+          "val_loss": 0.12459,
+          "val_top1": 0.91667
+        },
+        {
+          "epoch": 20,
+          "train_loss": 0.02953,
+          "val_loss": 0.12967,
+          "val_top1": 0.91667
         }
-      ],
-      "weights_sha256": "9bb3dc55d7bc314ffb971121000f5fd37e79ce60f05a20db7278d228a972312a",
-      "source_record_sha256": "3e479292bf5dc3e051b39fc2aaec454eb6ee4feb21d78d48b532b8a52d40d3e7"
+      ]
     },
     {
-      "id": "tail2",
-      "title": "微调最后2个模块",
-      "name": "goggles_v4_tail2",
-      "selected": false,
-      "best_epoch": 2,
-      "updates": 91,
-      "validation": {
-        "accuracy": 0.8936170212765957,
-        "macro_f1": 0.8016877637130801,
-        "wearing_recall": 0.5555555555555556
-      },
+      "id": "synthetic",
+      "title": "加入合成角度样本",
+      "training_crops": 190,
       "history": [
         {
           "epoch": 1,
-          "train_loss": 0.3553501197696024,
-          "val_loss": 0.32651959581578033,
-          "val_macro_f1": 0.7482142857142857
+          "train_loss": 0.62884,
+          "val_loss": 0.53888,
+          "val_top1": 0.75
         },
         {
           "epoch": 2,
-          "train_loss": 0.3001556655901751,
-          "val_loss": 0.3186409169055046,
-          "val_macro_f1": 0.8016877637130801
+          "train_loss": 0.40243,
+          "val_loss": 0.41437,
+          "val_top1": 0.79167
         },
         {
           "epoch": 3,
-          "train_loss": 0.26221981875655903,
-          "val_loss": 0.31784002324368094,
-          "val_macro_f1": 0.7134146341463414
+          "train_loss": 0.24045,
+          "val_loss": 0.85482,
+          "val_top1": 0.75
         },
         {
           "epoch": 4,
-          "train_loss": 0.2419945356941863,
-          "val_loss": 0.3136564315633571,
-          "val_macro_f1": 0.7134146341463414
+          "train_loss": 0.2817,
+          "val_loss": 0.55142,
+          "val_top1": 0.83333
         },
         {
           "epoch": 5,
-          "train_loss": 0.214046854622934,
-          "val_loss": 0.3260148763656616,
-          "val_macro_f1": 0.7134146341463414
+          "train_loss": 0.21665,
+          "val_loss": 1.0065,
+          "val_top1": 0.75
         },
         {
           "epoch": 6,
-          "train_loss": 0.1751720183098949,
-          "val_loss": 0.37641621396896685,
-          "val_macro_f1": 0.6396495071193866
+          "train_loss": 0.16939,
+          "val_loss": 1.36899,
+          "val_top1": 0.66667
         },
         {
           "epoch": 7,
-          "train_loss": 0.15280293679055354,
-          "val_loss": 0.3502994623590023,
-          "val_macro_f1": 0.7134146341463414
+          "train_loss": 0.15372,
+          "val_loss": 0.81049,
+          "val_top1": 0.79167
+        },
+        {
+          "epoch": 8,
+          "train_loss": 0.16335,
+          "val_loss": 0.36356,
+          "val_top1": 0.83333
+        },
+        {
+          "epoch": 9,
+          "train_loss": 0.21281,
+          "val_loss": 0.17711,
+          "val_top1": 0.91667
+        },
+        {
+          "epoch": 10,
+          "train_loss": 0.14113,
+          "val_loss": 0.32579,
+          "val_top1": 0.83333
+        },
+        {
+          "epoch": 11,
+          "train_loss": 0.10059,
+          "val_loss": 0.37823,
+          "val_top1": 0.91667
+        },
+        {
+          "epoch": 12,
+          "train_loss": 0.10925,
+          "val_loss": 0.28828,
+          "val_top1": 0.95833
+        },
+        {
+          "epoch": 13,
+          "train_loss": 0.12802,
+          "val_loss": 0.38588,
+          "val_top1": 0.83333
+        },
+        {
+          "epoch": 14,
+          "train_loss": 0.07146,
+          "val_loss": 0.46091,
+          "val_top1": 0.83333
+        },
+        {
+          "epoch": 15,
+          "train_loss": 0.04713,
+          "val_loss": 0.32047,
+          "val_top1": 0.91667
+        },
+        {
+          "epoch": 16,
+          "train_loss": 0.10289,
+          "val_loss": 0.57954,
+          "val_top1": 0.83333
+        },
+        {
+          "epoch": 17,
+          "train_loss": 0.03582,
+          "val_loss": 0.77137,
+          "val_top1": 0.75
+        },
+        {
+          "epoch": 18,
+          "train_loss": 0.03418,
+          "val_loss": 0.73497,
+          "val_top1": 0.75
+        },
+        {
+          "epoch": 19,
+          "train_loss": 0.10048,
+          "val_loss": 0.51623,
+          "val_top1": 0.875
+        },
+        {
+          "epoch": 20,
+          "train_loss": 0.04902,
+          "val_loss": 0.54629,
+          "val_top1": 0.875
         }
-      ],
-      "weights_sha256": "851f9ff53ace13eb62c8f4f80a157ea19c1456fd7c7dbf0187641053d820d378",
-      "source_record_sha256": "8845a6fa8083de5b2d2c6f627d3c3f502e2ecfdac61756fd63190f813e29fb34"
-    },
-    {
-      "id": "tail4",
-      "title": "微调最后4个模块",
-      "name": "goggles_v4_tail4",
-      "selected": false,
-      "best_epoch": 1,
-      "updates": 78,
-      "validation": {
-        "accuracy": 0.9148936170212766,
-        "macro_f1": 0.8493589743589743,
-        "wearing_recall": 0.6666666666666666
-      },
-      "history": [
-        {
-          "epoch": 1,
-          "train_loss": 0.34366734324579934,
-          "val_loss": 0.3166234442528258,
-          "val_macro_f1": 0.8493589743589743
-        },
-        {
-          "epoch": 2,
-          "train_loss": 0.26368094042695245,
-          "val_loss": 0.309317355460309,
-          "val_macro_f1": 0.7134146341463414
-        },
-        {
-          "epoch": 3,
-          "train_loss": 0.2068111432685537,
-          "val_loss": 0.29719043792562283,
-          "val_macro_f1": 0.7768281101614435
-        },
-        {
-          "epoch": 4,
-          "train_loss": 0.17213505737878027,
-          "val_loss": 0.2968938502859562,
-          "val_macro_f1": 0.7768281101614435
-        },
-        {
-          "epoch": 5,
-          "train_loss": 0.1399465511678433,
-          "val_loss": 0.3298058864918161,
-          "val_macro_f1": 0.7768281101614435
-        },
-        {
-          "epoch": 6,
-          "train_loss": 0.10009557865694413,
-          "val_loss": 0.4504599653659983,
-          "val_macro_f1": 0.6396495071193866
-        }
-      ],
-      "weights_sha256": "ebe4fb2a5a2fc7c130ffca3ea5fdae350d61d625e65328f57b2189143185e6c8",
-      "source_record_sha256": "659c56d49671f0840f13d73b18ced40689f8d48064fc2681f1b7a0d3ac02f705"
+      ]
     }
   ],
-  "historical_test": {
-    "model_id": "control",
-    "recorded_on": "2026-10-22",
-    "images": 24,
-    "accuracy": 0.7916666666666666,
-    "macro_f1": 0.7051597051597052,
-    "wearing_recall": 0.5,
-    "source_sha256": "2d4accd1371e0a6c726a805745a94c97279e10fcf695d2192feab86d914031ac"
+  "development": {
+    "wearing_goggles": 7,
+    "not_wearing_goggles": 20,
+    "excluded": 12,
+    "variants": [
+      {
+        "id": "original",
+        "title": "原版 · 当前发布",
+        "located": 24,
+        "wearing_correct": 4,
+        "not_wearing_correct": 17,
+        "false_wearing": 1,
+        "excluded_rejected": 11
+      },
+      {
+        "id": "merged",
+        "title": "合并旧头像训练数据",
+        "located": 24,
+        "wearing_correct": 4,
+        "not_wearing_correct": 18,
+        "false_wearing": 0,
+        "excluded_rejected": 11
+      },
+      {
+        "id": "synthetic",
+        "title": "加入合成角度样本",
+        "located": 24,
+        "wearing_correct": 3,
+        "not_wearing_correct": 16,
+        "false_wearing": 0,
+        "excluded_rejected": 11
+      },
+      {
+        "id": "roll",
+        "title": "零脸时旋转补检",
+        "located": 27,
+        "wearing_correct": 5,
+        "not_wearing_correct": 19,
+        "false_wearing": 1,
+        "excluded_rejected": 11
+      },
+      {
+        "id": "direct_eye",
+        "title": "旋转后再补检眼周",
+        "located": 27,
+        "wearing_correct": 5,
+        "not_wearing_correct": 19,
+        "false_wearing": 1,
+        "excluded_rejected": 11
+      }
+    ]
   },
-  "new_training_performed": false,
-  "new_test_evaluated": false
+  "historical_test": {
+    "images": 10,
+    "correct": 6,
+    "wearing_images": 3,
+    "wearing_correct": 0
+  }
 }

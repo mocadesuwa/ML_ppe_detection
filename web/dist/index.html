@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="上传单人头像，查看护目镜佩戴判断、分类分数并下载结果。">
+    <meta name="description" content="上传单人照片，使用双阶段 YOLO 判断护目镜佩戴并查看分类分数。">
     <title>护目镜识别工作台</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/style.css">
@@ -127,7 +127,7 @@
         <div class="masthead__intro">
           <h1 id="page-title">护目镜佩戴识别</h1>
           <p class="lead">
-            查看单人头像中的护目镜是否正确覆盖双眼。
+            上传单人照片，查看护目镜是否正确覆盖双眼。
           </p>
         </div>
         <p class="privacy-note">
@@ -140,20 +140,20 @@
         </p>
       </section>
 
-      <section id="try-image" class="workspace" aria-label="头像识别工作区">
+      <section id="try-image" class="workspace" aria-label="照片识别工作区">
         <div class="card upload-card">
           <div class="card-heading">
             <h2>
               <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
-              上传头像
+              上传照片
             </h2>
           </div>
 
           <div class="card-body">
-            <div id="dropzone" class="dropzone" data-mode="empty" aria-label="头像图片拖放区域">
+            <div id="dropzone" class="dropzone" data-mode="empty" aria-label="照片拖放区域">
               <div id="empty-preview" class="empty-preview">
                 <svg class="empty-preview__glyph" aria-hidden="true"><use href="#i-image-insert"/></svg>
-                <h3>拖放一张单人头像</h3>
+                <h3>拖放一张单人照片</h3>
                 <p class="empty-preview__hint">请选择双眼清晰可见的照片。</p>
                 <button id="choose" class="button secondary" type="button">
                   <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
@@ -163,7 +163,7 @@
               </div>
               <div id="image-preview" class="image-preview" hidden>
                 <div class="preview-stage">
-                  <img id="preview" alt="待识别的单人头像">
+                  <img id="preview" alt="待识别的单人照片">
                 </div>
                 <div class="file-info">
                   <div class="file-meta">
@@ -182,7 +182,7 @@
                   </div>
                 </div>
               </div>
-              <input id="file" type="file" accept=".jpg,.jpeg,.png,.bmp,.webp" aria-label="上传单人头像" hidden>
+              <input id="file" type="file" accept=".jpg,.jpeg,.png,.bmp,.webp" aria-label="上传单人照片" hidden>
             </div>
 
             <p id="error" class="error" role="alert" hidden></p>
@@ -231,7 +231,7 @@
                 <svg class="icon verdict-icon verdict-icon--error"><use href="#i-alert"/></svg>
               </span>
               <div class="verdict__copy">
-                <p id="result-title" class="result-title">等待一张头像</p>
+                <p id="result-title" class="result-title">等待一张照片</p>
                 <p id="result-description" class="result-description">
                   上传图片后点击“开始识别”，判断会显示在这里。
                 </p>
@@ -311,8 +311,8 @@
           <article class="card chart-card">
             <div class="section-heading">
               <div>
-                <h2>训练中的变化</h2>
-                <p class="section-heading__note">只读取已保存的训练记录，不在页面上重新计算。</p>
+                <h2>第二阶段分类训练</h2>
+                <p class="section-heading__note">三组 YOLO11n-cls 实验使用同一批 24 张验证裁剪。</p>
               </div>
             </div>
             <div class="chart-controls">
@@ -327,7 +327,7 @@
                 曲线指标
                 <span class="select-wrap">
                   <select id="curve-metric" aria-label="训练曲线指标">
-                    <option value="f1">验证 macro-F1</option>
+                    <option value="top1">验证 Top-1</option>
                     <option value="loss">训练 / 验证损失</option>
                   </select>
                   <svg class="icon select-wrap__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
@@ -339,88 +339,85 @@
           </article>
 
           <aside class="card decision-card">
-            <span class="decision-card__badge">当前默认模型</span>
-            <h2>继续保留原基线</h2>
-            <p class="model-name">MobileNetV3 Small</p>
+            <span class="decision-card__badge">双阶段 YOLO</span>
+            <h2>护目镜识别流程</h2>
+            <p class="model-name">YOLOv8n-face → YOLO11n-cls</p>
             <p class="decision-card__body">
-              尾部微调没有严格超过基线的验证 macro-F1，默认仍使用
-              <strong>v2_control</strong>。
+              从单人原图定位人脸，再裁剪额头和眼周判断佩戴。
             </p>
             <dl class="recipe">
               <div>
-                <dt>模型输入</dt>
-                <dd>单人头像 / 224 × 224</dd>
+                <dt>第一阶段</dt>
+                <dd>640 × 640 图像内定位唯一人脸</dd>
               </div>
               <div>
-                <dt>输出</dt>
-                <dd>佩戴 / 未佩戴，不输出框</dd>
+                <dt>第二阶段</dt>
+                <dd>224 × 224 裁剪内判断护目镜佩戴</dd>
               </div>
               <div>
-                <dt>基线策略</dt>
-                <dd>冻结骨干，训练二分类头</dd>
+                <dt>分类门槛</dt>
+                <dd>最高分类分数至少为 0.70</dd>
               </div>
               <div>
-                <dt>选择依据</dt>
-                <dd>验证集，不反复调试测试集</dd>
+                <dt>无法判断</dt>
+                <dd>无唯一人脸或分类分数不足</dd>
               </div>
             </dl>
-            <p class="callout">
-              历史测试仅 24 张，其中 6 张佩戴样本；佩戴召回率为 50%。尚不能代表实际实验室部署效果。
-            </p>
           </aside>
         </section>
 
         <section id="experiments" class="card support-panel" aria-labelledby="experiments-toggle" hidden>
           <div class="section-heading">
             <div>
-              <h2>同一验证集上的模型对照</h2>
-              <p class="section-heading__note">验证结果只用于选模，不移动为测试成绩。</p>
+              <h2>双阶段 YOLO 整图对照</h2>
+              <p class="section-heading__note">同一批开发图比较定位、最终判断与拒判。</p>
             </div>
-            <span class="small-tag">47 张 · 38 未佩戴 / 9 佩戴</span>
+            <span id="comparison-counts" class="small-tag">—</span>
           </div>
           <div class="table-scroll">
             <table>
               <thead>
                 <tr>
                   <th scope="col">实验方案</th>
-                  <th scope="col">实际轮数</th>
-                  <th scope="col">最佳轮</th>
-                  <th scope="col">验证准确率</th>
-                  <th scope="col">验证 macro-F1</th>
-                  <th scope="col">佩戴召回率</th>
+                  <th scope="col">定位正确</th>
+                  <th scope="col">整图判对</th>
+                  <th scope="col">佩戴判对</th>
+                  <th scope="col">未佩戴判对</th>
+                  <th scope="col">误报佩戴</th>
+                  <th scope="col">排除图拒判</th>
                 </tr>
               </thead>
               <tbody id="experiment-rows"></tbody>
             </table>
           </div>
           <p class="muted">
-            数据与规则中的历史测试结果仅属于当前基线，不能移作微调模型的测试结果。本页只读取已有训练记录。
+            旋转补检提升了开发图判对数，但在缩小图压力测试中多给出一次错误判断。新增眼周补检未改善开发结果，合成深低头佩戴图仍无法判断。两种补检当前仅用于离线实验。
           </p>
         </section>
 
         <section id="data-details" class="support-panel" aria-labelledby="data-toggle" hidden>
-          <div class="stat-row" aria-label="当前基线概览">
+          <div class="stat-row" aria-label="双阶段 YOLO 数据概览">
             <article class="stat">
-              <span>当前数据版本 · v3</span>
+              <span>发布版分类裁剪</span>
               <strong id="data-count">—</strong>
-              <p id="split-counts">正在读取冻结划分</p>
+              <p id="split-counts">正在读取划分</p>
             </article>
             <article class="stat">
-              <span>基线验证准确率 · 47 张</span>
-              <strong id="validation-accuracy">—</strong>
-              <p id="validation-f1">用于选择模型</p>
+              <span>当前版开发整图判对</span>
+              <strong id="development-correct">—</strong>
+              <p id="development-wearing">—</p>
             </article>
             <article class="stat">
-              <span>历史测试准确率 · 24 张</span>
-              <strong id="test-accuracy">—</strong>
-              <p id="test-recall">2026-10-22 一次评价，已封存</p>
+              <span>当前版历史盲测符合预期</span>
+              <strong id="test-correct">—</strong>
+              <p id="test-wearing">—</p>
             </article>
           </div>
 
           <div class="card data-card">
             <div id="data-breakdown" class="data-breakdown" aria-label="数据划分与类别数量"></div>
             <p class="muted">
-              原图复核 → 头部裁剪 → 按来源整组划分 → 训练与验证 → 一次保留评价。29 张早期测试与 24 张后续测试均继续封存。
+              分类曲线基于验证裁剪。整图对照包含自动找脸、分类和拒判，另保留历史盲测记录。
             </p>
           </div>
 
@@ -435,7 +432,7 @@
             </div>
             <div>
               <svg class="icon rule-icon rule-icon--scope" aria-hidden="true"><use href="#i-info"/></svg>
-              <p><strong>使用范围</strong>课程实验模型，真实场景效果仍需验证</p>
+              <p><strong>无法判断</strong>无人脸、多脸或最高分类分数低于 0.70</p>
             </div>
           </section>
         </section>

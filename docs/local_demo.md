@@ -40,7 +40,7 @@ Local goggles demo: http://127.0.0.1:8765
 - `--server-preview` 使用 CPU，且同一时间只处理一张上传，其余请求得到 503 繁忙提示。
 - `--port 0` 自动分配端口，实际地址见就绪行；`--open-browser` 就绪后打开浏览器。
 - `--python <path>` 指定项目外解释器；`--weights`、`--candidate`、`--no-candidate` 覆盖模型。
-- `--yolo` 增加「双阶段 YOLO（实验）」选项。启动前将已验证的 YOLOv8n-face 和 YOLO11n-cls 权重分别放到 `weights/yolov8n-face.onnx` 和 `weights/goggles-yolo11n-cls.pt`，并在同一 Python 环境安装 OpenCV 和 Ultralytics。权重随服务部署，不放入 Git。
+- `--yolo` 将双阶段 YOLO 设为网页默认模型。启动前将已验证的 YOLOv8n-face 和 YOLO11n-cls 权重分别放到 `weights/yolov8n-face.onnx` 和 `weights/goggles-yolo11n-cls.pt`，并在同一 Python 环境安装 OpenCV 和 Ultralytics。头像基线仍可在模型菜单中切换。
 - 完整列表：`node server/dist/src/main.js --help`。
 
 首次请求需要加载模型，可能等待数秒到十几秒；之后同一进程复用模型。服务不写入上传图片，也不保存识别结果。
@@ -56,7 +56,7 @@ curl.exe http://127.0.0.1:8765/api/models
 curl.exe -H "X-Model-Id: baseline" --data-binary "@head.jpg" http://127.0.0.1:8765/api/predict
 ```
 
-将 `head.jpg` 换成头像路径。返回 JSON 包含 `label`、两类分数、图片尺寸、设备和耗时。可用模型由第一个接口列出。
+将 `head.jpg` 换成头像路径。需要双阶段识别时，使用 `X-Model-Id: yolo_two_stage` 并传入单人原图。省略请求头会调用兼容的头像基线。可用模型由第一个接口列出。
 
 页面使用六个静态路径：`/`、`/favicon.svg`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`。页面图标是 `web/dist/favicon.svg`，不另设 `favicon.ico`；浏览器请求图标时使用 HTML 中登记的这个路径。
 

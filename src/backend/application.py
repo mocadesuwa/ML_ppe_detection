@@ -19,20 +19,20 @@ class DemoApplication:
 
     def metadata(self) -> dict:
         models = []
+        if self.yolo is not None:
+            models.append({
+                "id": "yolo_two_stage",
+                "name": "双阶段 YOLO",
+                "run_name": "YOLOv8n-face + YOLO11n-cls",
+                "note": "使用眼部清晰的单人原图。没有唯一人脸或分类分数不足时，返回无法判断。",
+            })
         for key, model in self.models.items():
             baseline = key == "baseline"
             models.append({
                 "id": key,
-                "name": "当前基线" if baseline else "微调实验模型",
+                "name": "头像基线" if baseline else "微调实验模型",
                 "run_name": model.record["parameters"].get("name", model.weights.parent.name),
-                "note": "既往测试结果见项目报告" if baseline else "仅按验证集选择，尚无新的独立测试",
-            })
-        if self.yolo is not None:
-            models.append({
-                "id": "yolo_two_stage",
-                "name": "双阶段 YOLO（实验）",
-                "run_name": "YOLOv8n-face + YOLO11n-cls",
-                "note": "请选择眼部清晰的单人原图。检测到一张脸才会分类，分类分数不足时返回无法判断。",
+                "note": "请使用单人头部裁剪图。" if baseline else "仅按验证集选择，尚无新的独立测试",
             })
         if self.position is not None:
             models.append({

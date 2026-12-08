@@ -88,7 +88,7 @@ class DemoApplicationTests(unittest.TestCase):
         yolo = Mock()
         yolo.predict.return_value = {"label": "unable_to_determine", "reason": "no_reliable_face"}
         app = DemoApplication(baseline.weights, None, "cpu", yolo=yolo)
-        self.assertEqual([model["id"] for model in app.metadata()["models"]], ["baseline", "yolo_two_stage"])
+        self.assertEqual([model["id"] for model in app.metadata()["models"]], ["yolo_two_stage", "baseline"])
 
         content = png_bytes()
         self.assertEqual(app.predict("yolo_two_stage", content), {
@@ -162,18 +162,25 @@ class DemoApplicationTests(unittest.TestCase):
 
 
 class TrainingSummaryTests(unittest.TestCase):
-    def test_training_summary_separates_validation_from_historical_test(self):
+    def test_yolo_summary_separates_crop_training_from_full_image_evaluations(self):
         path = Path(__file__).resolve().parents[1] / "web/dist/training-summary.json"
         summary = json.loads(path.read_text(encoding="utf-8"))
-        self.assertFalse(summary["new_training_performed"])
-        self.assertFalse(summary["new_test_evaluated"])
-        self.assertEqual(summary["historical_test"]["model_id"], "control")
-        self.assertEqual(summary["historical_test"]["images"], 24)
-        self.assertEqual(sum(summary["counts"]["val"].values()), 47)
-        self.assertEqual([run["id"] for run in summary["experiments"]],
-                         ["control", "joint", "tail2", "tail4"])
-        self.assertEqual([run["id"] for run in summary["experiments"] if run["selected"]],
-                         ["control"])
+        self.assertEqual(summary["format_version"], 2)
+        self.assertEqual(sum(summary["crop_counts"]["val"].values()), 24)
+        for run in summary["classifier_runs"]:
+            self.assertEqual([row["epoch"] for row in run["history"]], list(range(1, 21)))
+            self.assertTrue(all(0 <= row["val_top1"] <= 1 for row in run["history"]))
+
+        development = summary["development"]
+        self.assertEqual(development["wearing_goggles"] + development["not_wearing_goggles"], 27)
+        self.assertEqual(development["excluded"], 12)
+        variants = {row["id"]: row for row in development["variants"]}
+        self.assertEqual(summary["published_variant"], "original")
+        self.assertEqual(variants["original"]["wearing_correct"], 4)
+        self.assertEqual(variants["direct_eye"]["located"], 27)
+        self.assertEqual(summary["historical_test"], {
+            "images": 10, "correct": 6, "wearing_images": 3, "wearing_correct": 0,
+        })
 
 
 if __name__ == "__main__":
