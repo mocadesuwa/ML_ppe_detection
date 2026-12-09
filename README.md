@@ -113,7 +113,7 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 - [网页服务部署与接口](deploy/README.md) — 构建产物、启动停止、回环访问、反向代理的 Host/Origin 与外部入口提示。
 - [Node 服务实现](server/README.md) — Node 服务、Python worker 协议、构建与测试。
 - [双阶段训练入口与数据格式](configs/README.md) · [数据来源与划分](docs/data_sources/README.md) — 训练入口、数据发布方和样本数量。
-- [版本记录](CHANGELOG.md) — 各版本的主要变化。
+- [版本记录](CHANGELOG.md) — 各版本的主要变化；[历史实验](docs/history/README.md)仅供回顾。
 
 ## 许可证与数据使用
 
