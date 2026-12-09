@@ -81,9 +81,8 @@ def locate_faces(frame, network):
     return boxes
 
 
-def crop_eye_region(frame, box):
-    import cv2
-
+def eye_region_patch(frame, box):
+    """Crop the face with forehead context before padding and resizing."""
     left, top, right, bottom = box
     width = right - left
     height = bottom - top
@@ -93,7 +92,13 @@ def crop_eye_region(frame, box):
     # The evaluated classifier also needs forehead context for raised goggles.
     top -= round(0.38 * height)
     bottom = min(frame.shape[0], top + round(1.16 * height))
-    patch = frame[max(0, top):bottom, left:right]
+    return frame[max(0, top):bottom, left:right]
+
+
+def square_pad_resize(patch):
+    """Center a crop on a gray square and resize it for the classifier."""
+    import cv2
+
     patch_height, patch_width = patch.shape[:2]
     side = max(patch_width, patch_height)
     pad_top = (side - patch_height) // 2
@@ -104,6 +109,10 @@ def crop_eye_region(frame, box):
     )
     interpolation = cv2.INTER_AREA if side > PATCH_SIZE else cv2.INTER_LINEAR
     return cv2.resize(square, (PATCH_SIZE, PATCH_SIZE), interpolation=interpolation)
+
+
+def crop_eye_region(frame, box):
+    return square_pad_resize(eye_region_patch(frame, box))
 
 
 class GogglesYoloClassifier:

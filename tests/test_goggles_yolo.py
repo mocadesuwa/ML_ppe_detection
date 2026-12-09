@@ -13,6 +13,7 @@ from PIL import Image
 
 from src.inference import goggles_yolo as yolo
 from src.inference import goggles_rotation as rotation
+from scripts.ppe_two_stage_yolo import crop as training_crop
 
 
 class GogglesYoloTests(unittest.TestCase):
@@ -121,3 +122,13 @@ class GogglesRotationFastPathTests(unittest.TestCase):
         self.assertEqual(rows, [{"proposal": proposal, "soft_focus": [proposal]}])
         self.assertEqual(rotation.choose(rows, "soft_focus"), proposal)
         self.assertFalse(rotation.soft_conflict({"trials": rows}))
+
+
+class GogglesCropParityTests(unittest.TestCase):
+    def test_training_and_inference_use_identical_face_crop_pixels(self):
+        frame = np.random.default_rng(21).integers(0, 256, (307, 499, 3), dtype=np.uint8)
+        for box in ((0, 0, 70, 100), (88, 54, 415, 291), (412, 220, 499, 307)):
+            with self.subTest(box=box):
+                expected = yolo.crop_eye_region(frame, box)
+                self.assertEqual(expected.shape, (224, 224, 3))
+                np.testing.assert_array_equal(training_crop(frame, box, face=True), expected)

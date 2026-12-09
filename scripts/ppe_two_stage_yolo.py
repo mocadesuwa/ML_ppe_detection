@@ -9,6 +9,8 @@ import cv2
 import numpy as np
 from ultralytics import YOLO
 
+from src.inference.goggles_yolo import eye_region_patch, square_pad_resize
+
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / ".cache/ppe-yolo-two-stage-20261208"
 DATA = ROOT / "dataset/processed/head_detection_v5"
@@ -75,23 +77,15 @@ def face_in_head(face, head):
 
 
 def crop(frame, box, *, face):
-    x1,y1,x2,y2 = map(int,box)
-    w,h = x2-x1,y2-y1
-    # Expand farther above the detected face: forehead is necessary for raised-goggle negatives.
+    x1, y1, x2, y2 = map(int, box)
     if face:
-        x1 -= round(.13*w)
-        x2 += round(.13*w)
-        y1 -= round(.38*h)
-        y2 = y1 + round(1.16*h)
-    y1,x1,y2,x2 = max(0,y1),max(0,x1),min(frame.shape[0],y2),min(frame.shape[1],x2)
-    patch = frame[y1:y2,x1:x2]
+        patch = eye_region_patch(frame, (x1, y1, x2, y2))
+    else:
+        h, w = frame.shape[:2]
+        patch = frame[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
     if not patch.size:
         raise ValueError("empty crop")
-    ph,pw = patch.shape[:2]
-    size = max(pw,ph)
-    a,b = (size-ph)//2,(size-pw)//2
-    square = cv2.copyMakeBorder(patch,a,size-ph-a,b,size-pw-b,cv2.BORDER_CONSTANT,value=(114,)*3)
-    return cv2.resize(square,(224,224),interpolation=cv2.INTER_AREA if size>224 else cv2.INTER_LINEAR)
+    return square_pad_resize(patch)
 
 
 def prepare(detector, *, source_dir=DATA, holdout_dir=BENCH, crop_root=WORK):

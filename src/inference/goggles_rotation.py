@@ -8,6 +8,7 @@ import numpy as np
 
 from src.inference.goggles_yolo import (
     CLASSIFIER_CONFIDENCE, UNKNOWN, crop_eye_region, locate_faces,
+    square_pad_resize as square,
 )
 
 WEARING = "wearing_goggles"
@@ -148,12 +149,6 @@ def crop(frame,b,sides,top,bottom):
  t=max(0,y-round(top*h));B=min(frame.shape[0],y+round(bottom*h))
  im=frame[t:B,l:R];assert im.size
  return im,(l,t)
-
-
-def square(im):
- h,w=im.shape[:2];s=max(h,w);Y=(s-h)//2;X=(s-w)//2
- im=cv2.copyMakeBorder(im,Y,s-h-Y,X,s-w-X,cv2.BORDER_CONSTANT,value=(114,114,114))
- return cv2.resize(im,(224,224),interpolation=cv2.INTER_AREA if s>224 else cv2.INTER_LINEAR)
 
 
 def agrees(a,b,distance):
