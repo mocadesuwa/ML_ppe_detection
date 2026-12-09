@@ -60,7 +60,7 @@ def main():
 
     selected_device = select_device(device)
     local_caches()
-    from scripts.ppe_two_stage_yolo import Face, prepare, train
+    from scripts.goggles_training import Face, prepare, train
 
     run_directory(result_root, args.name)
     try:

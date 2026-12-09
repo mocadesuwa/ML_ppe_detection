@@ -13,7 +13,7 @@ from PIL import Image
 
 from src.inference import goggles_yolo as yolo
 from src.inference import goggles_rotation as rotation
-from scripts.ppe_two_stage_yolo import crop as training_crop
+from scripts.goggles_training import crop as training_crop
 
 
 class GogglesYoloTests(unittest.TestCase):

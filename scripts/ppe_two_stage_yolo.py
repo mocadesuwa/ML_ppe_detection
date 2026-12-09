@@ -1,163 +1,36 @@
-"""Shared training and development-validation helpers for two-stage YOLO."""
-import csv
+"""Compatibility helpers for historical, no-veto PPE experiments only.
+
+The current training entry uses goggles_training; current inference uses
+create_inference_pipeline. Do not use these legacy scores for release evaluation.
+"""
 import hashlib
-import json
-import math
 from pathlib import Path
 
 import cv2
 import numpy as np
 from ultralytics import YOLO
 
-from src.inference.goggles_yolo import eye_region_patch, square_pad_resize
+from scripts import goggles_training as _training
+from scripts.goggles_training import CLASSES, Face, crop, face_in_head, image, read, save, sha
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / ".cache/ppe-yolo-two-stage-20261208"
 DATA = ROOT / "dataset/processed/head_detection_v5"
 BENCH = ROOT / "dataset/processed/head_detection_v5_new_holdout"
-CLASSES = ("wearing", "not_wearing")
+
 DEVICE = 0
 
 
-def sha(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def read(path):
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def save(path, data):
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def image(path):
-    frame = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
-    if frame is None:
-        raise ValueError(f"Cannot decode {path.name}")
-    return frame
-
-
-class Face:
-    def __init__(self, weights):
-        self.net = cv2.dnn.readNetFromONNX(np.frombuffer(weights.read_bytes(), np.uint8))
-
-    def boxes(self, frame):
-        h, w = frame.shape[:2]
-        scale = 640 / max(h, w)
-        nw, nh = round(w*scale), round(h*scale)
-        dx, dy = (640-nw)//2, (640-nh)//2
-        canvas = np.full((640, 640, 3), 114, np.uint8)
-        canvas[dy:dy+nh, dx:dx+nw] = cv2.resize(frame, (nw, nh))
-        self.net.setInput(cv2.dnn.blobFromImage(canvas, 1/255, swapRB=True))
-        pred = self.net.forward()
-        if pred.shape != (1, 5, 8400):
-            raise ValueError(f"Unexpected face model output: {pred.shape}")
-        rects, scores = [], []
-        for cx, cy, bw, bh, confidence in pred[0].T[pred[0, 4] >= .45]:
-            if min(bw, bh) < 24:
-                continue
-            x1, y1 = max(0, (cx-bw/2-dx)/scale), max(0, (cy-bh/2-dy)/scale)
-            x2, y2 = min(w, (cx+bw/2-dx)/scale), min(h, (cy+bh/2-dy)/scale)
-            if x2 > x1 and y2 > y1:
-                rects.append([float(x1), float(y1), float(x2-x1), float(y2-y1)])
-                scores.append(float(confidence))
-        if not rects:
-            return []
-        keep = np.asarray(cv2.dnn.NMSBoxes(rects, scores, .45, .45)).ravel()
-        return [(tuple(round(x) for x in (rects[i][0], rects[i][1],
-                   rects[i][0]+rects[i][2], rects[i][1]+rects[i][3])), scores[i]) for i in keep]
-
-
-def face_in_head(face, head):
-    x1,y1,x2,y2 = face
-    a,b,c,d = head
-    area = max(0,min(x2,c)-max(x1,a))*max(0,min(y2,d)-max(y1,b))
-    return area/max(1,(x2-x1)*(y2-y1)) >= .65 and a <= (x1+x2)/2 <= c and b <= (y1+y2)/2 <= d
-
-
-def crop(frame, box, *, face):
-    x1, y1, x2, y2 = map(int, box)
-    if face:
-        patch = eye_region_patch(frame, (x1, y1, x2, y2))
-    else:
-        h, w = frame.shape[:2]
-        patch = frame[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
-    if not patch.size:
-        raise ValueError("empty crop")
-    return square_pad_resize(patch)
-
-
 def prepare(detector, *, source_dir=DATA, holdout_dir=BENCH, crop_root=WORK):
-    source = read(source_dir / "manifest.json")["splits"]
-    held = read(holdout_dir / "manifest.json")["rows"]
-    assert not ({r["sha256"] for s in ("train","val") for r in source[s]} & {r["sha256"] for r in held})
-    assert not ({r["group"] for r in source["train"]} & {r["group"] for r in source["val"]})
-    data = crop_root / "crops"
-    for split in ("train","val"):
-        for cls in CLASSES:
-            (data/split/cls).mkdir(parents=True,exist_ok=True)
-    rows=[]
-    for split in ("train","val"):
-        for row in source[split]:
-            if len(row["class_ids"]) != 1 or not row["box_xyxy"]:
-                continue
-            label = CLASSES[row["class_ids"][0]]
-            path = source_dir / "images" / split / row["filename"]
-            if sha(path) != row["sha256"]:
-                raise ValueError(f"changed source: {path.name}")
-            frame = image(path)
-            faces = [b for b,_ in detector.boxes(frame) if face_in_head(b,row["box_xyxy"])]
-            dst=None
-            if len(faces)==1:
-                dst=data/split/label/(Path(row["filename"]).stem+".png")
-                dst.write_bytes(cv2.imencode(".png",crop(frame,faces[0],face=True))[1].tobytes())
-            rows.append(dict(split=split,label=label,source=path.name,source_sha=row["sha256"],
-                             group=row["group"],reference_head=row["box_xyxy"],subtype=row.get("subtype"),
-                             matched_faces=len(faces),face_xyxy=faces[0] if len(faces)==1 else None,
-                             crop=dst.relative_to(crop_root).as_posix() if dst else None))
-    save(crop_root / "crop_manifest.json", rows)
-    counts={s:{c:sum(r["split"]==s and r["label"]==c and r["crop"] is not None for r in rows)
-               for c in CLASSES} for s in ("train","val")}
-    save(crop_root / "crop_counts.json", counts)
-    if min(counts["train"].values())<10 or min(counts["val"].values())<3:
-        raise ValueError(f"Insufficient matched face crops: {counts}")
-    return data
+    return _training.prepare(detector, source_dir=source_dir, holdout_dir=holdout_dir, crop_root=crop_root)
 
 
 def train(data, epochs, name, *, initial=WORK / "yolo11n-cls.pt", output=WORK,
           batch=8, seed=42, device=None):
-    selected_device = DEVICE if device is None else device
-    model = YOLO(str(initial))
-    before = next(model.model.parameters()).detach().cpu().clone()
-    model.train(
-        data=str(data), epochs=epochs, batch=batch, imgsz=224, device=selected_device,
-        project=str(output), name=name, workers=0, seed=seed, patience=epochs,
-        amp=False, plots=False, verbose=False, erasing=0.0, auto_augment=None,
+    return _training.train(
+        data, epochs, name, initial=initial, output=output,
+        batch=batch, seed=seed, device=DEVICE if device is None else device,
     )
-    run = Path(model.trainer.save_dir)
-    with (run / "results.csv").open(encoding="utf-8") as handle:
-        rows = list(csv.DictReader(handle))
-    if len(rows) != epochs or not all(
-        math.isfinite(float(value)) for row in rows for value in row.values()
-    ):
-        raise ValueError("Missing epochs or non-finite training numbers")
-    best = run / "weights/best.pt"
-    checked = YOLO(str(best))
-    delta = float((next(checked.model.parameters()).detach().cpu() - before).abs().max())
-    if delta <= 0:
-        raise ValueError("Reloaded checkpoint did not update the first layer")
-    blank = np.zeros((224, 224, 3), np.uint8)
-    probs = checked.predict(blank, device=selected_device, verbose=False)[0].probs
-    if probs is None or not np.isfinite(probs.data.cpu().numpy()).all():
-        raise ValueError("Best checkpoint could not perform finite classification")
-    save(run / "verified.json", {
-        "epochs": epochs,
-        "first_layer_delta": delta,
-        "checkpoint_sha256": sha(best),
-        "final": rows[-1],
-    })
-    return checked
 
 
 def classify(model, patch, *, device=None):

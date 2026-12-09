@@ -59,7 +59,7 @@ def main():
         config = load_yaml(project_path(args.config))
         data = project_path(config["data"])
         require_review(dataset_config(data / "data.yaml"))
-        from scripts.ppe_two_stage_yolo import CLASSES, face_in_head, read
+        from scripts.goggles_training import CLASSES, face_in_head, read
 
         face = project_path(config["face_weights"])
         pipeline = create_inference_pipeline(
