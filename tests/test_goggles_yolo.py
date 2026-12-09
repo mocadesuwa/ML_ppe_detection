@@ -24,7 +24,14 @@ class GogglesYoloTests(unittest.TestCase):
         face, classifier = root / "face.onnx", root / "goggles.pt"
         face.write_bytes(b"test face")
         classifier.write_bytes(b"test classifier")
-        self.model = yolo.GogglesYoloClassifier(face, classifier, "cpu")
+        reverse = root / "reverse.pt"
+        reverse.write_bytes(b"test reverse")
+        with patch.object(yolo, "project_path", return_value=reverse), patch(
+            "src.inference.goggles_reverse.REVERSE_SHA", hashlib.sha256(b"test reverse").hexdigest()
+        ):
+            self.model = yolo.create_inference_pipeline("cpu", face_weights=face, classifier_weights=classifier)
+        self.model.reverse_model = Mock(), 0
+        self.set_reverse_scores(.1, .1)
         self.network = Mock()
         self.prediction = np.zeros((1, 5, 8400), np.float32)
         self.network.forward.return_value = self.prediction
@@ -34,6 +41,31 @@ class GogglesYoloTests(unittest.TestCase):
         image = io.BytesIO()
         Image.new("RGB", (320, 160), (3, 7, 11)).save(image, format="PNG")
         self.image = image.getvalue()
+
+    def set_reverse_scores(self, *scores):
+        self.model.reverse_model[0].predict.return_value = [
+            SimpleNamespace(probs=SimpleNamespace(data=[score])) for score in scores
+        ]
+
+    def test_factory_rejects_missing_or_mismatched_reverse_weights(self):
+        reverse = self.model.reverse_weights
+        for path in (reverse.with_name("missing.pt"), reverse):
+            with self.subTest(path=path), patch.object(yolo, "project_path", return_value=path):
+                with self.assertRaisesRegex(ValueError, "Missing or invalid reverse eyewear weights"):
+                    yolo.create_inference_pipeline(
+                        "cpu", face_weights=self.model.face_weights,
+                        classifier_weights=self.model.classifier_weights,
+                    )
+
+    def test_predict_applies_reverse_veto_and_preserves_face_box(self):
+        self.prediction[0, :, 0] = [320, 320, 160, 120, .95]
+        self.set_scores(.22, .78)
+        self.set_reverse_scores(.7, .9)
+        result = self.model.predict(self.image, include_face_box=True)
+        self.assertEqual(result["label"], "not_wearing_goggles")
+        self.assertEqual(result["reason"], "ordinary_eyewear_veto")
+        self.assertEqual(result["face_box"], (120, 50, 200, 110))
+        self.model.reverse_model[0].predict.assert_called_once()
 
     def set_scores(self, not_wearing, wearing, top1=1):
         scores = SimpleNamespace(data=[not_wearing, wearing], top1=top1)

@@ -15,6 +15,6 @@ python -m scripts.predict photo.jpg --device cpu
 
 本机统一原图库位于 `dataset/raw/unified_originals/`，通过 `manifest.json` 和 `index.csv` 核对来源、原图和已有标注。冻结的 v5 及历史保留集移到 `dataset/processed/`，原图路径通过 NTFS 硬链接指向 `dataset/raw/` 的同一文件，YOLO 数据格式、样本划分和指纹继续有效。请按只读数据使用这些路径。旧目录的本机兼容入口供历史实验复核。仓库仅发布代码和汇总报告。[实验版本与结果](../docs/reports/goggles_two_stage_benchmarks.md)
 
-正式训练辅助代码在 scripts/goggles_training.py。scripts/ppe_two_stage_yolo.py 只为历史对照保留原接口；它的 infer 和 classify 不含反向排除，不可当作发布版结果。
+正式训练辅助代码在 `scripts/goggles_training.py`。`scripts/ppe_two_stage_yolo.py` 保留历史对照的 `infer`、`classify` 接口，不含发布版反向排除。曾直接构造无反向排除分类器的本机旧实验，应在独立工作树使用历史提交 `4a8e5c2` 的代码复现，不要改用发布入口重算旧结果。
 
 旧头像裁剪工具、运行命令和示例清单可在归档前的 Git 快照中查阅。[历史头像裁剪说明](https://github.com/mocadesuwa/ML_ppe_detection/blob/eab5ffec7698e0787bd73c6659fd2d439771e8b3/docs/head_crops.md)

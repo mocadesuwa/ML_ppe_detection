@@ -1,7 +1,5 @@
 # Install a suitable CUDA build of torch/torchvision separately in .venv.
-# After successful installation, freeze exact versions to requirements-lock.txt.
+# requirements-lock.txt records a previously verified Windows/CUDA environment.
 ultralytics>=8.3,<9
 Pillow>=10
 PyYAML>=6
-# pHash candidate review script (not a training dependency).
-scipy>=1.16

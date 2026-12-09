@@ -24,6 +24,7 @@ AGENT_HANDOFF.md
 
 # Local change journals and superseded experiment artifacts
 /docs/change_logs/
+/docs/goggles_eval_review.json
 /docs/pretraining_status.json
 /docs/initial_weights.json
 /docs/assets/goggles_v1_training_results.png

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import math
-import os
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -120,8 +119,8 @@ def crop_eye_region(frame, box):
 
 class GogglesYoloClassifier:
     def __init__(self, face_weights: Path, classifier_weights: Path, requested_device: str,
-                 *, reverse_weights: Path | None = None):
-        for path in (face_weights, classifier_weights):
+                 *, reverse_weights: Path):
+        for path in (face_weights, classifier_weights, reverse_weights):
             if not path.is_file():
                 raise ValueError(f"Expected an existing local YOLO weight file: {path}")
         self.face_weights = face_weights.resolve()
@@ -177,36 +176,22 @@ class GogglesYoloClassifier:
         self.face = cv2.dnn.readNetFromONNX(np.frombuffer(weights, np.uint8))
 
     def _predict_frame(self, frame, *, on_crop=None):
-        if self.reverse_weights is not None:
-            from src.inference.goggles_reverse import apply_reverse
-            from src.inference.goggles_rotation import retry_frame
+        from src.inference.goggles_reverse import apply_reverse
+        from src.inference.goggles_rotation import retry_frame
 
-            primary = []
+        primary = []
 
-            def capture(image, box, patch):
-                if not primary:
-                    primary.append((image, box, patch))
-                    if on_crop is not None:
-                        on_crop(image, box, patch)
+        def capture(image, box, patch):
+            if not primary:
+                primary.append((image, box, patch))
+                if on_crop is not None:
+                    on_crop(image, box, patch)
 
-            result, device = retry_frame(frame, self.face, self.classify, lambda: self.device,
-                                         on_crop=capture)
-            if primary and result["label"] in (LABELS["wearing"], UNKNOWN):
-                result = apply_reverse(self, result, primary[0])
-            return result, device
-
-        if os.environ.get("GOGGLES_ROTATION_ALIGNMENT") == "1":
-            from src.inference.goggles_rotation import retry_frame
-
-            return retry_frame(frame, self.face, self.classify, lambda: self.device, on_crop=on_crop)
-        faces = locate_faces(frame, self.face)
-        if len(faces) != 1:
-            reason = "multiple_faces" if faces else "no_reliable_face"
-            return {"label": UNKNOWN, "reason": reason}, "cpu"
-        patch = crop_eye_region(frame, faces[0])
-        if on_crop is not None:
-            on_crop(frame, faces[0], patch)
-        return self.classify(patch), self.device
+        result, device = retry_frame(frame, self.face, self.classify, lambda: self.device,
+                                     on_crop=capture)
+        if primary and result["label"] in (LABELS["wearing"], UNKNOWN):
+            result = apply_reverse(self, result, primary[0])
+        return result, device
 
     def predict(self, content: bytes, *, include_face_box: bool = False) -> dict:
         image = decode_image(content)

@@ -4,13 +4,13 @@
 
 # 实验室护目镜佩戴识别
 
-双阶段 YOLO 网页支持单人原图，先定位人脸，再判断护目镜佩戴，可查看分数并下载 JSON。图片在运行服务的机器内存中处理。[网页部署说明](deploy/README.md)
+单人静态图片的护目镜佩戴识别演示。YOLOv8n-face 先定位人脸，YOLO11n-cls 再判断眼周裁片；普通眼镜反向排除并入第二阶段的最终判定。网页可查看结果并下载 JSON，图片在运行服务的机器内存中处理。[部署说明](deploy/README.md)
 
-**[快速开始](#快速开始)** · [启动识别](#启动识别) · [模型是怎样训练的](#模型是怎样训练的) · [常见问题](#常见问题)
+**[快速开始](#快速开始)** · [启动识别](#启动识别) · [识别范围](#识别范围) · [模型是怎样训练的](#模型是怎样训练的) · [代码分区](#代码分区) · [常见问题](#常见问题)
 
 ## 快速开始
 
-以下步骤适用于 **64 位 Windows**。首次安装需要联网下载程序和依赖，并准备三份推理权重。完成一次后，下次可直接跳到“启动识别”。
+以下步骤适用于 **64 位 Windows**。首次安装需要联网下载程序和依赖，并准备三份推理权重。完成一次后，下次可直接跳到“启动识别”。只做网页识别不需要安装 [历史实验额外依赖](requirements-experiments.txt)。
 
 ### 1. 下载并解压项目
 
@@ -69,11 +69,11 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 
 防护镜正确覆盖双眼属于“佩戴”。普通眼镜、太阳镜或推到额头上的护目镜均属于“未佩戴”。未定位到唯一人脸时返回无法判断。找到可靠人脸后，分类低分时通常拒判；两种裁剪都给出足够强的普通眼镜证据时，可将“佩戴”或低分拒判改为“未佩戴”，不会反推为“佩戴”。[双阶段实验对照](docs/reports/goggles_two_stage_benchmarks.md)
 
-分类分数表示模型对两类的相对倾向。历史盲测的 10 张整图中判对 6 张，3 张佩戴图均未判对。课程演示之外，实验室安全检查仍需人工确认。[历史评估记录](docs/reports/goggles_two_stage_benchmarks.md)
+分类分数表示模型对两类的相对倾向。早期双阶段版本的 10 张整图盲测判对 6/10（60%），佩戴样本判对 0/3（0%）；这不是当前发布版的准确率。课程演示之外，实验室安全检查仍需人工确认。[历史评估记录](docs/reports/goggles_two_stage_benchmarks.md)
 
 ## 模型是怎样训练的
 
-双阶段 YOLO 复用 YOLOv8n-face 定位，第二阶段训练 YOLO11n-cls 判定佩戴。网页资料列出真实训练曲线和整图实验结果。[训练、验证和预测](configs/README.md) · [版本对照](docs/reports/goggles_two_stage_benchmarks.md)
+下面是主分类器的训练流程，不包含辅助的普通眼镜反向排除权重。网页资料列出训练曲线和整图实验结果。[训练、验证和预测](configs/README.md) · [版本对照](docs/reports/goggles_two_stage_benchmarks.md)
 
 1. 从训练和验证原图中，选出能与人工头框匹配的单张人脸，向额头扩展裁剪并填充到 224 × 224 像素。
 2. 从预训练的 YOLO11n-cls 开始，先短跑 2 轮检查参数更新和权重重载，再正式训练 20 轮。YOLOv8n-face 定位器使用固定权重。
@@ -95,16 +95,18 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 | `web/` | 浏览器端的上传、结果展示和实验图表。`src/` 为 TypeScript 源码，`npm run build` 生成 `dist/` 中的脚本；HTML、CSS 直接编辑。 |
 | `server/` | Node.js + TypeScript 网页服务、Python stdio worker 客户端和测试；构建产物可直接运行。 |
 | `src/backend/` | 常驻 Python 推理进程接收 Node 转发的图片，调用双阶段 YOLO 并返回结果。 |
-| `src/inference/` | 图片解码、人脸定位、眼周裁剪与护目镜分类。 |
+| `src/inference/` | 图片解码、双阶段推理、旋转补检与普通眼镜反向排除。 |
 | `dataset/raw/` | 按文件内容去重的原图。 |
 | `dataset/interim/eye_crops/` | 可重新生成的眼周裁片。 |
 | `dataset/processed/` | 审核后的标签、冻结划分及引用原图的训练目录。 |
-| `configs/`、`scripts/` | 参数及独立的训练、验证和预测命令。 |
+| `configs/`、`scripts/` | 训练、验证和预测入口分别为 `scripts.train`、`scripts.val`、`scripts.predict`。 |
 | `weights/`、`results/` | 正式推理权重与各次实验产物。 |
 | `docs/reports/`、`deploy/` | 实验报告与服务部署说明。 |
 | `src/data/` | 原始数据导入、头像裁剪、复核、划分及冻结数据集导出。 |
 
-网页上传图片后，`server/src/http.ts` 把请求交给常驻的 `src/backend/inference_worker.py`。worker 调用 `src/inference/goggles_yolo.py`，依次完成人脸定位、眼周裁剪和佩戴分类。服务部署只需 Python 运行环境、推理模块、三份权重与已构建的网页和 Node 服务。训练及离线实验独立运行。
+网页、单图预测和整图验证共用 `src/inference/goggles_yolo.py` 的 `create_inference_pipeline()`，三份权重齐备才能运行。反向排除只会否决“佩戴”或在证据充分时将低分拒判改为“未佩戴”，不会将任何结果升级为“佩戴”。服务不需要训练数据或历史实验脚本。
+
+`scripts/ppe_two_stage_yolo.py` 只用于复现旧对照，不含反向排除。`docs/history/` 保留历史资料；数据、权重、运行产物和逐图评审文件 `docs/goggles_eval_review.json` 都留在本地，不纳入 Git。
 
 ## 项目文档
 
