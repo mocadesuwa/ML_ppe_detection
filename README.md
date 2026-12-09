@@ -10,6 +10,8 @@
 
 ## 快速开始
 
+**安装前先向项目维护者取得三份当前推理权重。** 源码 ZIP 不含模型，[GitHub Releases](https://github.com/mocadesuwa/ML_ppe_detection/releases) 的旧 `v2_control` 不能替代当前双阶段权重。缺少匹配权重时识别服务不会启动。文件名和 SHA-256 见第 3 步。
+
 以下步骤适用于 **64 位 Windows**。首次安装需要联网下载程序和依赖，并准备三份推理权重。完成一次后，下次可直接跳到“启动识别”。只做网页识别不需要安装 [历史实验额外依赖](requirements-experiments.txt)。
 
 ### 1. 下载并解压项目
@@ -20,7 +22,7 @@
 
 ### 2. 检查 Node.js 和 Python
 
-在 PowerShell 中分别检查两个运行环境。Node.js 需要 20 或更高版本；若找不到 node 命令，请安装 Node.js 后重新打开 PowerShell。
+在 PowerShell 中分别检查两个运行环境。新安装推荐从 [Node.js 官方发布页](https://nodejs.org/en/about/previous-releases) 选用 24 LTS；服务代码的兼容下限仍是 20。找不到 `node` 时，安装后重新打开 PowerShell。
 
 ```powershell
 node --version
@@ -39,7 +41,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install ultralytics==8.4.174
 ```
 
-从同一个生产发布包或项目维护者处取得三份权重，放进本项目的 weights/。项目 ZIP 不包含权重。发布包中的主分类权重在本机文件名需为 goggles-yolo11n-cls-reverse-v1.pt，避免覆盖旧对照。
+把取得的三份权重放进项目的 `weights/`。若主分类权重来自生产包，请将本机文件名改为 `goggles-yolo11n-cls-reverse-v1.pt`，不要覆盖旧对照。
 
 | 本机文件名 | 用途 | SHA-256 |
 | --- | --- | --- |

@@ -2,6 +2,17 @@
 
 在仓库根目录使用项目 Python 环境运行。训练参数集中在 [goggles_yolo.yaml](goggles_yolo.yaml)，其中的路径相对于仓库根目录。
 
+**源码 ZIP 不包含下列本机资产。** 先按要做的任务准备对应文件：
+
+| 操作 | 所需文件 |
+| --- | --- |
+| 训练预检（不带 `--start`） | `dataset/processed/head_detection_v5/`：`data.yaml`、`manifest.json`、`quality_review.json` 以及各划分的图片、标签；`dataset/processed/head_detection_v5_new_holdout/manifest.json`；人脸定位权重 `weights/yolov8n-face.onnx`；初始分类权重 `results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt`。 |
+| 正式训练（带 `--start`） | 同上，另需完整保留集和可用的 CUDA PyTorch。 |
+| 开发验证 | 经审核的 v5 数据和三份[推理权重](../README.md#快速开始)；指定 `--weights` 时只替换主分类权重。 |
+| 单图预测 | 三份[推理权重](../README.md#快速开始)和待识别原图，不需要训练数据。 |
+
+第一条命令只检查前置条件，不训练、不生成裁片。验证示例使用刚训练出的主分类权重；要验证发布版，省略 `--weights`。
+
 ```powershell
 python -m scripts.train --name goggles_run
 python -m scripts.train --name goggles_run --start

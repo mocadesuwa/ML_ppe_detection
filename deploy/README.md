@@ -16,7 +16,7 @@
 
 ## 前置条件
 
-- Node.js 20 或更高版本（本机以 v24.16.0、npm 11.13.0 验证）。
+- 新装推荐 Node.js 24 LTS（本机以 v24.16.0、npm 11.13.0 验证）；代码兼容下限仍是 20。
 - 项目 Python 环境含 PyTorch、Ultralytics、OpenCV 和 Pillow。
 - 将三份已核对的 YOLO 权重放入项目 `weights/`，文件名和哈希见 [快速开始](../README.md#快速开始)。
 - `web/dist` 与 `server/dist/src` 是随源码提交的构建产物，直接运行不需要 npm 安装。只有修改 `web/src` 或 `server/src` 时才需要构建，命令见 [web/README](../web/README.md) 与 [server/README](../server/README.md)。
@@ -132,13 +132,12 @@ ssh -N -L 127.0.0.1:8765:127.0.0.1:8765 用户名@服务器公网IP
 
 以 x86-64、2 vCPU、2 GB 内存、无 GPU 为目标，用 CPU 单进程运行默认模型。Python 3.12 有与项目版本匹配的 Linux CPU 安装包。[PyTorch 2.11.0](https://download.pytorch.org/whl/cpu/torch/) · [torchvision 0.26.0](https://download.pytorch.org/whl/cpu/torchvision/)
 
-Ubuntu 24.04 自带 Node.js 18，低于服务要求的 20。先安装 Node.js 20（NodeSource 脚本），再按下面步骤在自己的账户下启动预览。
+在 [Node.js 官方发布页](https://nodejs.org/en/about/previous-releases) 选择 **v24 LTS 的 Linux x64 版本**并安装，确认运行账户执行 `node --version` 会显示 `v24.x.x`。若使用下方 systemd 示例，按系统服务实际可用的 Node 路径调整 `ExecStart`。
 
 ```bash
 sudo apt update
 sudo apt install -y git python3-venv curl unzip
-curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-sudo apt install -y nodejs
+node --version
 git clone https://github.com/mocadesuwa/ML_ppe_detection.git
 cd ML_ppe_detection
 python3 -m venv .venv
