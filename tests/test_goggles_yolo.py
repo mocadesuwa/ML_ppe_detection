@@ -111,23 +111,13 @@ class GogglesYoloTests(unittest.TestCase):
 
 
 class GogglesRotationFastPathTests(unittest.TestCase):
-    def test_diagnostics_free_retry_runs_only_soft_focus(self):
+    def test_soft_focus_retry_runs_once_and_maps_to_original_frame(self):
         image = np.zeros((100, 100, 3), np.uint8)
-        proposal = (25, 25, 75, 75)
+        proposal = (30, 30, 70, 70)
         tap = SimpleNamespace(raw=np.zeros((1, 5, 8400), np.float32))
-        # All returned boxes are ROI-local. Diagnostic views may disagree with
-        # the soft-focus result and must not affect the online choice.
-        chosen = (20, 20, 65, 65)
-        with patch.object(rotation, "locate_faces",
-                          side_effect=[[], [(8, 8, 44, 44)], [chosen]]) as detect:
-            diagnostic = rotation.trial(image, [(proposal, .3)], tap)
-            self.assertEqual(detect.call_count, 3)
-        with patch.object(rotation, "locate_faces", return_value=[chosen]) as detect:
-            fast = rotation.trial(image, [(proposal, .3)], tap, diagnostics=False)
-            self.assertEqual(detect.call_count, 1)
-        self.assertEqual(rotation.choose(diagnostic, "soft_focus"),
-                         rotation.choose(fast, "soft_focus"))
-        self.assertEqual(rotation.soft_conflict({"trials": diagnostic}),
-                         rotation.soft_conflict({"trials": fast}))
-        self.assertNotIn("zoom", fast[0])
-        self.assertNotIn("eye_bridge", fast[0])
+        with patch.object(rotation, "locate_faces", return_value=[(20, 20, 60, 60)]) as detect:
+            rows = rotation.soft_focus_trials(image, [(proposal, .3)], tap)
+            detect.assert_called_once()
+        self.assertEqual(rows, [{"proposal": proposal, "soft_focus": [proposal]}])
+        self.assertEqual(rotation.choose(rows, "soft_focus"), proposal)
+        self.assertFalse(rotation.soft_conflict({"trials": rows}))

@@ -72,21 +72,22 @@ def focus(roi,b):
  return np.uint8(np.clip(strong*(1-weight)+blurred*weight,0,255))
 
 
-def trial(im,candidates,tap,*,diagnostics=True):
- rows=[]
- h,w=im.shape[:2]
- for b,p in candidates:
-  x,y,r,z=b;W=r-x;H=z-y;X=max(0,x-round(.50*W));Y=max(0,y-round(.50*H));R=min(w,r+round(.50*W));Zz=min(h,z+round(.50*H))
-  roi=im[Y:Zz,X:R];local=(x-X,y-Y,r-X,z-Y)
-  def u(frame):
-   q=locate_faces(frame,tap)
-   scores.append(float(tap.raw[0,4].max()));return [(l+X,t+Y,rr+X,bb+Y) for l,t,rr,bb in q]
-  scores=[]
-  if diagnostics:
-   rows.append(dict(proposal=b,proposal_score=p,zoom=u(roi),eye_bridge=u(enhancement(roi,local)),soft_focus=u(focus(roi,local)),retry_peak_order_zoom_eye_focus=scores))
-  else:
-   rows.append(dict(proposal=b,soft_focus=u(focus(roi,local))))
- return rows
+def soft_focus_trials(frame, candidates, tap):
+    """Run one soft-focus retry per proposal and translate boxes to the frame."""
+    rows = []
+    height, width = frame.shape[:2]
+    for box, _score in candidates:
+        left, top, right, bottom = box
+        pad_x = round(0.50 * (right - left))
+        pad_y = round(0.50 * (bottom - top))
+        x = max(0, left - pad_x)
+        y = max(0, top - pad_y)
+        roi = frame[y:min(height, bottom + pad_y), x:min(width, right + pad_x)]
+        local = (left - x, top - y, right - x, bottom - y)
+        faces = locate_faces(focus(roi, local), tap)
+        mapped = [(l + x, t + y, r + x, b + y) for l, t, r, b in faces]
+        rows.append({"proposal": box, "soft_focus": mapped})
+    return rows
 
 
 def choose(rows,mode):
@@ -216,7 +217,7 @@ def retry_frame(frame, network, classify, device):
             # image is a retry view, not authority to ignore multiple people.
             return {"label": UNKNOWN, "reason": "no_reliable_face"}, "cpu"
     h, w = frame.shape[:2]
-    rows = trial(frame, proposals(frame, tap.raw), tap, diagnostics=False)
+    rows = soft_focus_trials(frame, proposals(frame, tap.raw), tap)
     box = choose(rows, "soft_focus")
     picked = None
     oriented = {}

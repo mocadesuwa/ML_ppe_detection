@@ -1,5 +1,4 @@
-"""Local PPE experiment: separate YOLO face detector and YOLO11 image classifier."""
-import argparse
+"""Shared training and development-validation helpers for two-stage YOLO."""
 import csv
 import hashlib
 import json
@@ -180,62 +179,3 @@ def infer(detector, model, frame, *, device=None):
     box,face_conf=faces[0]
     status,confidence=classify(model,crop(frame,box,face=True),device=device)
     return status,confidence,box,"low_confidence" if status=="unknown" else "classified"
-
-
-def assess(detector, model):
-    results=[]
-    # Reuse an immutable prior regression set only, not a new blind comparison or tuning set.
-    for row in read(BENCH/"manifest.json")["rows"]:
-        path=BENCH/"images"/row["filename"]
-        if sha(path)!=row["sha256"]:
-            raise ValueError("frozen image changed")
-        frame=image(path)
-        status,confidence,box,reason=infer(detector,model,frame)
-        head=row["box_xyxy"]
-        located=bool(head and box and face_in_head(box,head)) if row["state"]!="unknown" else None
-        correct=(status==row["state"] and (status=="unknown" or located))
-        ref_status,ref_score=classify(model,crop(frame,head,face=False)) if head else (None,None)
-        results.append(dict(id=row["id"],expected=row["state"],status=status,confidence=confidence,
-                            face_box=box,matched_head=located,reason=reason,correct=correct,
-                            reference_head_crop_status=ref_status,reference_head_crop_score=ref_score))
-    control=read(ROOT/".cache/ppe-yolo-v5-20261208/fresh_comparison.json")["4"]
-    summary={state:{"correct":sum(r["correct"] for r in results if r["expected"]==state),
-                    "total":sum(r["expected"]==state for r in results)}
-             for state in ("wearing","not_wearing","unknown")}
-    save(WORK/"comparison.json",dict(candidate=summary,control=control["groups"],control_false_wearing=control["false_wearing"],
-        false_wearing=sum(r["status"]=="wearing" and (r["expected"]!="wearing" or not r["matched_head"]) for r in results),
-        rows=results,notes="Previously evaluated frozen 9-image regression, not new blind acceptance. Face matches via containment; control uses full-head IoU. Reference fallback is annotated head, not an independently verified face crop."))
-
-
-def main():
-    parser=argparse.ArgumentParser()
-    arg=parser.add_mutually_exclusive_group(required=True)
-    arg.add_argument("--start", action="store_true")
-    arg.add_argument("--image", type=Path)
-    args=parser.parse_args()
-    detector=Face(WORK/"yolov8n-face.onnx")
-    if args.image:
-        model=YOLO(str(WORK/"formal/weights/best.pt"))
-        print(json.dumps(infer(detector,model,image(args.image))))
-        return
-    import torch
-    if not torch.cuda.is_available():
-        raise RuntimeError("Training requires CUDA device 0")
-    stage=WORK/"stage_status.txt"
-    try:
-        stage.write_text("prepare")
-        data=prepare(detector)
-        stage.write_text("smoke, 2 epochs")
-        train(data,2,"smoke")
-        stage.write_text("formal, 20 epochs")
-        model=train(data,20,"formal")
-        stage.write_text("evaluate locked regression")
-        assess(detector,model)
-        stage.write_text("complete")
-    except Exception as err:
-        stage.write_text("failed: "+str(err),encoding="utf-8")
-        raise
-
-
-if __name__=="__main__":
-    main()

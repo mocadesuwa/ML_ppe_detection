@@ -108,6 +108,7 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 ## 项目文档
 
 - [Ubuntu 服务器私有预览](deploy/README.md#ubuntu-server-2404-云端试部署) — 在自己的电脑通过 SSH 隧道使用云端 CPU 识别。
+- [生产版本与权重清单](docs/releases/production-2026-12-09.md) — 本机默认推理和线上发布包的区别。
 - [网页服务部署与接口](deploy/README.md) — 构建产物、启动停止、回环访问、反向代理的 Host/Origin 与外部入口提示。
 - [Node 服务实现](server/README.md) — Node 服务、Python worker 协议、构建与测试。
 - [双阶段训练入口与数据格式](configs/README.md) · [数据来源与划分](docs/data_sources/README.md) — 训练入口、数据发布方和样本数量。
