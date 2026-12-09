@@ -3,7 +3,7 @@
   "items": [
     {
       "id": "head_001",
-      "source": "../dataset/goggles/raw/example.png",
+      "source": "../dataset/raw/example.png",
       "group": "example_source_group",
       "box_xyxy": [10, 20, 70, 100]
     }

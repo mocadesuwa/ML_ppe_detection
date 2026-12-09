@@ -1,5 +1,18 @@
-# 双阶段 YOLO 训练与数据格式
+# 双阶段 YOLO 命令与数据目录
 
-[双阶段训练脚本](../scripts/ppe_two_stage_yolo.py)定义训练参数。复跑需要本机的 v5 整图、标注清单、已封存的对照记录和两份初始权重。使用 `--start` 会生成裁剪、执行两轮短跑和二十轮正式训练，再用最佳分类权重核对整图结果。[实验版本与结果](../docs/goggles_two_stage_benchmarks.md)
+在仓库根目录使用项目 Python 环境运行。训练参数集中在 [goggles_yolo.yaml](goggles_yolo.yaml)，其中的路径相对于仓库根目录。
+
+```powershell
+python -m scripts.train --name goggles_run
+python -m scripts.train --name goggles_run --start
+python -m scripts.val --weights results/goggles_run/formal/weights/best.pt --device cpu
+python -m scripts.predict photo.jpg --device cpu
+```
+
+- **训练**先核对 v5 数据指纹与审核记录。加 `--start` 才会生成裁片，并在 CUDA 上按配置依次短跑和训练。使用新实验名称，裁片写入 `dataset/interim/eye_crops/<名称>/`，权重、指标和运行记录写入 `results/<名称>/`。
+- **验证**在 v5 的开发验证分区上跑两阶段推理，输出各类样本数、判对数和拒判数。定位匹配沿用原实验的头框包含规则。也可省略 `--weights` 查看当前发布版权重在同一分区上的表现。
+- **预测**接受一张原图，默认调用与网页相同的两份权重和推理代码。实验权重可通过 `--weights` 显式指定。
+
+本机统一原图库位于 `dataset/raw/unified_originals/`，通过 `manifest.json` 和 `index.csv` 核对来源、原图和已有标注。冻结的 v5 及历史保留集移到 `dataset/processed/`，原图路径通过 NTFS 硬链接指向 `dataset/raw/` 的同一文件，YOLO 数据格式、样本划分和指纹继续有效。请按只读数据使用这些路径。旧目录的本机兼容入口供历史实验复核。仓库仅发布代码和汇总报告。[实验版本与结果](../docs/reports/goggles_two_stage_benchmarks.md)
 
 [head_crops.example.json](head_crops.example.json) 是通用头像数据工具的显式框格式示例。实际框、审核记录和划分清单保存在本机。[头像裁剪说明](../docs/head_crops.md)

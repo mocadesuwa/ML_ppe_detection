@@ -10,7 +10,7 @@ TypeScript 负责网页交互和面向浏览器的 HTTP 服务。Python 负责�
 
 ### 当前调用链
 
-- 网页由 Node.js + TypeScript 服务提供 HTTP、静态文件、请求限制与进程管理，模型推理由常驻 Python 子进程完成。`src.backend.serve_demo` 保留为兼容的 Python 单进程入口。Windows 桌面启动器（Tk）、WinForms 启动器、快捷方式生成与应用启动 CMD 已按用户决定移除，部署说明见 [网页服务部署](local_demo.md)。
+- 网页由 Node.js + TypeScript 服务提供 HTTP、静态文件、请求限制与进程管理，模型推理由常驻 Python 子进程完成。`src.backend.serve_demo` 保留为兼容的 Python 单进程入口。Windows 桌面启动器（Tk）、WinForms 启动器、快捷方式生成与应用启动 CMD 已按用户决定移除，部署说明见 [网页服务部署](../deploy/README.md)。
 - `src/backend/serve_demo.py` 同时提供白名单静态文件、模型清单和预测 HTTP 接口。`src/serve_demo.py` 是兼容入口。
 - `web/dist/app.js` 管理上传、预览、异步状态与下载；`training.js` 绘制已保存的训练记录。网页已使用 JavaScript、HTML、CSS、SVG，新增 TypeScript 的收益主要是接口类型与构建检查。
 - `src/inference/image_classifier.py` 处理图片、匹配已登记头像并执行预测。`src/model/preprocessing.py` 保留完整头像，等比缩放并填充至 224 × 224 后归一化。`src/model/classification_model.py` 还含训练辅助函数；划界时按调用职责处理。
@@ -56,9 +56,9 @@ TypeScript 负责网页交互和面向浏览器的 HTTP 服务。Python 负责�
 
 ## 决策与下一步
 
-当前交付范围为网页、Node 服务和部署说明。发布目标由用户评估后决定，部署步骤见[网页服务部署](local_demo.md)。
+当前交付范围为网页、Node 服务和部署说明。发布目标由用户评估后决定，部署步骤见[网页服务部署](../deploy/README.md)。
 
-2026-12-07 已按用户确认完成 ECS 常驻服务迁移并退役仓库中的旧 Python HTTP 入口。网页使用 Node 启动，Python 负责训练与推理。原部署的回退步骤见[部署说明](local_demo.md)。下文保留各阶段验收时使用的命令。
+2026-12-07 已按用户确认完成 ECS 常驻服务迁移并退役仓库中的旧 Python HTTP 入口。网页使用 Node 启动，Python 负责训练与推理。原部署的回退步骤见[部署说明](../deploy/README.md)。下文保留各阶段验收时使用的命令。
 
 ## 阶段 0 验收记录
 
@@ -110,7 +110,7 @@ TypeScript 负责网页交互和面向浏览器的 HTTP 服务。Python 负责�
 - 移除 `scripts/launch_frontend.py`（Tk）、`scripts/create_frontend_shortcut.ps1`、未提交的 WinForms 启动器 `scripts/launch_frontend.ps1`、`start_demo.cmd`、`tests/test_frontend_launcher.py` 及本机生成且已失效的快捷方式。启动器任务为测试引导加的 `--shutdown-on-stdin-close` 与 CMD 的 Node 分支一并回退，工作区未保留该任务的未提交改动。
 - 保留 `web/dist/favicon.svg` 与 Node 服务的六个静态路径；保留 Windows 与 Linux 下运行 Node + Python 服务的能力（`.venv/Scripts/python.exe`、`.venv/bin/python`、`cmd` 与 `xdg-open`）。
 - 网页在 `web/src/app.ts` 增加入口判断：回环地址显示“本机服务已连接”“图片仅在本机处理”，经其他主机名或代理打开时显示“服务器已连接”和“图片会上传到这台服务器，在内存中处理”。重新构建 `web/dist/app.js`。
-- 重写 [网页服务部署](local_demo.md)：构建产物、权重与 Python 环境、Windows/Linux 启动停止、本机接口、回环与 SSH 隧道、nginx 的 Host/Origin 改写、外部入口提示和资源占用。同步 README、server/README、web/README 与 CHANGELOG。
+- 重写 [网页服务部署](../deploy/README.md)：构建产物、权重与 Python 环境、Windows/Linux 启动停止、本机接口、回环与 SSH 隧道、nginx 的 Host/Origin 改写、外部入口提示和资源占用。同步 README、server/README、web/README 与 CHANGELOG。
 - 未改推理核心、模型、数据、权重或封存测试；未放宽 Host/Origin 校验，服务仍只监听 `127.0.0.1`。
 
 ### 验证结果

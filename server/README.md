@@ -1,6 +1,6 @@
 # 本机识别服务（Node.js + TypeScript）
 
-Node 提供 HTTP、静态文件和进程管理，常驻 Python 子进程复用双阶段 YOLO 管线、Pillow、OpenCV 和 Ultralytics 完成模型推理。网页不再提供 Windows 桌面启动器或应用启动 CMD；部署方式、反向代理与资源占用见 [网页服务部署](../docs/local_demo.md)。
+Node 提供 HTTP、静态文件和进程管理，常驻 Python 子进程复用双阶段 YOLO 管线、Pillow、OpenCV 和 Ultralytics 完成模型推理。网页不再提供 Windows 桌面启动器或应用启动 CMD；部署方式、反向代理与资源占用见 [网页服务部署](../deploy/README.md)。
 
 ## 环境与构建
 
@@ -75,7 +75,7 @@ cd .. && .venv/Scripts/python.exe -m unittest tests.test_inference_worker -v
 
 Node 测试覆盖六个静态路径与响应头、Host/Origin、上传限制与错误、模型选择、预览繁忙、并发关联、上传中断、服务关闭时的待处理请求、worker 损坏帧、子进程崩溃和握手失败。Python 测试覆盖帧边界、损坏帧、截断正文、错误状态与连续请求。
 
-旧 Python HTTP 服务的迁移对照结果见[阶段 2 验收记录](../docs/language_architecture_plan.md)，常驻服务的实机验证与回退步骤见[部署说明](../docs/local_demo.md)。
+旧 Python HTTP 服务的迁移对照结果见[阶段 2 验收记录](../docs/language_architecture_plan.md)，常驻服务的实机验证与回退步骤见[部署说明](../deploy/README.md)。
 
 ## 未包含
 

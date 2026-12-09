@@ -4,7 +4,7 @@
 
 # 实验室护目镜佩戴识别
 
-双阶段 YOLO 网页支持单人原图，先定位人脸，再判断护目镜佩戴，可查看分数并下载 JSON。图片在运行服务的机器内存中处理。[网页部署说明](docs/local_demo.md)
+双阶段 YOLO 网页支持单人原图，先定位人脸，再判断护目镜佩戴，可查看分数并下载 JSON。图片在运行服务的机器内存中处理。[网页部署说明](deploy/README.md)
 
 **[快速开始](#快速开始)** · [启动识别](#启动识别) · [模型是怎样训练的](#模型是怎样训练的) · [常见问题](#常见问题)
 
@@ -66,13 +66,13 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 
 ## 识别范围
 
-防护镜正确覆盖双眼属于“佩戴”。普通眼镜、太阳镜或推到额头上的护目镜均属于“未佩戴”。双阶段 YOLO 在未定位到唯一人脸或分类分数低于 0.70 时返回无法判断。[双阶段实验对照](docs/goggles_two_stage_benchmarks.md)
+防护镜正确覆盖双眼属于“佩戴”。普通眼镜、太阳镜或推到额头上的护目镜均属于“未佩戴”。双阶段 YOLO 在未定位到唯一人脸或分类分数低于 0.70 时返回无法判断。[双阶段实验对照](docs/reports/goggles_two_stage_benchmarks.md)
 
-分类分数表示模型对两类的相对倾向。历史盲测的 10 张整图中判对 6 张，3 张佩戴图均未判对。课程演示之外，实验室安全检查仍需人工确认。[历史评估记录](docs/goggles_two_stage_benchmarks.md)
+分类分数表示模型对两类的相对倾向。历史盲测的 10 张整图中判对 6 张，3 张佩戴图均未判对。课程演示之外，实验室安全检查仍需人工确认。[历史评估记录](docs/reports/goggles_two_stage_benchmarks.md)
 
 ## 模型是怎样训练的
 
-双阶段 YOLO 复用 YOLOv8n-face 定位，第二阶段训练 YOLO11n-cls 判定佩戴。网页资料列出真实训练曲线和整图实验结果。[双阶段训练入口](scripts/ppe_two_stage_yolo.py) · [版本对照](docs/goggles_two_stage_benchmarks.md)
+双阶段 YOLO 复用 YOLOv8n-face 定位，第二阶段训练 YOLO11n-cls 判定佩戴。网页资料列出真实训练曲线和整图实验结果。[训练、验证和预测](configs/README.md) · [版本对照](docs/reports/goggles_two_stage_benchmarks.md)
 
 1. 从训练和验证原图中，选出能与人工头框匹配的单张人脸，向额头扩展裁剪并填充到 224 × 224 像素。
 2. 从预训练的 YOLO11n-cls 开始，先短跑 2 轮检查参数更新和权重重载，再正式训练 20 轮。YOLOv8n-face 定位器使用固定权重。
@@ -95,15 +95,20 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 | `server/` | Node.js + TypeScript 网页服务、Python stdio worker 客户端和测试；构建产物可直接运行。 |
 | `src/backend/` | 常驻 Python 推理进程接收 Node 转发的图片，调用双阶段 YOLO 并返回结果。 |
 | `src/inference/` | 图片解码、人脸定位、眼周裁剪与护目镜分类。 |
-| `scripts/ppe_two_stage_yolo.py` | 准备配对裁剪、训练第二阶段分类器并复核整图结果。 |
+| `dataset/raw/` | 按文件内容去重的原图。 |
+| `dataset/interim/eye_crops/` | 可重新生成的眼周裁片。 |
+| `dataset/processed/` | 审核后的标签、冻结划分及引用原图的训练目录。 |
+| `configs/`、`scripts/` | 参数及独立的训练、验证和预测命令。 |
+| `weights/`、`results/` | 正式推理权重与各次实验产物。 |
+| `docs/reports/`、`deploy/` | 实验报告与服务部署说明。 |
 | `src/data/` | 原始数据导入、头像裁剪、复核、划分及冻结数据集导出。 |
 
 网页上传图片后，`server/src/http.ts` 把请求交给常驻的 `src/backend/inference_worker.py`。worker 调用 `src/inference/goggles_yolo.py`，依次完成人脸定位、眼周裁剪和佩戴分类。服务部署只需 Python 运行环境、推理模块、两份权重与已构建的网页和 Node 服务。训练及离线实验独立运行。
 
 ## 项目文档
 
-- [Ubuntu 服务器私有预览](docs/local_demo.md#ubuntu-server-2404-云端试部署) — 在自己的电脑通过 SSH 隧道使用云端 CPU 识别。
-- [网页服务部署与接口](docs/local_demo.md) — 构建产物、启动停止、回环访问、反向代理的 Host/Origin 与外部入口提示。
+- [Ubuntu 服务器私有预览](deploy/README.md#ubuntu-server-2404-云端试部署) — 在自己的电脑通过 SSH 隧道使用云端 CPU 识别。
+- [网页服务部署与接口](deploy/README.md) — 构建产物、启动停止、回环访问、反向代理的 Host/Origin 与外部入口提示。
 - [Node 服务实现](server/README.md) — Node 服务、Python worker 协议、构建与测试。
 - [双阶段训练入口与数据格式](configs/README.md) · [数据来源与划分](docs/data_sources/README.md) — 训练入口、数据发布方和样本数量。
 - [版本记录](CHANGELOG.md) — 各版本的主要变化。

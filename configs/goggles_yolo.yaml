@@ -1,0 +1,9 @@
+data: dataset/processed/head_detection_v5
+holdout: dataset/processed/head_detection_v5_new_holdout
+face_weights: weights/yolov8n-face.onnx
+initial_weights: results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt
+smoke_epochs: 2
+epochs: 20
+batch: 8
+seed: 42
+device: "0"

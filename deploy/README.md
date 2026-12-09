@@ -12,7 +12,7 @@
 | `src/inference/` | `image_io.py` 解码，`goggles_yolo.py` 定位及分类，`yolo_labels.py` 解析类别 |
 | `weights/` | 两份正式推理权重，见安装说明 |
 
-一次请求经过浏览器、Node HTTP 服务和常驻 Python worker。解码、YOLO 定位和分类都在同一 worker 内完成。双阶段训练与评估使用独立的[离线入口](../scripts/ppe_two_stage_yolo.py)。目录组织参考了 [InvokeAI 的应用、前端与后端分工](https://github.com/invoke-ai/InvokeAI/tree/main/invokeai) 和 [Ultralytics 的预测、训练及验证入口](https://github.com/ultralytics/ultralytics/tree/main/ultralytics/models/yolo/classify)。
+一次请求经过浏览器、Node HTTP 服务和常驻 Python worker。解码、YOLO 定位和分类都在同一 worker 内完成。目录组织参考了 [InvokeAI 的应用、前端与后端分工](https://github.com/invoke-ai/InvokeAI/tree/main/invokeai) 和 [Ultralytics 的预测、训练及验证入口](https://github.com/ultralytics/ultralytics/tree/main/ultralytics/models/yolo/classify)。
 
 ## 前置条件
 
@@ -102,7 +102,7 @@ server {
 - `client_max_body_size` 与服务 8 MiB 上限一致，过大不会放宽接口限制。
 - 保持 `proxy_request_buffering on`（默认）。关闭后 nginx 以分块传输转发，服务返回 400。
 - 对外入口应加认证或来源限制，不要把识别接口直接公开。上传图片只在服务内存中处理，不落盘。
-- 以上 nginx 配置是部署写法，本轮未在真实 nginx 或云主机运行；本机用等价转发验证了同一套 Host/Origin 约定，结果见 [语言分层方案](language_architecture_plan.md#阶段-3-验收记录)。
+- 以上 nginx 配置是部署写法，本轮未在真实 nginx 或云主机运行；本机用等价转发验证了同一套 Host/Origin 约定，结果见 [语言分层方案](../docs/language_architecture_plan.md#阶段-3-验收记录)。
 
 ### 外部页面提示
 

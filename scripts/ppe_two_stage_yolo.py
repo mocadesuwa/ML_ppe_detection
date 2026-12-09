@@ -12,8 +12,8 @@ from ultralytics import YOLO
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / ".cache/ppe-yolo-two-stage-20261208"
-DATA = ROOT / "dataset/goggles/head_detection_v5"
-BENCH = ROOT / "dataset/goggles/head_detection_v5_new_holdout"
+DATA = ROOT / "dataset/processed/head_detection_v5"
+BENCH = ROOT / "dataset/processed/head_detection_v5_new_holdout"
 CLASSES = ("wearing", "not_wearing")
 DEVICE = 0
 
@@ -95,12 +95,12 @@ def crop(frame, box, *, face):
     return cv2.resize(square,(224,224),interpolation=cv2.INTER_AREA if size>224 else cv2.INTER_LINEAR)
 
 
-def prepare(detector):
-    source = read(DATA/"manifest.json")["splits"]
-    held = read(BENCH/"manifest.json")["rows"]
+def prepare(detector, *, source_dir=DATA, holdout_dir=BENCH, crop_root=WORK):
+    source = read(source_dir / "manifest.json")["splits"]
+    held = read(holdout_dir / "manifest.json")["rows"]
     assert not ({r["sha256"] for s in ("train","val") for r in source[s]} & {r["sha256"] for r in held})
     assert not ({r["group"] for r in source["train"]} & {r["group"] for r in source["val"]})
-    data = WORK/"crops"
+    data = crop_root / "crops"
     for split in ("train","val"):
         for cls in CLASSES:
             (data/split/cls).mkdir(parents=True,exist_ok=True)
@@ -110,7 +110,7 @@ def prepare(detector):
             if len(row["class_ids"]) != 1 or not row["box_xyxy"]:
                 continue
             label = CLASSES[row["class_ids"][0]]
-            path = DATA/"images"/split/row["filename"]
+            path = source_dir / "images" / split / row["filename"]
             if sha(path) != row["sha256"]:
                 raise ValueError(f"changed source: {path.name}")
             frame = image(path)
@@ -122,52 +122,63 @@ def prepare(detector):
             rows.append(dict(split=split,label=label,source=path.name,source_sha=row["sha256"],
                              group=row["group"],reference_head=row["box_xyxy"],subtype=row.get("subtype"),
                              matched_faces=len(faces),face_xyxy=faces[0] if len(faces)==1 else None,
-                             crop=dst.relative_to(WORK).as_posix() if dst else None))
-    save(WORK/"crop_manifest.json",rows)
+                             crop=dst.relative_to(crop_root).as_posix() if dst else None))
+    save(crop_root / "crop_manifest.json", rows)
     counts={s:{c:sum(r["split"]==s and r["label"]==c and r["crop"] is not None for r in rows)
                for c in CLASSES} for s in ("train","val")}
-    save(WORK/"crop_counts.json",counts)
+    save(crop_root / "crop_counts.json", counts)
     if min(counts["train"].values())<10 or min(counts["val"].values())<3:
         raise ValueError(f"Insufficient matched face crops: {counts}")
     return data
 
 
-def train(data, epochs, name):
-    initial = WORK/"yolo11n-cls.pt"
-    model=YOLO(str(initial))
-    before=next(model.model.parameters()).detach().cpu().clone()
-    model.train(data=str(data),epochs=epochs,batch=8,imgsz=224,device=DEVICE,
-                project=str(WORK),name=name,workers=0,seed=42,patience=epochs,
-                amp=False,plots=False,verbose=False,erasing=0.,auto_augment=None)
-    out=Path(model.trainer.save_dir)
-    with (out/"results.csv").open(encoding="utf-8") as f:
-        rows=list(csv.DictReader(f))
-    if len(rows)!=epochs or not all(math.isfinite(float(value)) for row in rows for value in row.values()):
+def train(data, epochs, name, *, initial=WORK / "yolo11n-cls.pt", output=WORK,
+          batch=8, seed=42, device=None):
+    selected_device = DEVICE if device is None else device
+    model = YOLO(str(initial))
+    before = next(model.model.parameters()).detach().cpu().clone()
+    model.train(
+        data=str(data), epochs=epochs, batch=batch, imgsz=224, device=selected_device,
+        project=str(output), name=name, workers=0, seed=seed, patience=epochs,
+        amp=False, plots=False, verbose=False, erasing=0.0, auto_augment=None,
+    )
+    run = Path(model.trainer.save_dir)
+    with (run / "results.csv").open(encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    if len(rows) != epochs or not all(
+        math.isfinite(float(value)) for row in rows for value in row.values()
+    ):
         raise ValueError("Missing epochs or non-finite training numbers")
-    best=out/"weights/best.pt"
-    checked=YOLO(str(best))
-    delta=float((next(checked.model.parameters()).detach().cpu()-before).abs().max())
-    if delta<=0:
+    best = run / "weights/best.pt"
+    checked = YOLO(str(best))
+    delta = float((next(checked.model.parameters()).detach().cpu() - before).abs().max())
+    if delta <= 0:
         raise ValueError("Reloaded checkpoint did not update the first layer")
-    probs=checked.predict(np.zeros((224,224,3),np.uint8),device=DEVICE,verbose=False)[0].probs
+    blank = np.zeros((224, 224, 3), np.uint8)
+    probs = checked.predict(blank, device=selected_device, verbose=False)[0].probs
     if probs is None or not np.isfinite(probs.data.cpu().numpy()).all():
         raise ValueError("Best checkpoint could not perform finite classification")
-    save(out/"verified.json",dict(epochs=epochs,first_layer_delta=delta,checkpoint_sha256=sha(best),final=rows[-1]))
+    save(run / "verified.json", {
+        "epochs": epochs,
+        "first_layer_delta": delta,
+        "checkpoint_sha256": sha(best),
+        "final": rows[-1],
+    })
     return checked
 
 
-def classify(model, patch):
-    result=model.predict(patch,device=DEVICE,verbose=False)[0]
+def classify(model, patch, *, device=None):
+    result=model.predict(patch,device=DEVICE if device is None else device,verbose=False)[0]
     confidence=float(result.probs.top1conf)
     return (result.names[result.probs.top1] if confidence>=.70 else "unknown"),confidence
 
 
-def infer(detector, model, frame):
+def infer(detector, model, frame, *, device=None):
     faces=detector.boxes(frame)
     if len(faces)!=1:
         return "unknown",None,None,"no_face" if not faces else "multiple_faces"
     box,face_conf=faces[0]
-    status,confidence=classify(model,crop(frame,box,face=True))
+    status,confidence=classify(model,crop(frame,box,face=True),device=device)
     return status,confidence,box,"low_confidence" if status=="unknown" else "classified"
 
 
