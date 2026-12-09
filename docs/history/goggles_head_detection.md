@@ -1,6 +1,6 @@
 # 单人整图护目镜检测基线
 
-> 历史记录。文中的目录与命令对应[旧版本源码](https://github.com/mocadesuwa/ML_ppe_detection/tree/f4df72b)。当前双阶段 YOLO 的运行方式见[项目首页](../README.md)。
+> 历史记录。文中的目录与命令对应[旧版本源码](https://github.com/mocadesuwa/ML_ppe_detection/tree/f4df72b)。当前双阶段 YOLO 的运行方式见[项目首页](../../README.md)。
 
 本文记录第一轮基线。当前命令的同类重复框处理和新样本对照见[第二轮报告](goggles_head_detection_v2.md)。
 
@@ -27,7 +27,7 @@
 
 保留验收含已用于旧路线诊断的六张照片，以及新基线训练和验证均未使用的源组。另有四张眼部不可辨的诊断照。按已知人物或场景组隔离分区，检查原图 SHA-256 和整图感知哈希。它是小样本功能验收，旧诊断素材的结果已知，身份隔离以现有记录和目视复核为限。
 
-新增无人图仅在本机使用。训练图来自 [DJSparky，CC BY-SA 4.0](https://commons.wikimedia.org/wiki/File:Safety_Goggles.jpg) 和 [Atlantic Training LLC，CC BY-SA 3.0](https://commons.wikimedia.org/wiki/File:Occupational_Safety_Equipment.jpg)，验收图来自 [Srini297，CC BY-SA 4.0](https://commons.wikimedia.org/wiki/File:Safety_Glass.jpg) 和 [Martin Schaier，CC BY 4.0](https://commons.wikimedia.org/wiki/File:Working_in_analytical_chemistry_2.jpg)。其余公开数据见[来源与划分](data_sources/README.md)。原图、标注和权重均保存在本机。
+新增无人图仅在本机使用。训练图来自 [DJSparky，CC BY-SA 4.0](https://commons.wikimedia.org/wiki/File:Safety_Goggles.jpg) 和 [Atlantic Training LLC，CC BY-SA 3.0](https://commons.wikimedia.org/wiki/File:Occupational_Safety_Equipment.jpg)，验收图来自 [Srini297，CC BY-SA 4.0](https://commons.wikimedia.org/wiki/File:Safety_Glass.jpg) 和 [Martin Schaier，CC BY 4.0](https://commons.wikimedia.org/wiki/File:Working_in_analytical_chemistry_2.jpg)。其余公开数据见[来源与划分](../data_sources/README.md)。原图、标注和权重均保存在本机。
 
 用已有 `yolo11n.pt` 初始化，输入 640 像素，CUDA 批量大小为 8。单个基线运行 24 轮，使用验证集选出的 `best.pt`。关闭拼图和多图混合增强，保留单图增强和默认的类别损失设置。
 
