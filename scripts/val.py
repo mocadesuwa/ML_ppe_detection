@@ -1,51 +1,124 @@
 """Validate two-stage goggles decisions on the reviewed development split."""
 import argparse
+import hashlib
+import io
 import json
 from collections import Counter
 
-from src.common import dataset_config, load_yaml, local_caches, project_path, require_review, select_device
-from src.inference.goggles_yolo import CLASSIFIER_WEIGHTS
+from src.common import dataset_config, load_yaml, project_path, require_review
+from src.inference.goggles_yolo import FACE_WEIGHTS, LABELS, UNKNOWN, create_inference_pipeline
+from src.inference.image_io import ImageInputError, OversizedImageError
+
+
+def resize_oversize_jpeg(content):
+    """Build an in-memory upload variant and preserve face-box coordinates."""
+    from PIL import Image, ImageOps
+
+    with Image.open(io.BytesIO(content)) as source:
+        if source.format != "JPEG":
+            raise ImageInputError("Offline resizing is only supported for oversized JPEG images")
+        # JPEG draft limits the decoded image before conversion and resampling.
+        source.draft("RGB", (1600, 1600))
+        image = ImageOps.exif_transpose(source).convert("RGB")
+        image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=95)
+    return out.getvalue()
+
+
+def predict_validation_image(pipeline, content, *, resize_oversize):
+    try:
+        return pipeline.predict(content, include_face_box=True), False
+    except OversizedImageError:
+        if not resize_oversize:
+            raise
+    from PIL import Image
+
+    with Image.open(io.BytesIO(content)) as original:
+        w, h = original.size
+        if original.getexif().get(274, 1) in (5, 6, 7, 8):
+            w, h = h, w
+    result = pipeline.predict(resize_oversize_jpeg(content), include_face_box=True)
+    if box := result["face_box"]:
+        size = result["image_size"]
+        sx, sy = w / size["width"], h / size["height"]
+        x1, y1, x2, y2 = box
+        result["face_box"] = (round(x1*sx), round(y1*sy), round(x2*sx), round(y2*sy))
+    return result, True
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/goggles_yolo.yaml")
-    parser.add_argument("--weights", default=CLASSIFIER_WEIGHTS, help="Goggles classifier checkpoint")
+    parser.add_argument("--weights", help="Candidate classifier checkpoint; default uses the published weights")
     parser.add_argument("--device", default="cpu")
+    parser.add_argument("--resize-oversize", action="store_true", help="Evaluate an explicit in-memory resized variant of oversized JPEGs")
     args = parser.parse_args()
 
     try:
         config = load_yaml(project_path(args.config))
         data = project_path(config["data"])
         require_review(dataset_config(data / "data.yaml"))
-        weights = project_path(args.weights)
-        if not weights.is_file():
-            raise FileNotFoundError(weights)
-        device = select_device(args.device)
-        local_caches()
-        from scripts.ppe_two_stage_yolo import CLASSES, Face, YOLO, face_in_head, image, infer, read, sha
+        from scripts.ppe_two_stage_yolo import CLASSES, face_in_head, read
 
-        detector = Face(project_path(config["face_weights"]))
-        model = YOLO(str(weights), task="classify")
-        counts = {label: Counter(total=0, correct=0, abstained=0) for label in (*CLASSES, "unknown")}
+        face = project_path(config["face_weights"])
+        pipeline = create_inference_pipeline(
+            args.device,
+            classifier_weights=project_path(args.weights) if args.weights else None,
+            face_weights=face if face != project_path(FACE_WEIGHTS) else None,
+        )
+        counts = {label: Counter(total=0, correct=0, abstained=0, rejected=0) for label in (*CLASSES, "unknown")}
+        localization = Counter(total=0, correct=0)
+        classification = Counter(total=0, correct=0)
+        reasons = Counter()
+        resized = 0
+        labels = {value: key for key, value in LABELS.items()} | {UNKNOWN: "unknown"}
         for row in read(data / "manifest.json")["splits"]["val"]:
             class_ids = row["class_ids"]
             if len(class_ids) > 1:
                 raise ValueError(f"Expected a single label for {row['filename']}")
             expected = CLASSES[class_ids[0]] if class_ids else "unknown"
             path = data / "images/val" / row["filename"]
-            if sha(path) != row["sha256"]:
+            content = path.read_bytes()
+            if hashlib.sha256(content).hexdigest() != row["sha256"]:
                 raise ValueError(f"Changed validation image: {path.name}")
-            predicted, _, face_box, _ = infer(detector, model, image(path), device=device)
             head_box = row["box_xyxy"]
-            located = face_box and head_box and face_in_head(face_box, head_box)
             counts[expected]["total"] += 1
+            if expected != "unknown" and head_box:
+                localization["total"] += 1
+            try:
+                result, was_resized = predict_validation_image(pipeline, content, resize_oversize=args.resize_oversize)
+                resized += was_resized
+            except ImageInputError:
+                # Count upload-contract rejections separately; never convert them
+                # into a correct "unknown" verdict or silently drop examples.
+                reasons["input_rejected"] += 1
+                counts[expected]["rejected"] += 1
+                continue
+            predicted = labels[result["label"]]
+            face_box = result["face_box"]
+            located = bool(face_box and head_box and face_in_head(face_box, head_box))
+            if expected != "unknown" and head_box:
+                localization["correct"] += located
+                if located:
+                    classification["total"] += 1
+                    classification["correct"] += predicted == expected
+            reasons[result["reason"]] += 1
             counts[expected]["abstained"] += predicted == "unknown"
-            counts[expected]["correct"] += predicted == expected and (expected == "unknown" or bool(located))
+            counts[expected]["correct"] += predicted == expected and (expected == "unknown" or located)
     except (KeyError, OSError, RuntimeError, ValueError) as error:
         parser.error(str(error))
 
-    print(json.dumps({"split": "val", "weights_sha256": sha(weights), "counts": counts}, indent=2))
+    print(json.dumps({
+        "split": "val",
+        "input_profile": "oversized_jpeg_resized_to_1600" if args.resize_oversize else "original_upload",
+        "resized": resized,
+        "weights_sha256": pipeline.classifier_digest,
+        "localization": localization,
+        "classification_after_reverse_on_localized": classification,
+        "counts": counts,
+        "reasons": reasons,
+    }, indent=2))
 
 
 if __name__ == "__main__":

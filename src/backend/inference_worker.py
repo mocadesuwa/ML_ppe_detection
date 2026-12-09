@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from typing import BinaryIO, Callable
 
 from src.backend.application import DemoApplication
-from src.common import project_path
 from src.inference import goggles_yolo
 from src.inference.image_io import MAX_UPLOAD_BYTES
 
@@ -145,11 +144,7 @@ def main() -> int:
     parser.add_argument("--device", default="0", help="Inference device (default: GPU 0)")
     args = parser.parse_args()
     try:
-        yolo = goggles_yolo.GogglesYoloClassifier(
-            project_path(goggles_yolo.FACE_WEIGHTS),
-            project_path(goggles_yolo.CLASSIFIER_WEIGHTS),
-            args.device,
-        )
+        yolo = goggles_yolo.create_inference_pipeline(args.device)
         application = DemoApplication(yolo)
     except (ValueError, OSError, KeyError) as error:
         print(f"worker: cannot open YOLO weights: {error}", file=sys.stderr, flush=True)

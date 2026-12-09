@@ -26,7 +26,7 @@ npm start -- --device cpu --open-browser
 
 默认参数：
 
-- 使用项目 `weights/` 下的 `yolov8n-face.onnx` 和 `goggles-yolo11n-cls.pt`。
+- 使用项目 `weights/` 下的 `yolov8n-face.onnx`、`goggles-yolo11n-cls-reverse-v1.pt` 和 `goggles-reverse-type.pt`。
 - 普通模式默认 GPU 0，加 `--server-preview` 时默认 CPU。
 - 默认端口 `8765`；`--port 0` 自动分配。服务只监听 `127.0.0.1`。
 - `--device`、`--python` 可覆盖默认值。

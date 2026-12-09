@@ -191,12 +191,15 @@ def view(im,angle,tap):
     return frame,out
 
 
-def retry_frame(frame, network, classify, device):
+def retry_frame(frame, network, classify, device, *, on_crop=None):
     """Keep the original single-face path and retry only when no face was accepted."""
     tap = FaceOutputTap(network)
     faces = locate_faces(frame, tap)
     if len(faces) == 1:
-        decision = classify(crop_eye_region(frame, faces[0]))
+        patch = crop_eye_region(frame, faces[0])
+        if on_crop is not None:
+            on_crop(frame, faces[0], patch)
+        decision = classify(patch)
         return decision, device()
     if faces:
         return {"label": UNKNOWN, "reason": "multiple_faces"}, "cpu"
@@ -228,7 +231,10 @@ def retry_frame(frame, network, classify, device):
     if not box:
         return {"label": UNKNOWN, "reason": "no_reliable_face"}, "cpu"
 
-    decision = classify(crop_eye_region(frame, box))
+    patch = crop_eye_region(frame, box)
+    if on_crop is not None:
+        on_crop(frame, box, patch)
+    decision = classify(patch)
     if decision["label"] == UNKNOWN and picked and len(oriented) == 2:
         scores = []
         for _, (aligned, aligned_box) in sorted(oriented.items()):

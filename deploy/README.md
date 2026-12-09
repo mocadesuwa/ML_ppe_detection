@@ -10,7 +10,7 @@
 | `server/src/` | HTTP、上传限制、并发控制和 Python 子进程管理 |
 | `src/backend/` | 接收请求帧、校验模型 ID、调用推理并回传结果 |
 | `src/inference/` | `image_io.py` 解码，`goggles_yolo.py` 定位及分类，`yolo_labels.py` 解析类别 |
-| `weights/` | 两份正式推理权重，见安装说明 |
+| `weights/` | 三份正式推理权重，见安装说明 |
 
 一次请求经过浏览器、Node HTTP 服务和常驻 Python worker。解码、YOLO 定位和分类都在同一 worker 内完成。目录组织参考了 [InvokeAI 的应用、前端与后端分工](https://github.com/invoke-ai/InvokeAI/tree/main/invokeai) 和 [Ultralytics 的预测、训练及验证入口](https://github.com/ultralytics/ultralytics/tree/main/ultralytics/models/yolo/classify)。
 
@@ -18,7 +18,7 @@
 
 - Node.js 20 或更高版本（本机以 v24.16.0、npm 11.13.0 验证）。
 - 项目 Python 环境含 PyTorch、Ultralytics、OpenCV 和 Pillow。
-- 将两份已核对的 YOLO 权重放入项目 `weights/`，文件名和哈希见 [快速开始](../README.md#快速开始)。
+- 将三份已核对的 YOLO 权重放入项目 `weights/`，文件名和哈希见 [快速开始](../README.md#快速开始)。
 - `web/dist` 与 `server/dist/src` 是随源码提交的构建产物，直接运行不需要 npm 安装。只有修改 `web/src` 或 `server/src` 时才需要构建，命令见 [web/README](../web/README.md) 与 [server/README](../server/README.md)。
 
 ## 启动与停止
@@ -144,8 +144,8 @@ cd ML_ppe_detection
 python3 -m venv .venv
 .venv/bin/python -m pip install --no-cache-dir torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cpu
 .venv/bin/python -m pip install --no-cache-dir ultralytics==8.4.174
-# 按 README 将两份权重复制到 weights/ 并核对摘要
-sha256sum weights/yolov8n-face.onnx weights/goggles-yolo11n-cls.pt
+# 按 README 将三份权重复制到 weights/ 并核对摘要
+sha256sum weights/yolov8n-face.onnx weights/goggles-yolo11n-cls-reverse-v1.pt weights/goggles-reverse-type.pt
 node server/dist/src/main.js --server-preview --device cpu --port 8765
 ```
 

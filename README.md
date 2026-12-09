@@ -10,7 +10,7 @@
 
 ## 快速开始
 
-以下步骤适用于 **64 位 Windows**。首次安装需要联网下载程序和依赖，并准备两份推理权重。完成一次后，下次可直接跳到“启动识别”。
+以下步骤适用于 **64 位 Windows**。首次安装需要联网下载程序和依赖，并准备三份推理权重。完成一次后，下次可直接跳到“启动识别”。
 
 ### 1. 下载并解压项目
 
@@ -39,12 +39,13 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install ultralytics==8.4.174
 ```
 
-从已有部署的 `weights/` 目录或项目维护者处取得以下两份权重，放进本项目的 `weights/`。项目 ZIP 不包含权重。可用 `Get-FileHash weights/yolov8n-face.onnx, weights/goggles-yolo11n-cls.pt` 检查 SHA-256。
+从同一个生产发布包或项目维护者处取得三份权重，放进本项目的 weights/。项目 ZIP 不包含权重。发布包中的主分类权重在本机文件名需为 goggles-yolo11n-cls-reverse-v1.pt，避免覆盖旧对照。
 
-| 文件 | 用途 | SHA-256 |
+| 本机文件名 | 用途 | SHA-256 |
 | --- | --- | --- |
-| `yolov8n-face.onnx` | 定位人脸 | `fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046` |
-| `goggles-yolo11n-cls.pt` | 判断护目镜佩戴 | `bfe419da8b943a689a87a64d531e5daab2cc14e547b0b00626112ea400d68dc5` |
+| yolov8n-face.onnx | 定位人脸 | fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046 |
+| goggles-yolo11n-cls-reverse-v1.pt | 判断护目镜佩戴 | 2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645 |
+| goggles-reverse-type.pt | 普通眼镜反向排除 | 18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626 |
 
 ## 启动识别
 
@@ -66,7 +67,7 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 
 ## 识别范围
 
-防护镜正确覆盖双眼属于“佩戴”。普通眼镜、太阳镜或推到额头上的护目镜均属于“未佩戴”。双阶段 YOLO 在未定位到唯一人脸或分类分数低于 0.70 时返回无法判断。[双阶段实验对照](docs/reports/goggles_two_stage_benchmarks.md)
+防护镜正确覆盖双眼属于“佩戴”。普通眼镜、太阳镜或推到额头上的护目镜均属于“未佩戴”。未定位到唯一人脸时返回无法判断。找到可靠人脸后，分类低分时通常拒判；两种裁剪都给出足够强的普通眼镜证据时，可将“佩戴”或低分拒判改为“未佩戴”，不会反推为“佩戴”。[双阶段实验对照](docs/reports/goggles_two_stage_benchmarks.md)
 
 分类分数表示模型对两类的相对倾向。历史盲测的 10 张整图中判对 6 张，3 张佩戴图均未判对。课程演示之外，实验室安全检查仍需人工确认。[历史评估记录](docs/reports/goggles_two_stage_benchmarks.md)
 
@@ -76,14 +77,14 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 
 1. 从训练和验证原图中，选出能与人工头框匹配的单张人脸，向额头扩展裁剪并填充到 224 × 224 像素。
 2. 从预训练的 YOLO11n-cls 开始，先短跑 2 轮检查参数更新和权重重载，再正式训练 20 轮。YOLOv8n-face 定位器使用固定权重。
-3. 重载正式训练的最佳分类权重，与同一定位器组合，在整图上检查分类结果和拒判情况。网页使用的两份权重及校验值见[快速开始](#快速开始)。
+3. 重载正式训练的最佳分类权重，与同一定位器组合，在整图上检查分类结果和拒判情况。网页使用的三份权重及校验值见[快速开始](#快速开始)。
 
 ## 常见问题
 
 | 看到的情况 | 可以怎么做 |
 | --- | --- |
 | 启动时提示找不到路径或模块 | 确认所在文件夹能看到 `src` 和 `README.md`。若第 3 步的安装命令报错，从报错的那一行重新执行。 |
-| 启动时提示缺少 YOLO 权重 | 按第 3 步核对两份文件的路径和 SHA-256。 |
+| 启动时提示缺少 YOLO 权重 | 按第 3 步核对三份文件的路径和 SHA-256。 |
 | 浏览器没有自动打开 | 保持启动服务的 PowerShell 窗口运行，在浏览器地址栏输入 `http://127.0.0.1:8765`。若刚关闭过窗口，请先重新启动服务。 |
 | 图片选了却无法识别 | 试用一张静态 JPG 或 PNG。也支持 BMP 和 WebP；单张最多 8 MiB，宽高各至少 16 像素，总像素最多 1600 万。 |
 
@@ -103,7 +104,7 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 | `docs/reports/`、`deploy/` | 实验报告与服务部署说明。 |
 | `src/data/` | 原始数据导入、头像裁剪、复核、划分及冻结数据集导出。 |
 
-网页上传图片后，`server/src/http.ts` 把请求交给常驻的 `src/backend/inference_worker.py`。worker 调用 `src/inference/goggles_yolo.py`，依次完成人脸定位、眼周裁剪和佩戴分类。服务部署只需 Python 运行环境、推理模块、两份权重与已构建的网页和 Node 服务。训练及离线实验独立运行。
+网页上传图片后，`server/src/http.ts` 把请求交给常驻的 `src/backend/inference_worker.py`。worker 调用 `src/inference/goggles_yolo.py`，依次完成人脸定位、眼周裁剪和佩戴分类。服务部署只需 Python 运行环境、推理模块、三份权重与已构建的网页和 Node 服务。训练及离线实验独立运行。
 
 ## 项目文档
 

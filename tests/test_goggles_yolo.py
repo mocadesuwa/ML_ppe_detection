@@ -132,3 +132,42 @@ class GogglesCropParityTests(unittest.TestCase):
                 expected = yolo.crop_eye_region(frame, box)
                 self.assertEqual(expected.shape, (224, 224, 3))
                 np.testing.assert_array_equal(training_crop(frame, box, face=True), expected)
+
+
+class GogglesReverseTests(unittest.TestCase):
+    def test_evidence_requires_two_valid_scores(self):
+        from src.inference.goggles_reverse import has_reverse_evidence
+
+        self.assertTrue(has_reverse_evidence([0.70, 0.91]))
+        for scores in ([0.91], [0.91, 0.69], [0.91, float("nan")], [0.91, 1.01]):
+            with self.subTest(scores=scores):
+                self.assertFalse(has_reverse_evidence(scores))
+
+    def test_reverse_only_on_reliable_face_and_eligible_verdict(self):
+        from src.inference import goggles_reverse
+
+        owner = object.__new__(yolo.GogglesYoloClassifier)
+        owner.reverse_weights = Path("fake.pt")
+        owner.device = "cpu"
+        owner.face = Mock()
+        owner.classify = Mock()
+        frame = np.zeros((48, 48, 3), np.uint8)
+        hit = (4, 3, 39, 36)
+        for label, found, should_veto in (
+            (yolo.LABELS["wearing"], True, True),
+            (yolo.UNKNOWN, True, True),
+            (yolo.LABELS["not_wearing"], True, False),
+            (yolo.UNKNOWN, False, False),
+        ):
+            def retry(frame, network, classify, device, *, on_crop):
+                if found:
+                    on_crop(frame, hit, frame)
+                return {"label": label}, "cpu"
+
+            negative = {"label": yolo.LABELS["not_wearing"], "reason": "ordinary_eyewear_veto"}
+            with patch.object(rotation, "retry_frame", side_effect=retry), patch.object(
+                goggles_reverse, "apply_reverse", return_value=negative
+            ) as apply:
+                outcome, _ = owner._predict_frame(frame)
+                self.assertEqual(apply.call_count, int(should_veto))
+                self.assertEqual(outcome, negative if should_veto else {"label": label})
