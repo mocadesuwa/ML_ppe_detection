@@ -8,8 +8,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from src.data import check_dataset, check_head_crops, import_data, prepare_dataset, prepare_head_crops, review_dataset, source_review, split_head_crops
 from src.common import sha256
+from src.data import check_dataset, import_data, prepare_dataset, review_dataset, source_review
 
 
 class TaskCleanupTests(unittest.TestCase):
@@ -25,9 +25,6 @@ class TaskCleanupTests(unittest.TestCase):
             (review_dataset.main, ["review"], "--data"),
             (import_data.main, ["import"], "--archive"),
             (source_review.main, ["audit", "--raw", "source", "--output", "audit"], "--classes"),
-            (prepare_head_crops.main, ["heads"], "--manifest"),
-            (check_head_crops.main, ["head-check"], "--crops"),
-            (split_head_crops.main, ["head-split", "--crops", "heads", "--output", "split"], "--classes"),
         )
         for main, argv, required in cases:
             stderr = io.StringIO()

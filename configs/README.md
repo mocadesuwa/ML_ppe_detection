@@ -15,4 +15,4 @@ python -m scripts.predict photo.jpg --device cpu
 
 本机统一原图库位于 `dataset/raw/unified_originals/`，通过 `manifest.json` 和 `index.csv` 核对来源、原图和已有标注。冻结的 v5 及历史保留集移到 `dataset/processed/`，原图路径通过 NTFS 硬链接指向 `dataset/raw/` 的同一文件，YOLO 数据格式、样本划分和指纹继续有效。请按只读数据使用这些路径。旧目录的本机兼容入口供历史实验复核。仓库仅发布代码和汇总报告。[实验版本与结果](../docs/reports/goggles_two_stage_benchmarks.md)
 
-[head_crops.example.json](head_crops.example.json) 是通用头像数据工具的显式框格式示例。实际框、审核记录和划分清单保存在本机。[头像裁剪说明](../docs/head_crops.md)
+旧头像裁剪工具、运行命令和示例清单可在归档前的 Git 快照中查阅。[历史头像裁剪说明](https://github.com/mocadesuwa/ML_ppe_detection/blob/eab5ffec7698e0787bd73c6659fd2d439771e8b3/docs/head_crops.md)
