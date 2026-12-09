@@ -334,7 +334,7 @@
             <h2>护目镜识别流程</h2>
             <p class="model-name">YOLOv8n-face → YOLO11n-cls</p>
             <p class="decision-card__body">
-              从单人原图定位人脸，再裁剪额头和眼周判断佩戴。
+              先定位人脸（漏检时尝试补检），再用眼周裁片判断佩戴，并对符合条件的结果做普通眼镜反向排除。
             </p>
             <dl class="recipe">
               <div>
@@ -347,11 +347,11 @@
               </div>
               <div>
                 <dt>分类门槛</dt>
-                <dd>最高分类分数至少为 0.70</dd>
+                <dd>主分类器：最高分类分数至少为 0.70 才给出佩戴或未佩戴的初判</dd>
               </div>
               <div>
                 <dt>无法判断</dt>
-                <dd>无唯一人脸或分类分数不足</dd>
+                <dd>没有唯一可靠人脸，或分类与反向排除的证据都不足</dd>
               </div>
             </dl>
           </aside>
@@ -361,7 +361,7 @@
           <div class="section-heading">
             <div>
               <h2>双阶段 YOLO 整图对照</h2>
-              <p class="section-heading__note">同一批开发图比较定位、最终判断与拒判。</p>
+              <p class="section-heading__note">同一批开发图上的历史对照，比较定位、最终判断与拒判。</p>
             </div>
             <span id="comparison-counts" class="small-tag">—</span>
           </div>
@@ -382,24 +382,24 @@
             </table>
           </div>
           <p class="muted">
-            旋转补检提升了开发图判对数，但在缩小图压力测试中多给出一次错误判断。新增眼周补检未改善开发结果，合成深低头佩戴图仍无法判断。两种补检当前仅用于离线实验。
+            下表保留历史对照，不是当前发布版的成绩。正式推理使用旋转补检，并在分类后进行普通眼镜反向排除；独立眼周补检仍是离线实验。历史旋转方案在缩小图压力测试中曾多给出一次错误判断。
           </p>
         </section>
 
         <section id="data-details" class="support-panel" aria-labelledby="data-toggle" hidden>
           <div class="stat-row" aria-label="双阶段 YOLO 数据概览">
             <article class="stat">
-              <span>发布版分类裁剪</span>
+              <span>历史基线分类裁剪</span>
               <strong id="data-count">—</strong>
               <p id="split-counts">正在读取划分</p>
             </article>
             <article class="stat">
-              <span>当前版开发整图判对</span>
+              <span>历史基线开发整图判对</span>
               <strong id="development-correct">—</strong>
               <p id="development-wearing">—</p>
             </article>
             <article class="stat">
-              <span>当前版历史盲测符合预期</span>
+              <span>历史基线盲测符合预期</span>
               <strong id="test-correct">—</strong>
               <p id="test-wearing">—</p>
             </article>
@@ -423,7 +423,7 @@
             </div>
             <div>
               <svg class="icon rule-icon rule-icon--scope" aria-hidden="true"><use href="#i-info"/></svg>
-              <p><strong>无法判断</strong>无人脸、多脸或最高分类分数低于 0.70</p>
+              <p><strong>无法判断</strong>未定位到唯一可靠人脸，或分类分数不足且没有足够的普通眼镜排除证据</p>
             </div>
           </section>
         </section>

@@ -54,7 +54,7 @@ Local goggles demo: http://127.0.0.1:8765
 
 首次请求需要加载模型，可能等待数秒到十几秒；之后同一进程复用模型。服务不写入上传图片，也不保存识别结果。
 
-双阶段 YOLO 使用单人整图。YOLOv8n-face 使用 CPU 查找人脸，找到唯一人脸才裁剪额头和眼周，交给 YOLO11n-cls。第二阶段沿用 `--device`，最高类别分数低于 0.70 时返回无法判断。返回的分类分数未经概率校准。该模式适用于实验演示，历史 7 张开发集佩戴图中判对 4 张。
+双阶段 YOLO 使用单人整图。YOLOv8n-face 在 CPU 上定位；常规定位没找到脸时可做旋转等补检。确认唯一可靠的人脸后，裁剪眼周交给使用 `--device` 的 YOLO11n-cls。最高分低于 0.70 时，主分类器初判为无法判断。对初判佩戴或低分拒判，普通眼镜反向排除可在两个裁剪均给出足够证据时改判未佩戴；不会将结果升为佩戴。辅助排除运行在 CPU，分类分数未经概率校准。历史结果仅供实验对照，不代表发布版准确率。
 
 ## 本机接口
 
@@ -92,7 +92,7 @@ server {
         proxy_set_header Origin http://127.0.0.1:8765;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
-        proxy_request_buffering off;
+        proxy_request_buffering on;
     }
 }
 ```
@@ -100,7 +100,7 @@ server {
 - `Host` 必须改写成服务实际监听的地址；照搬外部域名会被服务以 403 拒绝。
 - `Origin` 改成 `http://` 加改写后的 Host；不发送正文的 GET 请求没有这个头，也不受影响。
 - `client_max_body_size` 与服务 8 MiB 上限一致，过大不会放宽接口限制。
-- 保持 `proxy_request_buffering on`（默认）。关闭后 nginx 以分块传输转发，服务返回 400。
+- 保持 `proxy_request_buffering on`（默认）。上游识别接口要求已知的 `Content-Length`；如果收到带 `Transfer-Encoding` 的请求，会返回 400。
 - 对外入口应加认证或来源限制，不要把识别接口直接公开。上传图片只在服务内存中处理，不落盘。
 - 以上 nginx 配置是部署写法，本轮未在真实 nginx 或云主机运行；本机用等价转发验证了同一套 Host/Origin 约定，结果见 [语言分层方案](../docs/language_architecture_plan.md#阶段-3-验收记录)。
 

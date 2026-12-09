@@ -14,7 +14,7 @@
   "classifier_runs": [
     {
       "id": "original",
-      "title": "原版 · 当前发布",
+      "title": "原版 · 历史基线",
       "training_crops": 90,
       "history": [
         {
@@ -401,7 +401,7 @@
     "variants": [
       {
         "id": "original",
-        "title": "原版 · 当前发布",
+        "title": "原版 · 历史基线",
         "located": 24,
         "wearing_correct": 4,
         "not_wearing_correct": 17,
