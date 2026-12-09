@@ -12,6 +12,7 @@ import numpy as np
 from PIL import Image
 
 from src.inference import goggles_yolo as yolo
+from src.inference import goggles_rotation as rotation
 
 
 class GogglesYoloTests(unittest.TestCase):
@@ -107,3 +108,26 @@ class GogglesYoloTests(unittest.TestCase):
         self.model.face_weights.write_bytes(b"modified")
         with self.assertRaisesRegex(RuntimeError, "face weights changed"):
             self.model.predict(self.image)
+
+
+class GogglesRotationFastPathTests(unittest.TestCase):
+    def test_diagnostics_free_retry_runs_only_soft_focus(self):
+        image = np.zeros((100, 100, 3), np.uint8)
+        proposal = (25, 25, 75, 75)
+        tap = SimpleNamespace(raw=np.zeros((1, 5, 8400), np.float32))
+        # All returned boxes are ROI-local. Diagnostic views may disagree with
+        # the soft-focus result and must not affect the online choice.
+        chosen = (20, 20, 65, 65)
+        with patch.object(rotation, "locate_faces",
+                          side_effect=[[], [(8, 8, 44, 44)], [chosen]]) as detect:
+            diagnostic = rotation.trial(image, [(proposal, .3)], tap)
+            self.assertEqual(detect.call_count, 3)
+        with patch.object(rotation, "locate_faces", return_value=[chosen]) as detect:
+            fast = rotation.trial(image, [(proposal, .3)], tap, diagnostics=False)
+            self.assertEqual(detect.call_count, 1)
+        self.assertEqual(rotation.choose(diagnostic, "soft_focus"),
+                         rotation.choose(fast, "soft_focus"))
+        self.assertEqual(rotation.soft_conflict({"trials": diagnostic}),
+                         rotation.soft_conflict({"trials": fast}))
+        self.assertNotIn("zoom", fast[0])
+        self.assertNotIn("eye_bridge", fast[0])

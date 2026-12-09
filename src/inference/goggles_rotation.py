@@ -72,7 +72,7 @@ def focus(roi,b):
  return np.uint8(np.clip(strong*(1-weight)+blurred*weight,0,255))
 
 
-def trial(im,candidates,tap):
+def trial(im,candidates,tap,*,diagnostics=True):
  rows=[]
  h,w=im.shape[:2]
  for b,p in candidates:
@@ -82,7 +82,10 @@ def trial(im,candidates,tap):
    q=locate_faces(frame,tap)
    scores.append(float(tap.raw[0,4].max()));return [(l+X,t+Y,rr+X,bb+Y) for l,t,rr,bb in q]
   scores=[]
-  rows.append(dict(proposal=b,proposal_score=p,zoom=u(roi),eye_bridge=u(enhancement(roi,local)),soft_focus=u(focus(roi,local)),retry_peak_order_zoom_eye_focus=scores))
+  if diagnostics:
+   rows.append(dict(proposal=b,proposal_score=p,zoom=u(roi),eye_bridge=u(enhancement(roi,local)),soft_focus=u(focus(roi,local)),retry_peak_order_zoom_eye_focus=scores))
+  else:
+   rows.append(dict(proposal=b,soft_focus=u(focus(roi,local))))
  return rows
 
 
@@ -213,7 +216,7 @@ def retry_frame(frame, network, classify, device):
             # image is a retry view, not authority to ignore multiple people.
             return {"label": UNKNOWN, "reason": "no_reliable_face"}, "cpu"
     h, w = frame.shape[:2]
-    rows = trial(frame, proposals(frame, tap.raw), tap)
+    rows = trial(frame, proposals(frame, tap.raw), tap, diagnostics=False)
     box = choose(rows, "soft_focus")
     picked = None
     oriented = {}
