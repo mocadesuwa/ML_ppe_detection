@@ -19,7 +19,7 @@ npm run watch   # 修改源码时持续编译
 ## 页面组成
 
 - `dist/index.html`：桌面首屏并列显示上传画布和结果。文件预览下方显示识别说明和启动按钮，结果区并排显示两类分数。训练曲线、实验对照和数据规则从下方工具条展开。
-- `dist/style.css`：沿用 Penpot Hub / ApeWTF 的《Dashboard UI Starter Kit》深色画布、细描边与薄荷色重点，以点阵区区分可拖入文件的画布，以琥珀色显示未佩戴或证据不足，以粉色显示错误。窄屏改用单列，并保留键盘焦点及减少动态效果支持。图标由页内 SVG 提供。
+- `dist/style.css`：在 Penpot Hub / ApeWTF 的《Dashboard UI Starter Kit》近黑画板、细描边与薄荷重点上，改用分层表面、克制的圆角和系统字号层级，版面按“上传和结果优先，资料折叠”分组；版式与字号参考 Apple HIG 的 Layout / Typography 原则，不复制其界面、商标或素材。点阵区区分可拖入文件的画布，琥珀色显示未佩戴或证据不足，粉色显示错误，模糊只用于顶栏。窄屏改用单列，并保留键盘焦点及减少动态效果支持。图标由页内 SVG 提供。
 - `src/app.ts` → `dist/app.js`：拖放/选择预览、结果缩略图、异步推理、重连、错误处理与 JSON 下载。页面直接调用双阶段 YOLO。回环地址显示本机文案，经代理访问时提示图片在服务器内存中处理。
 - `src/training.ts` → `dist/training.js`、`dist/training-summary.json`：三组 YOLO11n-cls 训练曲线、整图定位与判定对照、发布版权重的训练裁剪和历史盲测汇总。整图对照也收录尚未发布的旋转与眼周补检。[实验记录](../docs/goggles_two_stage_benchmarks.md)
 - `dist/favicon.svg`：与页首一致的护目镜标记；在 `server/src/http.ts` 的静态资源表中登记。
