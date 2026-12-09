@@ -12,7 +12,7 @@
 | `src/inference/` | `image_io.py` 解码，`goggles_yolo.py` 定位及分类，`yolo_labels.py` 解析类别 |
 | `weights/` | 两份正式推理权重，见安装说明 |
 
-一次请求经过浏览器、Node HTTP 服务和常驻 Python worker。解码、YOLO 定位和分类都在同一 worker 内完成。训练与评估另由 `scripts/` 和 `src/training/` 的离线入口调用。目录组织参考了 [InvokeAI 的应用、前端与后端分工](https://github.com/invoke-ai/InvokeAI/tree/main/invokeai) 和 [Ultralytics 的预测、训练及验证入口](https://github.com/ultralytics/ultralytics/tree/main/ultralytics/models/yolo/classify)。
+一次请求经过浏览器、Node HTTP 服务和常驻 Python worker。解码、YOLO 定位和分类都在同一 worker 内完成。双阶段训练与评估使用独立的[离线入口](../scripts/ppe_two_stage_yolo.py)。目录组织参考了 [InvokeAI 的应用、前端与后端分工](https://github.com/invoke-ai/InvokeAI/tree/main/invokeai) 和 [Ultralytics 的预测、训练及验证入口](https://github.com/ultralytics/ultralytics/tree/main/ultralytics/models/yolo/classify)。
 
 ## 前置条件
 

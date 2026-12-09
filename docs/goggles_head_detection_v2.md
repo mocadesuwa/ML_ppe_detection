@@ -1,5 +1,7 @@
 # 单人整图 YOLO 第二轮
 
+> 历史记录。文中的目录与命令对应[旧版本源码](https://github.com/mocadesuwa/ML_ppe_detection/tree/f4df72b)。当前双阶段 YOLO 的运行方式见[项目首页](../README.md)。
+
 ## 第一轮错误
 
 | 错误 | 已有证据 |

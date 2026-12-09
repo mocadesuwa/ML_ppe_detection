@@ -1,5 +1,7 @@
 # 单人整图护目镜检测基线
 
+> 历史记录。文中的目录与命令对应[旧版本源码](https://github.com/mocadesuwa/ML_ppe_detection/tree/f4df72b)。当前双阶段 YOLO 的运行方式见[项目首页](../README.md)。
+
 本文记录第一轮基线。当前命令的同类重复框处理和新样本对照见[第二轮报告](goggles_head_detection_v2.md)。
 
 ## 原图标注核查

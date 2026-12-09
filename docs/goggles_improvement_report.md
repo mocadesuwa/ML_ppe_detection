@@ -1,6 +1,6 @@
-# 模型实验结果
+# 历史头像基线实验结果
 
-网页默认使用 `v2_control`。模型为 MobileNetV3 Small，输入为等比例填充到 224×224 的单人头像。v3 数据共 272 张，按来源组划分为训练 201 张、验证 47 张、新测试 24 张。前一版本的 29 张测试头像单独封存。[来源与划分](data_sources/README.md)
+当时的头像识别网页默认使用 `v2_control`。模型为 MobileNetV3 Small，输入为等比例填充到 224×224 的单人头像。v3 数据共 272 张，按来源组划分为训练 201 张、验证 47 张、新测试 24 张。前一版本的 29 张测试头像单独封存。[来源与划分](data_sources/README.md)
 
 ## 为什么选择 control
 
@@ -19,4 +19,4 @@
 
 ## 核查与复现
 
-原图、训练权重和完整运行记录保存在本地。已有对应数据和初始权重时，从[配置说明](../configs/README.md)运行数据核查与训练计划预检；只在新实验配置与匹配预检就绪后显式使用 `--start`。训练参数及选择规则见[训练前协议](goggles_improvement_protocol.json)。已发布模型 ZIP 的 SHA256 为 `6dc8b0376e0bed242c1ed9a2d208f53b66c5c0b4cb46b98a5dedfc4c6caa3265`。[下载与使用](../README.md)
+原图、训练权重和完整运行记录保存在本地。复核本次实验可查阅[历史训练配置](https://github.com/mocadesuwa/ML_ppe_detection/tree/f4df72b/configs)和[训练前协议](goggles_improvement_protocol.json)。当时发布的模型 ZIP 的 SHA256 为 `6dc8b0376e0bed242c1ed9a2d208f53b66c5c0b4cb46b98a5dedfc4c6caa3265`。

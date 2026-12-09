@@ -68,21 +68,15 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 
 防护镜正确覆盖双眼属于“佩戴”。普通眼镜、太阳镜或推到额头上的护目镜均属于“未佩戴”。双阶段 YOLO 在未定位到唯一人脸或分类分数低于 0.70 时返回无法判断。[双阶段实验对照](docs/goggles_two_stage_benchmarks.md)
 
-头像基线在 24 张保留头像中判对 19 张，6 张佩戴头像中判对 3 张。分类分数表示模型对两类的相对倾向。课程演示之外，实验室安全检查仍需人工确认。[头像基线实验结果](docs/goggles_improvement_report.md)
-
-可在本机用独立命令查看护目镜框与双眼的相对位置及拒判原因。[离线位置对照](docs/goggles_position_demo.md)
-
-单人整图的 YOLO11n 离线实验同时输出头部位置和佩戴状态。[第一轮基线](docs/goggles_head_detection.md) · [第二轮复盘、运行命令与对照](docs/goggles_head_detection_v2.md)
+分类分数表示模型对两类的相对倾向。历史盲测的 10 张整图中判对 6 张，3 张佩戴图均未判对。课程演示之外，实验室安全检查仍需人工确认。[历史评估记录](docs/goggles_two_stage_benchmarks.md)
 
 ## 模型是怎样训练的
 
 双阶段 YOLO 复用 YOLOv8n-face 定位，第二阶段训练 YOLO11n-cls 判定佩戴。网页资料列出真实训练曲线和整图实验结果。[双阶段训练入口](scripts/ppe_two_stage_yolo.py) · [版本对照](docs/goggles_two_stage_benchmarks.md)
 
-头像基线 `goggles_v2_control` 由 `train_classification.py` 中的 `start()` 函数训练，负责加载预训练模型、更新参数、逐轮验证和保存权重。[查看训练代码](src/training/train_classification.py) · [查看头像基线配置](configs/goggles_classification_v2_control.yaml)
-
-1. **准备头像。** 将已复核的单人头像按来源分组划分，201 张用于训练，47 张用于验证，另留 24 张用于最后测试。读取头像时，预处理代码保留宽高比，将图片填充到 224 × 224 像素，再做归一化。[数据集导出代码](src/data/classification_data.py) · [图像预处理代码](src/model/preprocessing.py)
-2. **学习佩戴状态。** 训练程序加载预训练的 MobileNetV3 Small，固定负责提取图像特征的部分，只更新区分“佩戴”和“未佩戴”的分类头。训练时按类别频次给损失加权，让数量较少的佩戴样本获得更高权重。[训练预检](src/training/preflight_classification.py) · [训练实现](src/training/train_classification.py)
-3. **选出头像基线权重。** 每轮训练后，在验证集上分别计算两类的 F1 并取平均值（macro-F1）。本次第 3 轮取得最佳值 0.8494，对应权重保存为 `results/classification/goggles_v2_control/best.pt`。训练结束后，程序重新加载该文件核对预测结果，并将最佳轮次、指标和权重哈希写入同目录的 `experiment.json`。[实验对照与选模结果](docs/goggles_improvement_report.md)
+1. 从训练和验证原图中，选出能与人工头框匹配的单张人脸，向额头扩展裁剪并填充到 224 × 224 像素。
+2. 从预训练的 YOLO11n-cls 开始，先短跑 2 轮检查参数更新和权重重载，再正式训练 20 轮。YOLOv8n-face 定位器使用固定权重。
+3. 重载正式训练的最佳分类权重，与同一定位器组合，在整图上检查分类结果和拒判情况。网页使用的两份权重及校验值见[快速开始](#快速开始)。
 
 ## 常见问题
 
@@ -99,22 +93,19 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 | --- | --- |
 | `web/` | 浏览器端的上传、结果展示和实验图表。`src/` 为 TypeScript 源码，`npm run build` 生成 `dist/` 中的脚本；HTML、CSS 直接编辑。 |
 | `server/` | Node.js + TypeScript 网页服务、Python stdio worker 客户端和测试；构建产物可直接运行。 |
-| `src/backend/` | 常驻 Python 推理进程接收 Node 转发的图片，调用双阶段 YOLO并返回结果。 |
-| `src/inference/` | 正式推理管线、图片解码和 YOLO 类别解析，以及独立的离线预测入口。 |
-| `src/model/` | 分类器初始化、检查点加载、图像预处理，以及历史头像分类实验使用的推理函数。 |
-| `src/training/` | 训练预检、训练计划、参数更新、验证与离线评估。 |
+| `src/backend/` | 常驻 Python 推理进程接收 Node 转发的图片，调用双阶段 YOLO 并返回结果。 |
+| `src/inference/` | 图片解码、人脸定位、眼周裁剪与护目镜分类。 |
+| `scripts/ppe_two_stage_yolo.py` | 准备配对裁剪、训练第二阶段分类器并复核整图结果。 |
 | `src/data/` | 原始数据导入、头像裁剪、复核、划分及冻结数据集导出。 |
 
 网页上传图片后，`server/src/http.ts` 把请求交给常驻的 `src/backend/inference_worker.py`。worker 调用 `src/inference/goggles_yolo.py`，依次完成人脸定位、眼周裁剪和佩戴分类。服务部署只需 Python 运行环境、推理模块、两份权重与已构建的网页和 Node 服务。训练及离线实验独立运行。
-
-旧脚本中的顶层 Python 命令和导入需加上对应的子包名。例如，头像裁剪用 `src.data.prepare_head_crops`，分类预测用 `src.inference.predict_classification`，评估用 `src.training.evaluate_classification`，模型加载用 `src.model.classification_model`。命令参数沿用原格式。
 
 ## 项目文档
 
 - [Ubuntu 服务器私有预览](docs/local_demo.md#ubuntu-server-2404-云端试部署) — 在自己的电脑通过 SSH 隧道使用云端 CPU 识别。
 - [网页服务部署与接口](docs/local_demo.md) — 构建产物、启动停止、回环访问、反向代理的 Host/Origin 与外部入口提示。
 - [Node 服务实现](server/README.md) — Node 服务、Python worker 协议、构建与测试。
-- [训练配置](configs/README.md) · [数据来源与划分](docs/data_sources/README.md) — 训练参数、数据发布方和样本数量。
+- [双阶段训练入口与数据格式](configs/README.md) · [数据来源与划分](docs/data_sources/README.md) — 训练入口、数据发布方和样本数量。
 - [版本记录](CHANGELOG.md) — 各版本的主要变化。
 
 ## 许可证与数据使用

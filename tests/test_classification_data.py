@@ -11,8 +11,6 @@ from src.data.classification_data import export_dataset, inspect_dataset
 from src.common import write_json
 from src.data.prepare_head_crops import build_plan, prepare
 from src.data.split_head_crops import build_split
-from src.training.preflight_classification import run as run_preflight, validate_runtime_plan
-from src.training.train_classification import training_plan, start as start_training
 
 
 class ClassificationDataTests(unittest.TestCase):
@@ -133,85 +131,6 @@ class ClassificationDataTests(unittest.TestCase):
         self.change(self.review_file, lambda review: review.update(source_domains=domains, require_training_domain_coverage=True))
         with self.assertRaisesRegex(ValueError, "every class in training"):
             self.export()
-
-    def runtime_config(self):
-        import yaml
-        from src.common import sha256
-        manifest = self.export()
-        weights = self.root / "fixture_weights.pth"
-        weights.write_bytes(b"not a model; validation-only fixture")
-        plan = {"task": "classification", "model": "mobilenet_v3_small", "data": str(self.output),
-                "dataset_fingerprint": manifest["dataset_fingerprint"], "classes": ["class_0", "class_1"],
-                "weights": str(weights), "weights_sha256": sha256(weights), "device": "cpu",
-                "imgsz": 224, "batch": 2, "seed": 42, "freeze_backbone": True}
-        path = self.root / "runtime.yaml"
-        path.write_text(yaml.safe_dump(plan), encoding="utf-8")
-        return path, plan
-
-    def test_runtime_gate_checks_data_and_weight_hash_before_model_loading(self):
-        import yaml
-        path, plan = self.runtime_config()
-        validated, checked = validate_runtime_plan(path)
-        self.assertEqual(checked["image_count"], 12)
-        Path(validated["weights"]).write_bytes(b"changed")
-        with self.assertRaisesRegex(ValueError, "weights changed"):
-            validate_runtime_plan(path)
-        plan["dataset_fingerprint"] = "wrong"
-        path.write_text(yaml.safe_dump(plan), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "fingerprint"):
-            validate_runtime_plan(path)
-
-    def test_runtime_output_is_outside_data_and_cannot_overwrite(self):
-        path, _ = self.runtime_config()
-        with self.assertRaisesRegex(ValueError, "outside frozen data"):
-            run_preflight(path, self.output / "evidence")
-        with self.assertRaises(FileExistsError):
-            run_preflight(path, self.output)
-
-    def test_training_requires_matching_preflight_before_creating_a_run(self):
-        import yaml
-        path, plan = self.runtime_config()
-        plan.update(epochs=30, patience=8, lr=.0003, weight_decay=.0001, optimizer="AdamW", workers=0,
-                    class_weighting="inverse_train_frequency", name="fixture_run",
-                    project=str(self.root / "training"), preflight=str(self.root / "missing_preflight.json"))
-        path.write_text(yaml.safe_dump(plan), encoding="utf-8")
-        validated, checked = training_plan(path)
-        with self.assertRaises(FileNotFoundError):
-            start_training(path, validated, checked)
-        self.assertFalse((self.root / "training").exists())
-        plan["lr"] = float("nan")
-        path.write_text(yaml.safe_dump(plan), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "Invalid lr"):
-            training_plan(path)
-
-    def test_uniform_class_weights_and_source_sampling_are_explicit(self):
-        import yaml
-        path, plan = self.runtime_config()
-        plan.update(epochs=30, patience=8, lr=.0003, weight_decay=.0001, optimizer="AdamW", workers=0,
-                    class_weighting="none", sampling="source_group_balanced", name="fixture_run",
-                    project=str(self.root / "training"), preflight=str(self.root / "preflight.json"))
-        path.write_text(yaml.safe_dump(plan), encoding="utf-8")
-        validated, _ = training_plan(path)
-        self.assertEqual(validated["class_weights"], [1.0, 1.0])
-        self.assertEqual(validated["sampling"], "source_group_balanced")
-        for field, value in (("sampling", "unknown"), ("class_weighting", "from_test")):
-            changed = dict(plan, **{field: value})
-            path.write_text(yaml.safe_dump(changed), encoding="utf-8")
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                training_plan(path)
-
-    def test_joint_sampler_requires_unweighted_loss(self):
-        import yaml
-        path, plan = self.runtime_config()
-        plan.update(epochs=30, patience=8, lr=.0003, weight_decay=.0001, optimizer="AdamW", workers=0,
-                    class_weighting="none", sampling="class_source_group_balanced", name="fixture_joint",
-                    project=str(self.root / "training"), preflight=str(self.root / "preflight.json"))
-        path.write_text(yaml.safe_dump(plan), encoding="utf-8")
-        self.assertEqual(training_plan(path)[0]["sampling"], "class_source_group_balanced")
-        plan["class_weighting"] = "inverse_train_frequency"
-        path.write_text(yaml.safe_dump(plan), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "double balancing"):
-            training_plan(path)
 
 
 if __name__ == "__main__":
