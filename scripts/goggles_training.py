@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from ultralytics import YOLO
 
-from src.inference.goggles_yolo import eye_region_patch, square_pad_resize
+from src.inference.goggles_geometry import eye_region_patch, square_pad_resize
 
 CLASSES = ("wearing", "not_wearing")
 

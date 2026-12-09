@@ -16,7 +16,46 @@ export interface ModelsMetadata {
 }
 
 export interface PredictionResult {
+  label: "wearing_goggles" | "not_wearing_goggles" | "unable_to_determine";
+  reason?: string;
+  probabilities?: { wearing_goggles: number; not_wearing_goggles: number };
+  image_size: { width: number; height: number };
+  elapsed_ms: number;
+  device: string;
   [key: string]: unknown;
+}
+
+export function isPredictionResult(value: unknown): value is PredictionResult {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const result = value as Record<string, unknown>;
+  const { label, image_size: size, probabilities, elapsed_ms: elapsed, device, reason } = result;
+  if (label !== "wearing_goggles" && label !== "not_wearing_goggles" && label !== "unable_to_determine") {
+    return false;
+  }
+  if (!size || typeof size !== "object" || Array.isArray(size)) {
+    return false;
+  }
+  const { width, height } = size as Record<string, unknown>;
+  const positiveInt = (n: unknown): boolean => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+  if (!positiveInt(width) || !positiveInt(height)
+      || typeof elapsed !== "number" || !Number.isFinite(elapsed) || elapsed < 0
+      || typeof device !== "string" || device.length === 0
+      || (reason !== undefined && typeof reason !== "string")) {
+    return false;
+  }
+  if (probabilities === undefined) {
+    return true;
+  }
+  if (!probabilities || typeof probabilities !== "object" || Array.isArray(probabilities)) {
+    return false;
+  }
+  const scores = probabilities as Record<string, unknown>;
+  return ["wearing_goggles", "not_wearing_goggles"].every((key) => {
+    const score = scores[key];
+    return typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1;
+  });
 }
 
 export interface ReadyMessage {

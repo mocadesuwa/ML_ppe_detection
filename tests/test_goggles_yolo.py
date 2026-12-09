@@ -156,6 +156,26 @@ class GogglesRotationFastPathTests(unittest.TestCase):
         self.assertFalse(rotation.soft_conflict({"trials": rows}))
 
 
+    def test_rotation_consensus_rejects_multiple_faces_or_disagreeing_views(self):
+        left = (10, 10, 30, 30)
+        right = (60, 60, 80, 80)
+        first = {"faces": [left], "mapped": left, "center": (20, 20), "score": .8}
+        second = {"faces": [right], "mapped": right, "center": (70, 70), "score": .9}
+        self.assertEqual(rotation.consensus([first, second], 100, 100),
+                         (None, "rotated_centers_disagree"))
+        self.assertEqual(rotation.consensus([first, {"faces": [left, right]}], 100, 100),
+                         (None, "multiple_rotated_faces"))
+        self.assertEqual(rotation.consensus([first], 100, 100), (first, "rotated_face"))
+
+    def test_rotation_view_maps_box_back_to_original_frame(self):
+        frame = np.zeros((100, 100, 3), np.uint8)
+        with patch.object(rotation, "locate_faces", return_value=[(20, 10, 40, 30)]):
+            _, candidates = rotation.view(frame, 90, Mock())
+        self.assertEqual(len(candidates), 1)
+        np.testing.assert_allclose(candidates[0]["mapped"], (70, 20, 90, 40), atol=1, rtol=0)
+        np.testing.assert_allclose(candidates[0]["center"], (80, 30), atol=1e-4, rtol=0)
+
+
 class GogglesCropParityTests(unittest.TestCase):
     def test_training_and_inference_use_identical_face_crop_pixels(self):
         frame = np.random.default_rng(21).integers(0, 256, (307, 499, 3), dtype=np.uint8)

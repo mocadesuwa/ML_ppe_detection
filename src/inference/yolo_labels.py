@@ -1,6 +1,12 @@
 """Normalize YOLO class IDs and names for prediction."""
 import re
 
+WEARING = "wearing_goggles"
+NOT_WEARING = "not_wearing_goggles"
+UNKNOWN = "unable_to_determine"
+LABELS = {"wearing": WEARING, "not_wearing": NOT_WEARING}
+CLASSIFIER_CONFIDENCE = 0.70
+
 
 def class_names(names: object) -> dict[int, str]:
     message = "Model class names must have distinct non-empty names and contiguous integer IDs"

@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { ApplicationError } from "../src/application";
 import { InferenceWorker } from "../src/inference-worker";
+import { isPredictionResult } from "../src/protocol";
 
 const FAKE_WORKER = String.raw`
 function frame(value) {
@@ -48,7 +49,10 @@ process.stdin.on("data", (chunk) => {
     setTimeout(() => {
       process.stdout.write(frame({
         type: "result", id: header.id, status: 200,
-        body: { model_id: header.model, body: text }
+        body: text === "MISSINGLABEL" ? { image_size: { width: 40, height: 50 } } : {
+          model_id: header.model, body: text, label: "wearing_goggles",
+          image_size: { width: 40, height: 50 }, elapsed_ms: 1, device: "cpu"
+        }
       }));
     }, delay);
   }
@@ -91,9 +95,15 @@ test("reads the handshake and correlates out-of-order results", async () => {
       worker.predict("fast-model", Buffer.from("0")),
       worker.predict("middle-model", Buffer.from("10")),
     ]);
-    assert.deepEqual(slow, { model_id: "slow-model", body: "30" });
-    assert.deepEqual(fast, { model_id: "fast-model", body: "0" });
-    assert.deepEqual(middle, { model_id: "middle-model", body: "10" });
+    assert.equal(slow.model_id, "slow-model");
+    assert.equal(slow.body, "30");
+    assert.equal(slow.label, "wearing_goggles");
+    assert.equal(fast.model_id, "fast-model");
+    assert.equal(fast.body, "0");
+    assert.equal(fast.label, "wearing_goggles");
+    assert.equal(middle.model_id, "middle-model");
+    assert.equal(middle.body, "10");
+    assert.equal(middle.label, "wearing_goggles");
     assert.ok(logs.some((line) => line.includes("fake worker ready")));
   } finally {
     await worker.close();
@@ -111,7 +121,9 @@ test("maps worker errors and survives one bad request", async () => {
         && error.message === "fixture error",
     );
     const result = await worker.predict("yolo_two_stage", Buffer.from("ok"));
-    assert.deepEqual(result, { model_id: "yolo_two_stage", body: "ok" });
+    assert.equal(result.model_id, "yolo_two_stage");
+    assert.equal(result.body, "ok");
+    assert.equal(result.label, "wearing_goggles");
   } finally {
     await worker.close();
     remove(directory);
@@ -173,5 +185,32 @@ test("rejects the handshake when the child exits before becoming ready", async (
     await worker.close();
   } finally {
     remove(directory);
+  }
+});
+
+test("rejects a successful worker response with a missing verdict", async () => {
+  const { worker, directory } = createWorker();
+  try {
+    await worker.ready();
+    await assert.rejects(worker.predict("yolo_two_stage", Buffer.from("MISSINGLABEL")), /无效的结果/);
+  } finally {
+    await worker.close();
+    remove(directory);
+  }
+});
+
+test("validates all three verdicts and rejects malformed prediction fields", () => {
+  const sample = { label: "unable_to_determine", image_size: { width: 1, height: 2 },
+    elapsed_ms: 0, device: "cpu" };
+  for (const label of ["wearing_goggles", "not_wearing_goggles", "unable_to_determine"]) {
+    assert.equal(isPredictionResult({ ...sample, label }), true);
+  }
+  assert.equal(isPredictionResult({ ...sample, probabilities: { wearing_goggles: .6, not_wearing_goggles: .4 } }), true);
+  for (const override of [
+    { label: "unexpected" }, { label: undefined }, { image_size: { width: 0, height: 2 } },
+    { elapsed_ms: NaN }, { device: "" }, { reason: 7 },
+    { probabilities: { wearing_goggles: .6 } }, { probabilities: { wearing_goggles: 2, not_wearing_goggles: 0 } },
+  ]) {
+    assert.equal(isPredictionResult({ ...sample, ...override }), false);
   }
 });

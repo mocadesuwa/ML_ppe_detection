@@ -196,11 +196,12 @@ class InferenceWorker {
         }
         if (message.type === "result") {
             if (typeof message.id !== "string" || message.status !== 200
-                || !message.body || typeof message.body !== "object") {
+                || !(0, protocol_1.isPredictionResult)(message.body)) {
                 this.fatal(new application_1.ApplicationError(500, "识别进程返回了无效的结果。"));
                 return;
             }
-            this.settle(message.id, (entry) => entry.resolve(message.body));
+            const prediction = message.body;
+            this.settle(message.id, (entry) => entry.resolve(prediction));
             return;
         }
         if (message.type === "error") {

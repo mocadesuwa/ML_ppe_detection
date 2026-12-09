@@ -2,8 +2,8 @@
 import math
 
 from src.common import local_caches, sha256
-from src.inference.goggles_rotation import NOT_WEARING, square
-from src.inference.yolo_labels import class_names
+from src.inference.goggles_geometry import square_pad_resize as square
+from src.inference.yolo_labels import NOT_WEARING, class_names
 
 REVERSE_SHA = "18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626"
 

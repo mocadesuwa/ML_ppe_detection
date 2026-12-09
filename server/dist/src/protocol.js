@@ -2,10 +2,43 @@
 /** Length-prefixed JSON frames shared with the Python stdio worker. */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.FrameDecoder = exports.MAX_FRAME_BYTES = exports.MAX_HEADER_BYTES = void 0;
+exports.isPredictionResult = isPredictionResult;
 exports.encodeJsonFrame = encodeJsonFrame;
 exports.isModelsMetadata = isModelsMetadata;
 exports.MAX_HEADER_BYTES = 64 * 1024;
 exports.MAX_FRAME_BYTES = 1024 * 1024;
+function isPredictionResult(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return false;
+    }
+    const result = value;
+    const { label, image_size: size, probabilities, elapsed_ms: elapsed, device, reason } = result;
+    if (label !== "wearing_goggles" && label !== "not_wearing_goggles" && label !== "unable_to_determine") {
+        return false;
+    }
+    if (!size || typeof size !== "object" || Array.isArray(size)) {
+        return false;
+    }
+    const { width, height } = size;
+    const positiveInt = (n) => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+    if (!positiveInt(width) || !positiveInt(height)
+        || typeof elapsed !== "number" || !Number.isFinite(elapsed) || elapsed < 0
+        || typeof device !== "string" || device.length === 0
+        || (reason !== undefined && typeof reason !== "string")) {
+        return false;
+    }
+    if (probabilities === undefined) {
+        return true;
+    }
+    if (!probabilities || typeof probabilities !== "object" || Array.isArray(probabilities)) {
+        return false;
+    }
+    const scores = probabilities;
+    return ["wearing_goggles", "not_wearing_goggles"].every((key) => {
+        const score = scores[key];
+        return typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1;
+    });
+}
 function encodeJsonFrame(value) {
     const content = Buffer.from(JSON.stringify(value), "utf8");
     const prefix = Buffer.allocUnsafe(4);

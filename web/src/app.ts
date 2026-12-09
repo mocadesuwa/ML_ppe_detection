@@ -44,13 +44,45 @@
   }
 
   interface Prediction {
-    label: string;
+    label: "wearing_goggles" | "not_wearing_goggles" | "unable_to_determine";
     reason?: string;
     probabilities?: { wearing_goggles: number; not_wearing_goggles: number };
     image_size: { width: number; height: number };
     elapsed_ms: number;
     device: string;
-    error?: string;
+  }
+
+  function isPrediction(value: unknown): value is Prediction {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return false;
+    }
+    const result = value as Record<string, unknown>;
+    const { label, image_size: size, probabilities, elapsed_ms: elapsed, device, reason } = result;
+    if (label !== "wearing_goggles" && label !== "not_wearing_goggles" && label !== "unable_to_determine") {
+      return false;
+    }
+    if (!size || typeof size !== "object" || Array.isArray(size)) {
+      return false;
+    }
+    const { width, height } = size as Record<string, unknown>;
+    const positiveInt = (n: unknown): boolean => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
+    if (!positiveInt(width) || !positiveInt(height)
+        || typeof elapsed !== "number" || !Number.isFinite(elapsed) || elapsed < 0
+        || typeof device !== "string" || device.length === 0
+        || (reason !== undefined && typeof reason !== "string")) {
+      return false;
+    }
+    if (probabilities === undefined) {
+      return true;
+    }
+    if (!probabilities || typeof probabilities !== "object" || Array.isArray(probabilities)) {
+      return false;
+    }
+    const scores = probabilities as Record<string, unknown>;
+    return ["wearing_goggles", "not_wearing_goggles"].every((key) => {
+      const score = scores[key];
+      return typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1;
+    });
   }
 
   function element<K extends keyof Elements>(id: K): Elements[K];
@@ -234,6 +266,7 @@
       multiple_faces: "检测到多张脸，请仅保留一个人。",
       yolo_low_confidence: "已找到人脸，护目镜分类分数不足，暂时无法判断。",
       yolo_classified: "已找到人脸，并完成护目镜佩戴分类。",
+      ordinary_eyewear_veto: "检测到普通眼镜的证据，未计为佩戴护目镜。",
     };
     const wearing = result.label === "wearing_goggles";
     const uncertain = result.label === "unable_to_determine";
@@ -314,13 +347,17 @@
         void response.text().catch(() => undefined);
         return;
       }
-      const result = (await response.json()) as Prediction;
+      const result: unknown = await response.json();
       if (current !== requestId) {
         return;
       }
       setConnection(true, serviceName + "已连接");
       if (!response.ok) {
-        throw new Error(result.error || "识别失败，请稍后再试。");
+        const detail = result && typeof result === "object" && "error" in result ? result.error : null;
+        throw new Error(typeof detail === "string" && detail ? detail : "识别失败，请稍后再试。");
+      }
+      if (!isPrediction(result)) {
+        throw new Error("识别结果格式无效，未显示佩戴结论。");
       }
       renderResult(result);
     } catch (error) {

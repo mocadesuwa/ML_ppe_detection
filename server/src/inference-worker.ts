@@ -5,6 +5,7 @@ import { ApplicationError, DemoApplication } from "./application";
 import {
   FrameDecoder,
   isModelsMetadata,
+  isPredictionResult,
   ModelsMetadata,
   PredictionResult,
   encodeJsonFrame,
@@ -227,11 +228,12 @@ export class InferenceWorker implements DemoApplication {
     }
     if (message.type === "result") {
       if (typeof message.id !== "string" || message.status !== 200
-          || !message.body || typeof message.body !== "object") {
+          || !isPredictionResult(message.body)) {
         this.fatal(new ApplicationError(500, "识别进程返回了无效的结果。"));
         return;
       }
-      this.settle(message.id, (entry) => entry.resolve(message.body as PredictionResult));
+      const prediction = message.body;
+      this.settle(message.id, (entry) => entry.resolve(prediction));
       return;
     }
     if (message.type === "error") {

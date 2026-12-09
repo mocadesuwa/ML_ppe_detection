@@ -13,11 +13,18 @@ import { ModelsMetadata, PredictionResult } from "../src/protocol";
 const STATIC_ROOT = resolve(__dirname, "../../../web/dist");
 const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 
+const fixturePrediction: PredictionResult = {
+  label: "unable_to_determine",
+  image_size: { width: 40, height: 50 },
+  elapsed_ms: 0,
+  device: "cpu",
+};
+
 class FakeApplication implements DemoApplication {
   predict = async (modelId: string, content: Buffer): Promise<PredictionResult> => ({
+    ...fixturePrediction,
     model_id: modelId,
     source_sha256: createHash("sha256").update(content).digest("hex"),
-    image_size: { width: 40, height: 50 },
   });
 
   metadata(): ModelsMetadata {
@@ -245,7 +252,7 @@ test("the server rejects concurrent uploads without waiting for their body and t
     started = true;
     startWorker();
     await finished;
-    return { model_id: modelId };
+    return { ...fixturePrediction, model_id: modelId };
   };
   const running = await startServer(application);
   try {
@@ -338,10 +345,10 @@ test("a disconnect during prediction retains the preview slot until the worker f
     req.destroy();
     await disconnected;
     assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("next"))).status, 503);
-    finish({ model_id: "yolo_two_stage" });
+    finish({ ...fixturePrediction, model_id: "yolo_two_stage" });
     assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("next"))).status, 200);
   } finally {
-    finish({ model_id: "yolo_two_stage" });
+    finish({ ...fixturePrediction, model_id: "yolo_two_stage" });
     await running.close();
   }
 });
@@ -372,5 +379,5 @@ test("closing the server ends a pending request without leaving the server hangi
     }),
   ]);
   await pendingRejection;
-  finish({ model_id: "yolo_two_stage" });
+  finish({ ...fixturePrediction, model_id: "yolo_two_stage" });
 });
