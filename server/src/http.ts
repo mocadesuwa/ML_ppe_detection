@@ -28,6 +28,7 @@ const SECURITY_HEADERS = {
     "default-src 'self'; img-src 'self' blob:; script-src 'self'; style-src 'self'; "
     + "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
+const UPLOAD_TIMEOUT_MS = 15_000;
 
 class ClientAbortError extends Error {
   constructor() {
@@ -37,9 +38,9 @@ class ClientAbortError extends Error {
 }
 
 export function createDemoServer(options: DemoServerOptions): Server {
-  const previewSlot = { busy: false };
+  const predictionSlot = { busy: false };
   const server = createServer((request, response) => {
-    void handleRequest(request, response, options, server, previewSlot);
+    void handleRequest(request, response, options, server, predictionSlot);
   });
   server.on("clientError", (_error, socket) => {
     socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
@@ -52,7 +53,7 @@ async function handleRequest(
   response: ServerResponse,
   options: DemoServerOptions,
   server: Server,
-  previewSlot: { busy: boolean },
+  predictionSlot: { busy: boolean },
 ): Promise<void> {
   try {
     const port = serverPort(server);
@@ -65,7 +66,7 @@ async function handleRequest(
       return;
     }
     if (request.method === "POST") {
-      await handlePost(request, response, options, previewSlot);
+      await handlePost(request, response, options, predictionSlot);
       return;
     }
     sendJson(response, 404, { error: "页面不存在。" }, true, request);
@@ -115,7 +116,7 @@ async function handlePost(
   request: IncomingMessage,
   response: ServerResponse,
   options: DemoServerOptions,
-  previewSlot: { busy: boolean },
+  predictionSlot: { busy: boolean },
 ): Promise<void> {
   if (request.url !== "/api/predict") {
     sendJson(response, 404, { error: "接口不存在。" }, false);
@@ -125,20 +126,6 @@ async function handlePost(
     sendJson(response, 400, { error: "请提交完整的图片文件。" }, true, request);
     return;
   }
-  if (options.serverPreview && previewSlot.busy) {
-    sendJson(response, 503, {
-      error: "服务器正在识别另一张图片，请稍后再点“开始识别”。",
-    }, true, request);
-    return;
-  }
-
-  if (options.serverPreview) {
-    previewSlot.busy = true;
-    response.once("close", () => {
-      previewSlot.busy = false;
-    });
-  }
-
   let maxUploadBytes: number;
   try {
     maxUploadBytes = options.application.metadata().max_upload_bytes;
@@ -154,10 +141,44 @@ async function handlePost(
     return;
   }
 
-  request.setTimeout(15_000, () => {
-    request.destroy(new Error("上传超时"));
-  });
+  if (predictionSlot.busy) {
+    const timer = setTimeout(() => request.destroy(), UPLOAD_TIMEOUT_MS);
+    const closeTimer = (): void => {
+      clearTimeout(timer);
+      request.off("close", closeTimer);
+      request.socket.off("close", closeTimer);
+    };
+    request.once("close", closeTimer);
+    request.socket.once("close", closeTimer);
+    // Sending 503 without tearing down the socket lets a browser finish its upload
+    // and receive the response. Discard the remaining bytes without buffering them.
+    request.resume();
+    response.writeHead(503, {
+      "Content-Type": "application/json; charset=utf-8",
+      ...SECURITY_HEADERS,
+    });
+    response.end(JSON.stringify({
+      error: "服务器正在识别另一张图片，请稍后再点“开始识别”。",
+    }));
+    return;
+  }
 
+  predictionSlot.busy = true;
+  try {
+    await predictUpload(request, response, options, length, maxUploadBytes);
+  } finally {
+    predictionSlot.busy = false;
+  }
+}
+
+async function predictUpload(
+  request: IncomingMessage,
+  response: ServerResponse,
+  options: DemoServerOptions,
+  length: number,
+  maxUploadBytes: number,
+): Promise<void> {
+  const uploadTimer = setTimeout(() => request.destroy(), UPLOAD_TIMEOUT_MS);
   let content: Buffer;
   try {
     content = await readBody(request, length, maxUploadBytes);
@@ -172,26 +193,23 @@ async function handlePost(
     options.log?.(`http: cannot read upload: ${(error as Error).message}`);
     sendJson(response, 500, { error: "识别失败，请检查服务窗口中的提示。" }, true, request);
     return;
+  } finally {
+    clearTimeout(uploadTimer);
   }
-  // The upload timeout must not abort a slow first model load.
-  request.setTimeout(0);
-
-  const controller = new AbortController();
-  response.once("close", () => {
-    if (!response.writableEnded) {
-      controller.abort();
-    }
-  });
+  if (response.destroyed) {
+    return;
+  }
 
   const modelHeader = request.headers["x-model-id"];
   const modelId = typeof modelHeader === "string" ? modelHeader : "yolo_two_stage";
   try {
-    const result = await options.application.predict(modelId, content, controller.signal);
+    // A submitted frame keeps running in Python even if the HTTP client leaves.
+    const result = await options.application.predict(modelId, content);
     if (!response.writableEnded && !response.destroyed) {
       sendJson(response, 200, result, false);
     }
   } catch (error) {
-    if (controller.signal.aborted || response.destroyed || response.writableEnded) {
+    if (response.destroyed || response.writableEnded) {
       return;
     }
     if (error instanceof ApplicationError) {

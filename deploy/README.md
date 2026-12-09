@@ -47,7 +47,7 @@ Local goggles demo: http://127.0.0.1:8765
 常用参数：
 
 - `--device cpu` 使用 CPU（无 GPU 的服务器）；本机 GPU 可省略并使用默认 GPU 0。
-- `--server-preview` 使用 CPU，且同一时间只处理一张上传，其余请求得到 503 繁忙提示。
+- `--server-preview` 默认使用 CPU。每个服务进程从上传到推理仅处理一张图，其余识别请求收到 HTTP 503。网页保留已选图片并提示稍后重试。
 - `--port 0` 自动分配端口，实际地址见就绪行；`--open-browser` 就绪后打开浏览器。
 - `--python <path>` 指定 Python 解释器。已有部署命令可继续传入 `--yolo --no-candidate`。
 - 完整列表：`node server/dist/src/main.js --help`。

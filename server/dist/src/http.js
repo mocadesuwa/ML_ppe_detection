@@ -20,6 +20,7 @@ const SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; script-src 'self'; style-src 'self'; "
         + "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
+const UPLOAD_TIMEOUT_MS = 15_000;
 class ClientAbortError extends Error {
     constructor() {
         super("client aborted");
@@ -27,16 +28,16 @@ class ClientAbortError extends Error {
     }
 }
 function createDemoServer(options) {
-    const previewSlot = { busy: false };
+    const predictionSlot = { busy: false };
     const server = (0, node_http_1.createServer)((request, response) => {
-        void handleRequest(request, response, options, server, previewSlot);
+        void handleRequest(request, response, options, server, predictionSlot);
     });
     server.on("clientError", (_error, socket) => {
         socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
     });
     return server;
 }
-async function handleRequest(request, response, options, server, previewSlot) {
+async function handleRequest(request, response, options, server, predictionSlot) {
     try {
         const port = serverPort(server);
         if (!allowedRequest(request, port)) {
@@ -48,7 +49,7 @@ async function handleRequest(request, response, options, server, previewSlot) {
             return;
         }
         if (request.method === "POST") {
-            await handlePost(request, response, options, previewSlot);
+            await handlePost(request, response, options, predictionSlot);
             return;
         }
         sendJson(response, 404, { error: "页面不存在。" }, true, request);
@@ -91,7 +92,7 @@ async function handleGet(request, response, options) {
         sendJson(response, 500, { error: "页面读取失败。" }, false);
     }
 }
-async function handlePost(request, response, options, previewSlot) {
+async function handlePost(request, response, options, predictionSlot) {
     if (request.url !== "/api/predict") {
         sendJson(response, 404, { error: "接口不存在。" }, false);
         return;
@@ -99,18 +100,6 @@ async function handlePost(request, response, options, previewSlot) {
     if (request.headers["transfer-encoding"]) {
         sendJson(response, 400, { error: "请提交完整的图片文件。" }, true, request);
         return;
-    }
-    if (options.serverPreview && previewSlot.busy) {
-        sendJson(response, 503, {
-            error: "服务器正在识别另一张图片，请稍后再点“开始识别”。",
-        }, true, request);
-        return;
-    }
-    if (options.serverPreview) {
-        previewSlot.busy = true;
-        response.once("close", () => {
-            previewSlot.busy = false;
-        });
     }
     let maxUploadBytes;
     try {
@@ -127,9 +116,37 @@ async function handlePost(request, response, options, previewSlot) {
         sendJson(response, 413, { error: "请选择不超过8MB的图片。" }, true, request);
         return;
     }
-    request.setTimeout(15_000, () => {
-        request.destroy(new Error("上传超时"));
-    });
+    if (predictionSlot.busy) {
+        const timer = setTimeout(() => request.destroy(), UPLOAD_TIMEOUT_MS);
+        const closeTimer = () => {
+            clearTimeout(timer);
+            request.off("close", closeTimer);
+            request.socket.off("close", closeTimer);
+        };
+        request.once("close", closeTimer);
+        request.socket.once("close", closeTimer);
+        // Sending 503 without tearing down the socket lets a browser finish its upload
+        // and receive the response. Discard the remaining bytes without buffering them.
+        request.resume();
+        response.writeHead(503, {
+            "Content-Type": "application/json; charset=utf-8",
+            ...SECURITY_HEADERS,
+        });
+        response.end(JSON.stringify({
+            error: "服务器正在识别另一张图片，请稍后再点“开始识别”。",
+        }));
+        return;
+    }
+    predictionSlot.busy = true;
+    try {
+        await predictUpload(request, response, options, length, maxUploadBytes);
+    }
+    finally {
+        predictionSlot.busy = false;
+    }
+}
+async function predictUpload(request, response, options, length, maxUploadBytes) {
+    const uploadTimer = setTimeout(() => request.destroy(), UPLOAD_TIMEOUT_MS);
     let content;
     try {
         content = await readBody(request, length, maxUploadBytes);
@@ -146,24 +163,23 @@ async function handlePost(request, response, options, previewSlot) {
         sendJson(response, 500, { error: "识别失败，请检查服务窗口中的提示。" }, true, request);
         return;
     }
-    // The upload timeout must not abort a slow first model load.
-    request.setTimeout(0);
-    const controller = new AbortController();
-    response.once("close", () => {
-        if (!response.writableEnded) {
-            controller.abort();
-        }
-    });
+    finally {
+        clearTimeout(uploadTimer);
+    }
+    if (response.destroyed) {
+        return;
+    }
     const modelHeader = request.headers["x-model-id"];
     const modelId = typeof modelHeader === "string" ? modelHeader : "yolo_two_stage";
     try {
-        const result = await options.application.predict(modelId, content, controller.signal);
+        // A submitted frame keeps running in Python even if the HTTP client leaves.
+        const result = await options.application.predict(modelId, content);
         if (!response.writableEnded && !response.destroyed) {
             sendJson(response, 200, result, false);
         }
     }
     catch (error) {
-        if (controller.signal.aborted || response.destroyed || response.writableEnded) {
+        if (response.destroyed || response.writableEnded) {
             return;
         }
         if (error instanceof application_1.ApplicationError) {

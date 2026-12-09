@@ -27,7 +27,7 @@ npm start -- --device cpu --open-browser
 默认参数：
 
 - 使用项目 `weights/` 下的 `yolov8n-face.onnx` 和 `goggles-yolo11n-cls.pt`。
-- 普通模式默认 GPU 0；加 `--server-preview` 时默认 CPU，并且同一时间只处理一张上传。
+- 普通模式默认 GPU 0，加 `--server-preview` 时默认 CPU。
 - 默认端口 `8765`；`--port 0` 自动分配。服务只监听 `127.0.0.1`。
 - `--device`、`--python` 可覆盖默认值。
 - 就绪后只在成功握手并监听后输出：
@@ -50,8 +50,8 @@ Python 环境缺失或模型路径不存在时，服务在启动阶段报错退�
 - `GET /api/models` 返回模型清单、8 MiB 上限和 `server_preview`。
 - `POST /api/predict` 接受原始图片字节，`X-Model-Id` 缺省为 `yolo_two_stage`，其他模型 ID 返回 422；上传只在内存中传输，不写入训练数据或临时图片。
 - Host 必须是 `127.0.0.1:<端口>` 或 `localhost:<端口>`；跨源 Origin、未知路径、超限/空正文、分块传输、损坏图片和未知模型沿用原状态码与中文错误。
-- 预览模式在读取正文前占用单请求名额，第二个请求立即得到 503；首个请求结束或中断后释放。
-- 普通模式允许多个 HTTP 请求并发；每个请求带 UUID，worker 顺序推理并按 ID 关联结果，不会把上一张图的结果交给下一张。
+- 所有模式下，每个服务进程从上传到推理完成只处理一张图片。超出的请求直接收到 HTTP 503，上传内容在接收时丢弃，可稍后手动重试。
+- 上传在 Node 服务收到请求后限时 15 秒。上传中断会释放名额，已经交给 Python 的推理则保留名额直到处理结束。
 
 ## Worker 协议与生命周期
 
@@ -73,7 +73,7 @@ cd .. && .venv/Scripts/python.exe -m unittest tests.test_inference_worker -v
 .venv/Scripts/python.exe tests/run_regression.py
 ```
 
-Node 测试覆盖六个静态路径与响应头、Host/Origin、上传限制与错误、模型选择、预览繁忙、并发关联、上传中断、服务关闭时的待处理请求、worker 损坏帧、子进程崩溃和握手失败。Python 测试覆盖帧边界、损坏帧、截断正文、错误状态与连续请求。
+Node 测试覆盖六个静态路径与响应头、Host/Origin、上传限制与错误、模型选择、繁忙时拒绝新上传、上传和推理期间的连接中断、服务关闭、worker 请求关联和错误。Python 测试覆盖帧边界、损坏帧、截断正文、错误状态与连续请求。
 
 旧 Python HTTP 服务的迁移对照结果见[阶段 2 验收记录](../docs/language_architecture_plan.md)，常驻服务的实机验证与回退步骤见[部署说明](../deploy/README.md)。
 

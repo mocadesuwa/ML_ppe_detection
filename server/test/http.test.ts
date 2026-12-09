@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { IncomingHttpHeaders, request, Server } from "node:http";
 import { AddressInfo } from "node:net";
 import { resolve } from "node:path";
@@ -229,7 +230,7 @@ test("returns the original status codes for empty, oversized, chunked and bad re
   }
 });
 
-test("preview mode rejects a second upload before reading its body and then recovers", async () => {
+test("the server rejects concurrent uploads without waiting for their body and then recovers", async () => {
   let started = false;
   let startWorker!: () => void;
   const startedPromise = new Promise<void>((resolveStarted) => {
@@ -246,7 +247,7 @@ test("preview mode rejects a second upload before reading its body and then reco
     await finished;
     return { model_id: modelId };
   };
-  const running = await startServer(application, true);
+  const running = await startServer(application);
   try {
     const first = requestServer(running.port, "POST", "/api/predict", Buffer.from("first"));
     await Promise.race([
@@ -259,9 +260,13 @@ test("preview mode rejects a second upload before reading its body and then reco
 
     const busy = await requestServer(running.port, "POST", "/api/predict", undefined, {
       "Content-Length": "128",
+      Connection: "close",
     });
     assert.equal(busy.status, 503);
     assert.match(String(json(busy).error), /稍后/);
+    const busyUpload = await requestServer(running.port, "POST", "/api/predict", Buffer.alloc(256 * 1024));
+    assert.equal(busyUpload.status, 503);
+    assert.equal((await requestServer(running.port, "GET", "/api/models")).status, 200);
 
     finish();
     assert.equal((await first).status, 200);
@@ -272,45 +277,47 @@ test("preview mode rejects a second upload before reading its body and then reco
   }
 });
 
-test("concurrent requests keep their own uploads and model ids", async () => {
-  const application = new FakeApplication();
-  application.predict = async (modelId: string, content: Buffer) => {
-    await delay(Number(content.toString("utf8")));
-    return { model_id: modelId, body: content.toString("utf8") };
-  };
-  const running = await startServer(application);
+test("an interrupted upload releases the slot for the next preview request", async () => {
+  const running = await startServer(new FakeApplication(), true);
   try {
-    const results = await Promise.all([40, 5, 20, 1, 10].map(async (milliseconds) => {
-      const response = await requestServer(
-        running.port, "POST", "/api/predict", Buffer.from(String(milliseconds)),
-        { "X-Model-Id": `m-${milliseconds}` },
-      );
-      return json(response);
-    }));
-    assert.deepEqual(results.map((result) => result.body), ["40", "5", "20", "1", "10"]);
-    assert.deepEqual(results.map((result) => result.model_id), ["m-40", "m-5", "m-20", "m-1", "m-10"]);
+    const accepted = once(running.server, "request");
+    const upload = request({
+      host: "127.0.0.1",
+      port: running.port,
+      method: "POST",
+      path: "/api/predict",
+      headers: { "Content-Length": "5" },
+    });
+    upload.on("error", () => undefined);
+    upload.write("a");
+    const [incoming] = await accepted;
+    assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("next"))).status, 503);
+    const interrupted = once(incoming, "aborted");
+    upload.destroy();
+    await interrupted;
+    assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("next"))).status, 200);
   } finally {
     await running.close();
   }
 });
 
-test("an aborted upload releases preview occupancy and does not poison the next request", async () => {
-  let abortStarted!: () => void;
-  const abortStartedPromise = new Promise<void>((resolveStarted) => {
-    abortStarted = resolveStarted;
+test("a disconnect during prediction retains the preview slot until the worker finishes", async () => {
+  let started!: () => void;
+  const start = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let finish!: (result: PredictionResult) => void;
+  const pending = new Promise<PredictionResult>((resolve) => {
+    finish = resolve;
   });
   const application = new FakeApplication();
-  application.predict = async (modelId: string, content: Buffer, signal?: AbortSignal) => {
-    if (content.toString("utf8") === "abort") {
-      abortStarted();
-      return new Promise<PredictionResult>((_resolve, reject) => {
-        signal?.addEventListener("abort", () => reject(new Error("aborted")));
-      });
-    }
-    return { model_id: modelId };
+  application.predict = async () => {
+    started();
+    return pending;
   };
   const running = await startServer(application, true);
   try {
+    const accepted = once(running.server, "request");
     const req = request({
       host: "127.0.0.1",
       port: running.port,
@@ -319,17 +326,22 @@ test("an aborted upload releases preview occupancy and does not poison the next 
       headers: { "Content-Length": "5" },
     });
     req.on("error", () => undefined);
-    req.write("abort");
+    req.end("abort");
+    const [, response] = await accepted;
+    const disconnected = once(response, "close");
     await Promise.race([
-      abortStartedPromise,
+      start,
       delay(2_000).then(() => {
         throw new Error("aborted upload did not reach prediction");
       }),
     ]);
     req.destroy();
-    await delay(100);
+    await disconnected;
+    assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("next"))).status, 503);
+    finish({ model_id: "yolo_two_stage" });
     assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("next"))).status, 200);
   } finally {
+    finish({ model_id: "yolo_two_stage" });
     await running.close();
   }
 });
@@ -340,11 +352,13 @@ test("closing the server ends a pending request without leaving the server hangi
   const startedPromise = new Promise<void>((resolveStarted) => {
     started = resolveStarted;
   });
-  application.predict = async (modelId: string, content: Buffer, signal?: AbortSignal) => {
+  let finish!: (result: PredictionResult) => void;
+  const prediction = new Promise<PredictionResult>((resolve) => {
+    finish = resolve;
+  });
+  application.predict = async () => {
     started();
-    return new Promise<PredictionResult>((_resolve, reject) => {
-      signal?.addEventListener("abort", () => reject(new Error("aborted")));
-    });
+    return prediction;
   };
   const running = await startServer(application);
   const pending = requestServer(running.port, "POST", "/api/predict", Buffer.from("pending"));
@@ -358,4 +372,5 @@ test("closing the server ends a pending request without leaving the server hangi
     }),
   ]);
   await pendingRejection;
+  finish({ model_id: "yolo_two_stage" });
 });

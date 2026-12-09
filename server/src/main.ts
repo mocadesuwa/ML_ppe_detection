@@ -31,7 +31,7 @@ function usage(): string {
     "  --device <cpu|0>       推理设备；普通模式默认 0，预览模式默认 cpu",
     "  --port <0-65535>       监听端口（默认 8765；0 表示自动分配）",
     "  --python <path>        项目 Python 解释器（默认 .venv 中的解释器）",
-    "  --server-preview       预览模式：CPU 默认、同一时间只处理一张上传",
+    "  --server-preview       预览模式，默认使用 CPU",
     "  --open-browser         就绪后打开本机页面",
     "  --help                 显示本帮助",
   ].join("\n");

@@ -302,6 +302,18 @@
         signal: controller.signal,
       });
       receivedResponse = true;
+      if (response.status === 503) {
+        if (current === requestId) {
+          setConnection(true, serviceName + "已连接");
+          setResultState("ready");
+          setResultTone("warn");
+          element("result-state").textContent = "请稍候";
+          element("result-title").textContent = "识别服务繁忙";
+          element("result-description").textContent = "当前图片已保留，请稍后再点“开始识别”。";
+        }
+        void response.text().catch(() => undefined);
+        return;
+      }
       const result = (await response.json()) as Prediction;
       if (current !== requestId) {
         return;
