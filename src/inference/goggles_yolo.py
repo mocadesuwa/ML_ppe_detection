@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -161,6 +162,10 @@ class GogglesYoloClassifier:
         self.face = cv2.dnn.readNetFromONNX(np.frombuffer(weights, np.uint8))
 
     def _predict_frame(self, frame):
+        if os.environ.get("GOGGLES_ROTATION_ALIGNMENT") == "1":
+            from src.inference.goggles_rotation import retry_frame
+
+            return retry_frame(frame, self.face, self.classify, lambda: self.device)
         faces = locate_faces(frame, self.face)
         if len(faces) != 1:
             reason = "multiple_faces" if faces else "no_reliable_face"
