@@ -12,7 +12,6 @@ from pathlib import Path
 from src.data.check_head_crops import inspect_crops
 from src.json_io import read_json
 from src.common import SPLITS, project_path, publish_path, sha256, utc_now, validate_run_name, write_json
-from src.data.prepare_head_crops import unique_fields
 from src.data.split_head_crops import crop_groups
 
 
