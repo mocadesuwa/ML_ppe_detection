@@ -21,6 +21,56 @@ const SECURITY_HEADERS = {
         + "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
 const UPLOAD_TIMEOUT_MS = 15_000;
+const MAX_WAITING = 10;
+const QUEUE_TIMEOUT_MS = 30_000;
+class PredictionQueue {
+    // Include incomplete uploads in the memory bound, but only schedule complete images.
+    admitted = 0;
+    jobs = [];
+    position(id) {
+        return this.jobs.findIndex((job) => job.id === id);
+    }
+    async run(id, response, predict) {
+        if (id && this.position(id) !== -1) {
+            sendJson(response, 409, { error: "重复的排队编号，请重新识别。" });
+            return;
+        }
+        const job = { id, start: () => undefined };
+        this.jobs.push(job);
+        if (this.jobs.length > 1) {
+            const ready = await new Promise((resolve) => {
+                const finish = (start) => {
+                    clearTimeout(timer);
+                    response.off("close", cancel);
+                    if (!start) {
+                        this.jobs.splice(this.jobs.indexOf(job), 1);
+                    }
+                    resolve(start);
+                };
+                const cancel = () => finish(false);
+                const timer = setTimeout(() => {
+                    cancel();
+                    sendJson(response, 503, { error: "排队已超过 30 秒，请稍后重新识别。" });
+                }, QUEUE_TIMEOUT_MS);
+                response.once("close", cancel);
+                job.start = () => finish(true);
+            });
+            if (!ready) {
+                return;
+            }
+        }
+        try {
+            if (!response.destroyed) {
+                await predict();
+            }
+        }
+        finally {
+            // Never promote a waiter until Python has finished the previous frame.
+            this.jobs.shift();
+            this.jobs[0]?.start();
+        }
+    }
+}
 class ClientAbortError extends Error {
     constructor() {
         super("client aborted");
@@ -28,16 +78,16 @@ class ClientAbortError extends Error {
     }
 }
 function createDemoServer(options) {
-    const predictionSlot = { busy: false };
+    const queue = new PredictionQueue();
     const server = (0, node_http_1.createServer)((request, response) => {
-        void handleRequest(request, response, options, server, predictionSlot);
+        void handleRequest(request, response, options, server, queue);
     });
     server.on("clientError", (_error, socket) => {
         socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
     });
     return server;
 }
-async function handleRequest(request, response, options, server, predictionSlot) {
+async function handleRequest(request, response, options, server, queue) {
     try {
         const port = serverPort(server);
         if (!allowedRequest(request, port)) {
@@ -45,11 +95,11 @@ async function handleRequest(request, response, options, server, predictionSlot)
             return;
         }
         if (request.method === "GET") {
-            await handleGet(request, response, options);
+            await handleGet(request, response, options, queue);
             return;
         }
         if (request.method === "POST") {
-            await handlePost(request, response, options, predictionSlot);
+            await handlePost(request, response, options, queue);
             return;
         }
         sendJson(response, 404, { error: "页面不存在。" }, true, request);
@@ -64,8 +114,14 @@ async function handleRequest(request, response, options, server, predictionSlot)
         }
     }
 }
-async function handleGet(request, response, options) {
+async function handleGet(request, response, options, queue) {
     const path = request.url ?? "";
+    if (path === "/api/queue") {
+        const id = request.headers["x-queue-id"];
+        const position = typeof id === "string" && id ? queue.position(id) : -1;
+        sendJson(response, 200, { ahead: position < 0 ? null : position });
+        return;
+    }
     if (path === "/api/models") {
         let metadata;
         try {
@@ -92,7 +148,7 @@ async function handleGet(request, response, options) {
         sendJson(response, 500, { error: "页面读取失败。" }, false);
     }
 }
-async function handlePost(request, response, options, predictionSlot) {
+async function handlePost(request, response, options, queue) {
     if (request.url !== "/api/predict") {
         sendJson(response, 404, { error: "接口不存在。" }, false);
         return;
@@ -116,7 +172,7 @@ async function handlePost(request, response, options, predictionSlot) {
         sendJson(response, 413, { error: "请选择不超过8MB的图片。" }, true, request);
         return;
     }
-    if (predictionSlot.busy) {
+    if (queue.admitted >= MAX_WAITING + 1) {
         const timer = setTimeout(() => request.destroy(), UPLOAD_TIMEOUT_MS);
         const closeTimer = () => {
             clearTimeout(timer);
@@ -133,19 +189,19 @@ async function handlePost(request, response, options, predictionSlot) {
             ...SECURITY_HEADERS,
         });
         response.end(JSON.stringify({
-            error: "服务器正在识别另一张图片，请稍后再点“开始识别”。",
+            error: "识别队列已满，请稍后重新识别。",
         }));
         return;
     }
-    predictionSlot.busy = true;
+    queue.admitted += 1;
     try {
-        await predictUpload(request, response, options, length, maxUploadBytes);
+        await predictUpload(request, response, options, queue, length, maxUploadBytes);
     }
     finally {
-        predictionSlot.busy = false;
+        queue.admitted -= 1;
     }
 }
-async function predictUpload(request, response, options, length, maxUploadBytes) {
+async function predictUpload(request, response, options, queue, length, maxUploadBytes) {
     const uploadTimer = setTimeout(() => request.destroy(), UPLOAD_TIMEOUT_MS);
     let content;
     try {
@@ -169,6 +225,11 @@ async function predictUpload(request, response, options, length, maxUploadBytes)
     if (response.destroyed) {
         return;
     }
+    const id = request.headers["x-queue-id"];
+    const queueId = typeof id === "string" && id ? id : undefined;
+    await queue.run(queueId, response, () => predictImage(request, response, options, content));
+}
+async function predictImage(request, response, options, content) {
     const modelHeader = request.headers["x-model-id"];
     const modelId = typeof modelHeader === "string" ? modelHeader : "yolo_two_stage";
     try {

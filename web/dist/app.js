@@ -48,6 +48,7 @@
     let requestId = 0;
     let selectionId = 0;
     let busy = false;
+    let ahead = 0;
     let reading = false;
     let connecting = false;
     let metadataReady = false;
@@ -62,10 +63,12 @@
         element("view-result").hidden = !hasOutcome || visible;
     }
     function updateControls() {
-        element("predict").disabled = !file || !metadataReady || busy || reading || connecting;
+        const waiting = busy && ahead > 0;
+        element("predict").disabled = !file || !metadataReady || (busy && !waiting) || reading || connecting;
         const retry = element("result-zone").dataset.state === "error";
         const action = retry ? "重新识别" : hasOutcome ? "再次识别" : "开始识别";
-        element("predict-text").textContent = busy ? "识别中…" : reading ? "正在读取…" : action;
+        const pending = waiting ? `前方 ${ahead} 个任务 · 取消排队` : "识别中…";
+        element("predict-text").textContent = busy ? pending : reading ? "正在读取…" : action;
         element("predict").dataset.mode = busy || reading ? "busy" : "idle";
         element("reconnect").disabled = busy || connecting;
         element("reconnect").textContent = connecting ? "正在连接…" : "重新连接";
@@ -124,6 +127,7 @@
             controller = null;
         }
         busy = false;
+        ahead = 0;
     }
     async function setFile(nextFile) {
         const current = ++selectionId;
@@ -245,12 +249,46 @@
         element("download").href = resultURL;
         element("download").hidden = false;
     }
+    async function watchQueue(id, signal) {
+        while (!signal.aborted) {
+            await new Promise((resolve) => setTimeout(resolve, 750));
+            if (signal.aborted) {
+                return;
+            }
+            try {
+                const response = await fetch("/api/queue", {
+                    headers: { "X-Queue-Id": id },
+                    signal,
+                });
+                const status = await response.json();
+                if (signal.aborted || !Number.isInteger(status.ahead) || status.ahead < 0) {
+                    continue;
+                }
+                ahead = status.ahead;
+                if (ahead === 0) {
+                    element("result-state").textContent = "识别中";
+                    element("result-title").textContent = "模型正在查看照片";
+                    element("result-description").textContent = "请保持页面打开，完成后会自动显示结果。";
+                    updateControls();
+                    return;
+                }
+                element("result-state").textContent = "排队中";
+                element("result-title").textContent = `前方还有 ${ahead} 个识别任务`;
+                element("result-description").textContent = "轮到你时会自动识别。最多等待 30 秒，取消排队后会保留照片。";
+                updateControls();
+            }
+            catch {
+                // A failed status lookup must not interrupt the original prediction.
+            }
+        }
+    }
     async function predict() {
         if (!file || !metadataReady || busy || reading || connecting) {
             return;
         }
         const current = ++requestId;
         controller = new AbortController();
+        const queueId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
         busy = true;
         connectionError = false;
         clearResult();
@@ -263,26 +301,30 @@
         updateControls();
         let receivedResponse = false;
         try {
+            void watchQueue(queueId, controller.signal);
             const response = await fetch("/api/predict", {
                 method: "POST",
                 headers: {
                     "Content-Type": file.type || "application/octet-stream",
                     "X-Model-Id": "yolo_two_stage",
+                    "X-Queue-Id": queueId,
                 },
                 body: file,
                 signal: controller.signal,
             });
             receivedResponse = true;
-            if (response.status === 503) {
+            if (response.status === 503 || response.status === 429) {
+                const limited = response.status === 429;
+                const detail = limited ? null : await response.json().catch(() => null);
                 if (current === requestId) {
                     setConnection(true, serviceName + "已连接");
                     setResultState("error");
                     setResultTone("warn");
                     element("result-state").textContent = "请稍候";
-                    element("result-title").textContent = "识别服务繁忙";
-                    element("result-description").textContent = "当前图片已保留，请稍后点击“重新识别”。";
+                    element("result-title").textContent = limited ? "请求过于频繁" : "识别服务繁忙";
+                    const message = limited ? "同一网络请求较多，请稍后重新识别。" : detail?.error;
+                    element("result-description").textContent = (message || "请稍后重新识别。") + " 当前图片已保留。";
                 }
-                void response.text().catch(() => undefined);
                 return;
             }
             const result = await response.json();
@@ -323,6 +365,8 @@
         }
         finally {
             if (current === requestId) {
+                controller?.abort();
+                ahead = 0;
                 busy = false;
                 controller = null;
                 hasOutcome = true;
@@ -414,7 +458,15 @@
     for (const type of ["dragover", "drop"]) {
         window.addEventListener(type, (event) => event.preventDefault());
     }
-    element("predict").addEventListener("click", predict);
+    element("predict").addEventListener("click", () => {
+        if (busy && ahead > 0) {
+            cancelRequest();
+            clearResult();
+            updateControls();
+            return;
+        }
+        void predict();
+    });
     element("view-result").addEventListener("click", () => {
         element("result-title").focus({ preventScroll: true });
         element("result-zone").scrollIntoView({ block: "center" });

@@ -237,46 +237,54 @@ test("returns the original status codes for empty, oversized, chunked and bad re
   }
 });
 
-test("the server rejects concurrent uploads without waiting for their body and then recovers", async () => {
-  let started = false;
-  let startWorker!: () => void;
-  const startedPromise = new Promise<void>((resolveStarted) => {
-    startWorker = resolveStarted;
-  });
+async function waitForPosition(port: number, id: string, expected: number | null) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const status = await requestServer(port, "GET", "/api/queue", undefined, { "X-Queue-Id": id });
+    if (json(status).ahead === expected) {
+      return;
+    }
+    await delay(10);
+  }
+  assert.fail(`Expected ${id} to have ${expected} ahead`);
+}
+
+test("runs one prediction and ten waiters in FIFO order with isolated results", async () => {
   let finish!: () => void;
-  const finished = new Promise<void>((resolveFinish) => {
-    finish = resolveFinish;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
   });
+  const calls: string[] = [];
   const application = new FakeApplication();
-  application.predict = async (modelId: string) => {
-    started = true;
-    startWorker();
-    await finished;
-    return { ...fixturePrediction, model_id: modelId };
+  const predict = application.predict;
+  application.predict = async (modelId, content) => {
+    calls.push(content.toString());
+    await gate;
+    return predict(modelId, content);
   };
   const running = await startServer(application);
   try {
-    const first = requestServer(running.port, "POST", "/api/predict", Buffer.from("first"));
-    await Promise.race([
-      startedPromise,
-      delay(2_000).then(() => {
-        throw new Error("first upload did not reach prediction");
-      }),
-    ]);
-    assert.equal(started, true);
-
-    const busy = await requestServer(running.port, "POST", "/api/predict", undefined, {
-      "Content-Length": "128",
-      Connection: "close",
-    });
-    assert.equal(busy.status, 503);
-    assert.match(String(json(busy).error), /稍后/);
-    const busyUpload = await requestServer(running.port, "POST", "/api/predict", Buffer.alloc(256 * 1024));
-    assert.equal(busyUpload.status, 503);
+    const requests: Promise<Response>[] = [];
+    const ids = Array.from({ length: 11 }, (_, index) => `photo-${index}`);
+    for (const [index, id] of ids.entries()) {
+      requests.push(requestServer(running.port, "POST", "/api/predict", Buffer.from(id), {
+        "X-Queue-Id": id,
+      }));
+      await waitForPosition(running.port, id, index);
+    }
+    assert.deepEqual(calls, [ids[0]]);
+    const full = await requestServer(running.port, "POST", "/api/predict", Buffer.alloc(256 * 1024));
+    assert.equal(full.status, 503);
+    assert.match(String(json(full).error), /队列已满/);
     assert.equal((await requestServer(running.port, "GET", "/api/models")).status, 200);
 
     finish();
-    assert.equal((await first).status, 200);
+    const responses = await Promise.all(requests);
+    assert.deepEqual(calls, ids);
+    for (const [index, response] of responses.entries()) {
+      assert.equal(response.status, 200);
+      assert.equal(json(response).source_sha256, createHash("sha256").update(ids[index]).digest("hex"));
+    }
+    await waitForPosition(running.port, ids[0], null);
     assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("retry"))).status, 200);
   } finally {
     finish();
@@ -284,7 +292,52 @@ test("the server rejects concurrent uploads without waiting for their body and t
   }
 });
 
-test("an interrupted upload releases the slot for the next preview request", async () => {
+test("canceling a waiter updates positions and a failed prediction releases the next job", async () => {
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const calls: string[] = [];
+  const application = new FakeApplication();
+  application.predict = async (_model, content) => {
+    calls.push(content.toString());
+    if (calls.length === 1) {
+      await gate;
+      throw new ApplicationError(422, "坏图");
+    }
+    return fixturePrediction;
+  };
+  const running = await startServer(application, true);
+  const url = `http://127.0.0.1:${running.port}/api/predict`;
+  try {
+    const first = requestServer(running.port, "POST", "/api/predict", Buffer.from("first"), {
+      "X-Queue-Id": "first",
+    });
+    await waitForPosition(running.port, "first", 0);
+    const controller = new AbortController();
+    const canceled = fetch(url, {
+      method: "POST", body: "cancel", headers: { "X-Queue-Id": "cancel" }, signal: controller.signal,
+    });
+    await waitForPosition(running.port, "cancel", 1);
+    const next = requestServer(running.port, "POST", "/api/predict", Buffer.from("next"), {
+      "X-Queue-Id": "next",
+    });
+    await waitForPosition(running.port, "next", 2);
+    controller.abort();
+    await assert.rejects(canceled, { name: "AbortError" });
+    await waitForPosition(running.port, "next", 1);
+    await waitForPosition(running.port, "cancel", null);
+    finish();
+    assert.equal((await first).status, 422);
+    assert.equal((await next).status, 200);
+    assert.deepEqual(calls, ["first", "next"]);
+  } finally {
+    finish();
+    await running.close();
+  }
+});
+
+test("an incomplete upload does not block complete images and can be interrupted", async () => {
   const running = await startServer(new FakeApplication(), true);
   try {
     const accepted = once(running.server, "request");
@@ -298,7 +351,7 @@ test("an interrupted upload releases the slot for the next preview request", asy
     upload.on("error", () => undefined);
     upload.write("a");
     const [incoming] = await accepted;
-    assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("next"))).status, 503);
+    assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("next"))).status, 200);
     const interrupted = once(incoming, "aborted");
     upload.destroy();
     await interrupted;
@@ -344,9 +397,12 @@ test("a disconnect during prediction retains the preview slot until the worker f
     ]);
     req.destroy();
     await disconnected;
-    assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("next"))).status, 503);
+    const next = requestServer(running.port, "POST", "/api/predict", Buffer.from("next"), {
+      "X-Queue-Id": "next",
+    });
+    await waitForPosition(running.port, "next", 1);
     finish({ ...fixturePrediction, model_id: "yolo_two_stage" });
-    assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("next"))).status, 200);
+    assert.equal((await next).status, 200);
   } finally {
     finish({ ...fixturePrediction, model_id: "yolo_two_stage" });
     await running.close();
