@@ -222,7 +222,12 @@
 
             <div class="inference-tools">
               <div class="model-field">
-                <strong class="model-label">双阶段 YOLO</strong>
+                <div class="model-actions">
+                  <strong class="model-label">双阶段 YOLO</strong>
+                  <button id="view-result" type="button" aria-controls="result-zone" hidden>
+                    查看结果 <svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron"/></svg>
+                  </button>
+                </div>
                 <p id="model-note" class="model-note">连接就绪后即可识别。</p>
               </div>
               <button id="predict" class="button primary" type="button" data-mode="idle" disabled>
@@ -256,7 +261,7 @@
                 <svg class="icon verdict-icon verdict-icon--error"><use href="#i-alert"/></svg>
               </span>
               <div class="verdict__copy">
-                <p id="result-title" class="result-title">等待一张照片</p>
+                <p id="result-title" class="result-title" tabindex="-1">等待一张照片</p>
                 <p id="result-description" class="result-description">
                   上传图片后点击“开始识别”，判断会显示在这里。
                 </p>

@@ -19,6 +19,7 @@
     error: HTMLElement;
     predict: HTMLButtonElement;
     "predict-text": HTMLElement;
+    "view-result": HTMLButtonElement;
     "result-state": HTMLElement;
     "result-zone": HTMLElement;
     "result-thumb": HTMLImageElement;
@@ -110,6 +111,14 @@
   let serviceName = "识别服务";
   let connectionError = false;
   let maxUploadBytes = 8 * 1024 * 1024;
+  let hasOutcome = false;
+
+  function updateResultLink() {
+    const title = element("result-title").getBoundingClientRect();
+    const reason = element("result-description").getBoundingClientRect();
+    const visible = title.top >= 0 && reason.bottom <= window.innerHeight;
+    element("view-result").hidden = !hasOutcome || visible;
+  }
 
   function updateControls() {
     element("predict").disabled = !file || !metadataReady || busy || reading || connecting;
@@ -137,6 +146,8 @@
   }
 
   function clearResult() {
+    hasOutcome = false;
+    element("view-result").hidden = true;
     element("error").hidden = true;
     setResultState(file ? "ready" : "empty");
     setResultTone("idle");
@@ -386,6 +397,8 @@
         busy = false;
         controller = null;
         updateControls();
+        hasOutcome = true;
+        updateResultLink();
       }
     }
   }
@@ -476,6 +489,14 @@
     window.addEventListener(type, (event) => event.preventDefault());
   }
   element("predict").addEventListener("click", predict);
+  element("view-result").addEventListener("click", () => {
+    element("result-title").focus({ preventScroll: true });
+    element("result-zone").scrollIntoView({ block: "center" });
+  });
+  const resultObserver = new IntersectionObserver(updateResultLink, { threshold: [0, 1] });
+  resultObserver.observe(element("result-description"));
+  resultObserver.observe(element("result-title"));
+  window.addEventListener("resize", updateResultLink);
   element("reconnect").addEventListener("click", connect);
   window.addEventListener("pagehide", () => {
     selectionId += 1;

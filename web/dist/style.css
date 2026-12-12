@@ -713,6 +713,27 @@ body:has(#support:target) .topnav a[href="#support"] {
   min-width: 0;
 }
 
+.model-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-height: 32px;
+}
+
+#view-result {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--mint-soft);
+  color: var(--mint);
+  font-size: var(--text-footnote);
+}
+
 .model-label {
   color: var(--text-soft);
   font-size: var(--text-caption);
@@ -1847,8 +1868,16 @@ tbody tr:last-child td { border-bottom: 0; }
     justify-content: flex-end;
   }
 
-  .preview-stage { min-height: 172px; }
-  .preview-stage img { max-height: 192px; }
+  .dropzone[data-mode="filled"] { min-height: 0; }
+  .preview-stage { min-height: 104px; }
+  .preview-stage img { max-height: clamp(104px, 17vh, 144px); }
+
+  .inference-tools {
+    gap: 8px;
+    padding: 8px 12px 12px;
+  }
+
+  .model-field { gap: 0; }
 
   .support-toggle {
     gap: 6px;
