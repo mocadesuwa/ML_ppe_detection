@@ -29,6 +29,16 @@
             ? Math.max(...run.history.flatMap((row) => [row.train_loss, row.val_loss])) * 1.1
             : 1;
         const chart = element("training-chart");
+        const slider = element("curve-epoch");
+        slider.max = String(run.history.length);
+        const selected = run.history[slider.valueAsNumber - 1];
+        const values = loss
+            ? `训练损失 ${selected.train_loss.toFixed(4)} · 验证损失 ${selected.val_loss.toFixed(4)}`
+            : `验证 Top-1 ${percentage(selected.val_top1)}`;
+        const reading = `第 ${selected.epoch} 轮 · ${values}`;
+        element("epoch-value").textContent = reading;
+        slider.setAttribute("aria-valuetext", reading);
+        element("epoch-reader").hidden = false;
         const width = Math.max(230, chart.getBoundingClientRect().width);
         chart.setAttribute("viewBox", "0 0 " + width + " 240");
         chart.replaceChildren();
@@ -45,6 +55,10 @@
                 x: 37, y: y(value) + 4, "text-anchor": "end", class: "chart-label",
             }, loss ? value.toFixed(2) : `${Math.round(value * 100)}%`));
         }
+        chart.append(svgElement("line", {
+            x1: x(selected.epoch), x2: x(selected.epoch), y1: 20, y2: 191,
+            stroke: "#9aa3b4", "stroke-dasharray": "3 3",
+        }));
         for (const [field, title, color] of series) {
             const points = run.history.map((row) => `${x(row.epoch)},${y(row[field])}`).join(" ");
             if (!loss) {
@@ -57,15 +71,19 @@
             }
             chart.append(svgElement("polyline", { points, fill: "none", stroke: color, "stroke-width": 2.5 }));
             for (const row of run.history) {
-                const dot = svgElement("circle", { cx: x(row.epoch), cy: y(row[field]), r: 3.5, fill: color });
+                const active = row === selected;
+                const dot = svgElement("circle", {
+                    cx: x(row.epoch), cy: y(row[field]), r: active ? 5 : 3, fill: color,
+                    stroke: active ? "#ffffff" : "none", "stroke-width": 1.5,
+                });
                 const value = loss ? row[field].toFixed(4) : percentage(row[field]);
                 dot.append(svgElement("title", {}, `第${row.epoch}轮 · ${title} ${value}`));
                 chart.append(dot);
             }
         }
-        const labelStep = Math.ceil(run.history.length / 6);
+        const labelStep = Math.ceil(run.history.length / (width < 360 ? 4 : 6));
         for (const row of run.history) {
-            if ((row.epoch - 1) % labelStep !== 0 && row.epoch !== run.history.length) {
+            if (row.epoch !== 1 && row.epoch % labelStep !== 0 && row.epoch !== run.history.length) {
                 continue;
             }
             chart.append(svgElement("text", {
@@ -151,6 +169,15 @@
             drawCurve();
         });
     }
+    const table = element("comparison-table");
+    const tableObserver = new ResizeObserver(() => {
+        const scrollable = table.scrollWidth > table.clientWidth;
+        element("table-hint").hidden = !scrollable;
+        table.tabIndex = scrollable ? 0 : -1;
+    });
+    tableObserver.observe(table);
+    tableObserver.observe(element("experiment-rows"));
+    element("curve-epoch").addEventListener("input", drawCurve);
     element("curve-run").addEventListener("change", drawCurve);
     element("curve-metric").addEventListener("change", drawCurve);
     window.addEventListener("resize", drawCurve);

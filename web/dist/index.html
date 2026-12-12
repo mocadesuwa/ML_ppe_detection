@@ -389,6 +389,10 @@
               </label>
             </div>
             <svg id="training-chart" viewBox="0 0 700 240" role="img" aria-label="真实训练曲线"></svg>
+            <div class="epoch-reader" id="epoch-reader" hidden>
+              <div id="epoch-value"></div>
+              <input id="curve-epoch" type="range" min="1" value="1" aria-label="查看训练轮次">
+            </div>
             <p id="curve-caption" class="muted">读取训练历史中…</p>
           </article>
 
@@ -423,7 +427,8 @@
             </div>
             <span id="comparison-counts" class="small-tag">—</span>
           </div>
-          <div class="table-scroll">
+          <p id="table-hint" class="muted" hidden>左右滑动或按方向键查看更多指标，首列固定显示实验方案。</p>
+          <div id="comparison-table" class="table-scroll" role="region" aria-label="历史实验对照表">
             <table>
               <thead>
                 <tr>

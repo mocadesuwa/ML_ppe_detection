@@ -1385,6 +1385,24 @@ select:disabled {
   margin-block: var(--space-4) var(--space-2);
 }
 
+.epoch-reader {
+  padding: 12px 16px 6px;
+  margin-bottom: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  color: var(--mint-light);
+  font-size: var(--text-footnote);
+  font-variant-numeric: tabular-nums;
+}
+
+#curve-epoch {
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  accent-color: var(--mint);
+  cursor: pointer;
+}
+
 .chart-label {
   fill: var(--muted);
   font-family: var(--font-mono);
@@ -1494,6 +1512,11 @@ select:disabled {
   overflow-wrap: anywhere;
 }
 
+#table-hint {
+  margin-bottom: var(--space-2);
+  color: var(--mint-light);
+}
+
 .table-scroll {
   width: 100%;
   margin-bottom: var(--space-3);
@@ -1540,7 +1563,18 @@ tbody tr:last-child td { border-bottom: 0; }
   font-weight: 550;
 }
 
-.selected-run td:first-child {
+.table-scroll :is(th, td):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  box-shadow: 1px 0 var(--line);
+}
+
+.table-scroll th:first-child { z-index: 2; }
+.table-scroll tbody tr td:first-child { background: var(--surface); }
+
+.table-scroll tbody tr.selected-run td:first-child {
+  background: #19302c;
   box-shadow: inset 2px 0 0 var(--mint);
 }
 
