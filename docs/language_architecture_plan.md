@@ -71,6 +71,8 @@ TypeScript 负责网页交互和面向浏览器的 HTTP 服务。Python 负责�
 2026-12-05 11:58 北京时间。阶段 1 网页 TypeScript 迁移完成，CodeBuddy 实施，主 Agent 独立验收。网页应用逻辑和图表源码在 web/src；npm 锁定 TypeScript 5.9.3，严格检查后仍输出原有两个普通 JS 文件。HTML、CSS、服务端和模型未改。更新根 README、web/README.md、.gitignore 及 web 构建配置。
 空目录仅复制配置、锁文件和源码，npm ci、npm run check、npm run build 均通过，两份 JS 的 SHA-256 与交付文件完全相同。项目回归 238 项通过（30.332 秒）。Chrome 验收前两次在选图后等待按钮可用超时；将实窗置前并调整浏览器后台节流参数后完整通过，未确认前两次超时的唯一原因。GPU 识别、下载字段与源图摘要、损坏及多图替换、训练指标和资料切换、清空、390px 布局均通过。未重测 Tk 实窗或重新评价准确率。本次授权阶段 0–1 至此结束。日志 .cache/ts-accept-build.log、.cache/ts-accept-focus.log 和 build.log。
 
+上述根目录历史 `build.log` 的本机归档路径为 `.archive/2026-12-09-ppe-local-archive-batch-01/build.log`。
+
 ## 阶段 2 验收记录
 
 2026-12-05 12:21 北京时间，实施基线 `ba9568b`。阶段 2 的常驻 Python stdio worker 与 Node.js + TypeScript 本机服务已完成，CodeBuddy 实施，主 Agent 复核。旧 Python 服务、Tk 启动器、快捷方式和 `start_demo.cmd` 未改，默认入口仍是旧服务；阶段 3 尚未开始。

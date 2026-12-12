@@ -54,3 +54,5 @@
 **基线未通过佩戴检出与眼部不可辨拒判验收。** 两张正面佩戴图即使定位正确，也分别以 0.968 和 0.976 的分数被判为未戴。当前置信度和头框大小门槛挡不住这类错误。只在本机交付实验入口和权重。
 
 两轮短跑及 24 轮基线均完成，损失有限，核对了主干参数更新、最佳权重重载、数据指纹与预检一致。252 项 Python 回归通过。逐图结果在本机 `results/predictions/goggles_head_v1_test/` 和 `results/predictions/goggles_head_v1_unclear/`。审核、冻结协议及汇总保存在 `.cache/goggles-head-yolo-20261208/`，训练与测试日志在 `build.log`。
+
+本机归档位置为 `.archive/2026-12-09-ppe-local-archive-batch-01/`。上面两份逐图结果和历史 `build.log` 在该目录中保留原相对路径。

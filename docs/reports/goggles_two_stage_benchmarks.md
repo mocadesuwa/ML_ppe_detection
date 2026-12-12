@@ -63,4 +63,6 @@
 
 眼周补检与暗光、小图压力测试可在归档前的 Git 快照中复现，所需的筛选数据、权重、试验日志与逐样本 JSON 保存在本机。[归档前的复现命令](https://github.com/mocadesuwa/ML_ppe_detection/blob/eab5ffec7698e0787bd73c6659fd2d439771e8b3/docs/reports/goggles_two_stage_benchmarks.md#深低头直接定位眼周)
 
+本机产物归档于 `.archive/2026-12-09-ppe-local-archive-batch-01/.cache/ppe-yolo-two-stage-20261208/direct_eye_v1/`。对应的实验及压力测试脚本在 `3c617db` 中归档。
+
 多视野测试只增加了强制替换首段诊断的普通框匹配，没有增加补检的正确结论。另一组用已有头部 YOLO 权重初始化，在相同标注上短跑 2 轮、正式 12 轮（`--warm-head`，复测用 `--head-init`），只独立匹配 2/27，接在原流程上与旋转版相同，暗光及小图也无新增正确；#04 仍无眼框。两组均未接入网页。
