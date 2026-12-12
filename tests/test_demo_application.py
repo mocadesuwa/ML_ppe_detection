@@ -90,7 +90,10 @@ class TrainingSummaryTests(unittest.TestCase):
         self.assertEqual(development["wearing_goggles"] + development["not_wearing_goggles"], 27)
         self.assertEqual(development["excluded"], 12)
         variants = {row["id"]: row for row in development["variants"]}
-        self.assertEqual(summary["published_variant"], "original")
+        self.assertEqual(summary["baseline_variant"], "original")
+        self.assertEqual(summary["release_review"], {
+            "located": 27, "wearing_correct": 4, "not_wearing_correct": 19, "resized": 23,
+        })
         self.assertEqual(variants["original"]["wearing_correct"], 4)
         self.assertEqual(variants["direct_eye"]["located"], 27)
         self.assertEqual(summary["historical_test"], {

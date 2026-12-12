@@ -21,7 +21,7 @@ npm run watch   # 修改源码时持续编译
 - `dist/index.html`：初始显示居中的上传区，选图后显示预览和识别按钮。启动识别后展开结果，桌面并排显示照片与结果，窄屏改为上下排列。下方模型资料常驻展示人脸定位、佩戴判断和普通眼镜复核流程，历史训练曲线、实验对照和数据规则可分别展开。
 - `dist/style.css`：页首参考 [Codex 产品页](https://openai.com/codex/) 的简短标题和操作入口，识别区延续 Penpot Hub / ApeWTF《Dashboard UI Starter Kit》的深色画板、细描边和薄荷绿重点。窄屏改用单列，并保留键盘焦点及减少动态效果支持。
 - `src/app.ts` → `dist/app.js`：拖放和选图预览、异步推理、重连、错误处理与 JSON 下载。页面直接调用双阶段 YOLO。回环地址显示本机文案，经代理访问时提示图片在服务器内存中处理。
-- `src/training.ts` → `dist/training.js`：渲染训练曲线、整图定位与判定对照、裁剪数据和历史盲测。数据来自单独维护的 `dist/training-summary.json`，不是 TypeScript 编译生成。整图对照为历史实验：正式推理包含旋转补检与普通眼镜反向排除，独立眼周补检仍未接入。[实验记录](../docs/reports/goggles_two_stage_benchmarks.md)
+- `src/training.ts` → `dist/training.js`：根据 `dist/training-summary.json` 展示首轮、最佳轮和末轮验证指标。整图对照按全部开发图、正确定位图分别计算判对比例，排除图单独统计。数据与规则面板分开展示当前判断规则、发布版开发集复评、封存盲测和历史裁片分布。发布版复评中 23 张超限图片经缩小和重新编码，整图判对 23/27，与历史原图实验分开记录。更新历史摘要时一并核对页面的实验解读。详见[历史实验记录](../docs/reports/goggles_two_stage_benchmarks.md)和[生产发布记录](../docs/releases/production-2026-12-09.md)。
 - `dist/favicon.svg`：与页首一致的护目镜标记；在 `server/src/http.ts` 的静态资源表中登记。
 
 ## 图标与状态

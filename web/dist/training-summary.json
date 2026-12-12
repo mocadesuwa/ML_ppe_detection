@@ -1,6 +1,12 @@
 {
   "format_version": 2,
-  "published_variant": "original",
+  "baseline_variant": "original",
+  "release_review": {
+    "located": 27,
+    "wearing_correct": 4,
+    "not_wearing_correct": 19,
+    "resized": 23
+  },
   "crop_counts": {
     "train": {
       "wearing_goggles": 28,
@@ -14,7 +20,7 @@
   "classifier_runs": [
     {
       "id": "original",
-      "title": "原版 · 历史基线",
+      "title": "历史基线",
       "training_crops": 90,
       "history": [
         {
@@ -141,7 +147,7 @@
     },
     {
       "id": "merged",
-      "title": "合并旧头像训练数据",
+      "title": "基线 + 旧头像训练样本",
       "training_crops": 182,
       "history": [
         {
@@ -268,7 +274,7 @@
     },
     {
       "id": "synthetic",
-      "title": "加入合成角度样本",
+      "title": "合并数据 + 合成角度样本",
       "training_crops": 190,
       "history": [
         {
@@ -401,7 +407,7 @@
     "variants": [
       {
         "id": "original",
-        "title": "原版 · 历史基线",
+        "title": "历史基线",
         "located": 24,
         "wearing_correct": 4,
         "not_wearing_correct": 17,
@@ -410,7 +416,7 @@
       },
       {
         "id": "merged",
-        "title": "合并旧头像训练数据",
+        "title": "合并旧头像",
         "located": 24,
         "wearing_correct": 4,
         "not_wearing_correct": 18,
@@ -419,7 +425,7 @@
       },
       {
         "id": "synthetic",
-        "title": "加入合成角度样本",
+        "title": "加合成角度图",
         "located": 24,
         "wearing_correct": 3,
         "not_wearing_correct": 16,
@@ -428,7 +434,7 @@
       },
       {
         "id": "roll",
-        "title": "零脸时旋转补检",
+        "title": "旋转补检",
         "located": 27,
         "wearing_correct": 5,
         "not_wearing_correct": 19,
@@ -437,7 +443,7 @@
       },
       {
         "id": "direct_eye",
-        "title": "旋转后再补检眼周",
+        "title": "旋转＋眼周",
         "located": 27,
         "wearing_correct": 5,
         "not_wearing_correct": 19,

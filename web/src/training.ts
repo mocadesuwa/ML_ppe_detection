@@ -15,10 +15,16 @@
     "training-error": HTMLElement;
     "experiment-rows": HTMLElement;
     "data-count": HTMLElement;
-    "split-counts": HTMLElement;
+    "run-scope": HTMLElement;
+    "best-label": HTMLElement;
+    "curve-first": HTMLElement;
+    "curve-best": HTMLElement;
+    "curve-last": HTMLElement;
+    "curve-legend": HTMLElement;
     "comparison-counts": HTMLElement;
     "development-correct": HTMLElement;
     "development-wearing": HTMLElement;
+    "review-note": HTMLElement;
     "test-correct": HTMLElement;
     "test-wearing": HTMLElement;
     "data-breakdown": HTMLElement;
@@ -59,7 +65,13 @@
 
   interface TrainingSummary {
     format_version: number;
-    published_variant: string;
+    baseline_variant: string;
+    release_review: {
+      located: number;
+      wearing_correct: number;
+      not_wearing_correct: number;
+      resized: number;
+    };
     crop_counts: Record<"train" | "val", Counts>;
     classifier_runs: ClassifierRun[];
     development: Counts & {
@@ -95,6 +107,25 @@
     return node;
   }
 
+  function describeRun(run: ClassifierRun, loss: boolean) {
+    const rows = run.history;
+    const best = rows.reduce((previous, row) => {
+      const improved = loss
+        ? row.val_loss < previous.val_loss
+        : row.val_top1 > previous.val_top1;
+      return improved ? row : previous;
+    });
+    const format = (row: HistoryRow) => loss ? row.val_loss.toFixed(4) : percentage(row.val_top1);
+    element("run-scope").textContent = `${run.training_crops} 张训练裁片 · ${rows.length} 轮`;
+    element("curve-first").textContent = format(rows[0]);
+    element("curve-last").textContent = format(rows[rows.length - 1]);
+    element("curve-best").textContent = format(best);
+    element("best-label").textContent = `${loss ? "最低" : "最高"} · 第 ${best.epoch} 轮`;
+    element("curve-caption").textContent = loss
+      ? "上方摘要比较验证损失，数值越低越好。训练损失下降时，验证损失仍可能上升。"
+      : "Top-1 按最高分选类，每多判对 1 张约提高 4.17 个百分点。并列最高时标出首次达到的轮次。这里不计入整图定位、拒判和普通眼镜复核。";
+  }
+
   function drawCurve() {
     if (!summary || element("training").hidden) {
       return;
@@ -102,7 +133,7 @@
     const run = summary.classifier_runs.find((item) => item.id === element("curve-run").value)!;
     const loss = element("curve-metric").value === "loss";
     const series: Array<[HistoryField, string, string]> = loss
-      ? [["train_loss", "训练损失", "#7d8498"], ["val_loss", "验证损失", "#31efb8"]]
+      ? [["train_loss", "训练损失", "#97afff"], ["val_loss", "验证损失", "#31efb8"]]
       : [["val_top1", "验证 Top-1", "#31efb8"]];
     const maximum = loss
       ? Math.max(...run.history.flatMap((row) => [row.train_loss, row.val_loss])) * 1.1
@@ -172,10 +203,25 @@
     chart.append(svgElement("text", {
       x: width / 2, y: 231, "text-anchor": "middle", class: "chart-label",
     }, "训练轮次 / epoch"));
-    const scope = `${run.training_crops} 张训练裁剪 · ${run.history.length} 轮`;
-    element("curve-caption").textContent = loss
-      ? `${scope}。灰色为训练损失，青色为验证损失。`
-      : `${scope}。Top-1 按最高分选类，未计入整图找脸和 0.70 拒判门槛。`;
+    describeRun(run, loss);
+    const legend = element("curve-legend");
+    legend.replaceChildren();
+    for (const [, title, color] of series) {
+      const label = document.createElement("span");
+      label.textContent = title;
+      label.style.setProperty("--series", color);
+      legend.append(label);
+    }
+  }
+
+  function comparisonCell(correct: number, total: number) {
+    const cell = document.createElement("td");
+    cell.className = "comparison-value";
+    cell.textContent = `${correct}/${total}`;
+    const rate = document.createElement("span");
+    rate.textContent = total ? percentage(correct / total) : "—";
+    cell.append(rate);
+    return cell;
   }
 
   function renderSummary(data: TrainingSummary) {
@@ -183,7 +229,7 @@
       throw new Error("训练摘要版本不匹配");
     }
     const development = data.development;
-    const current = development.variants.find((variant) => variant.id === data.published_variant)!;
+    const review = data.release_review;
     const total = development.wearing_goggles + development.not_wearing_goggles;
     const totals = Object.entries(data.crop_counts).map(([name, counts]) => ({
       name,
@@ -191,14 +237,20 @@
       total: counts.not_wearing_goggles + counts.wearing_goggles,
     }));
     const splitNames: Record<string, string> = {train: "训练", val: "验证"};
-    element("data-count").textContent = totals.reduce((sum, item) => sum + item.total, 0) + " 张";
-    element("split-counts").textContent = totals.map((item) => `${splitNames[item.name]} ${item.total}`).join(" / ");
+    element("data-count").textContent = totals.reduce((sum, item) => sum + item.total, 0) + " 张眼周裁片";
     element("comparison-counts").textContent = `${total} 张整图 + ${development.excluded} 张排除图`;
-    element("development-correct").textContent = `${current.wearing_correct + current.not_wearing_correct}/${total}`;
-    element("development-wearing").textContent = `佩戴判对 ${current.wearing_correct}/${development.wearing_goggles}`;
+    const reviewCorrect = review.wearing_correct + review.not_wearing_correct;
+    element("development-correct").textContent = `${reviewCorrect}/${total}`;
+    element("development-wearing").textContent =
+      `佩戴判对 ${review.wearing_correct}/${development.wearing_goggles}，` +
+      `未佩戴判对 ${review.not_wearing_correct}/${development.not_wearing_goggles}`;
+    element("review-note").textContent =
+      `发布版复评了 ${total} 张开发图，其中 ${review.resized} 张超出像素限制，缩小后重新编码。` +
+      `定位成功 ${review.located}/${total}，定位后判对 ${reviewCorrect}/${review.located}，` +
+      `整图判对率为 ${percentage(reviewCorrect / total)}。`;
     const test = data.historical_test;
     element("test-correct").textContent = `${test.correct}/${test.images}`;
-    element("test-wearing").textContent = `佩戴判对 ${test.wearing_correct}/${test.wearing_images} · 已封存`;
+    element("test-wearing").textContent = `佩戴判对 ${test.wearing_correct}/${test.wearing_images}`;
     for (const run of data.classifier_runs) {
       const option = document.createElement("option");
       option.value = run.id;
@@ -207,30 +259,42 @@
     }
     for (const variant of development.variants) {
       const row = document.createElement("tr");
-      if (variant.id === data.published_variant) {
+      if (variant.id === data.baseline_variant) {
         row.className = "selected-run";
       }
-      const values = [
-        variant.title, `${variant.located}/${total}`,
-        `${variant.wearing_correct + variant.not_wearing_correct}/${total}`,
-        `${variant.wearing_correct}/${development.wearing_goggles}`,
-        `${variant.not_wearing_correct}/${development.not_wearing_goggles}`,
-        variant.false_wearing, `${variant.excluded_rejected}/${development.excluded}`,
-      ];
-      for (const value of values) {
-        const cell = document.createElement("td");
-        cell.textContent = String(value);
-        row.append(cell);
-      }
+      const correct = variant.wearing_correct + variant.not_wearing_correct;
+      const name = document.createElement("td");
+      name.textContent = variant.title;
+      const errors = document.createElement("td");
+      errors.textContent = `${variant.false_wearing} 张`;
+      row.append(
+        name,
+        comparisonCell(correct, total),
+        comparisonCell(variant.located, total),
+        comparisonCell(correct, variant.located),
+        comparisonCell(variant.wearing_correct, development.wearing_goggles),
+        comparisonCell(variant.not_wearing_correct, development.not_wearing_goggles),
+        errors,
+        comparisonCell(variant.excluded_rejected, development.excluded),
+      );
       element("experiment-rows").append(row);
     }
     for (const item of totals) {
       const box = document.createElement("p");
       const title = document.createElement("strong");
-      title.textContent = `${splitNames[item.name]}裁剪 · ${item.total} 张`;
+      title.textContent = `${splitNames[item.name]}集 · ${item.total} 张`;
+      const bar = document.createElement("span");
+      bar.className = "split-bar";
+      bar.setAttribute("aria-hidden", "true");
+      bar.style.setProperty("--wearing", percentage(item.wearing_goggles / item.total));
       const detail = document.createElement("span");
-      detail.textContent = `未佩戴 ${item.not_wearing_goggles} / 佩戴 ${item.wearing_goggles}`;
-      box.append(title, detail);
+      detail.className = "split-labels";
+      const wearing = document.createElement("span");
+      wearing.textContent = `佩戴 ${item.wearing_goggles}`;
+      const missing = document.createElement("span");
+      missing.textContent = `未佩戴 ${item.not_wearing_goggles}`;
+      detail.append(wearing, missing);
+      box.append(title, bar, detail);
       element("data-breakdown").append(box);
     }
     summary = data;

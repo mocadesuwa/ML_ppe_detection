@@ -401,80 +401,68 @@
 
         <p id="training-error" class="error" role="alert" hidden></p>
 
-        <section id="training" class="training-grid" aria-label="训练记录" hidden>
-          <article class="card chart-card">
-            <div class="section-heading">
-              <div>
-                <h2>历史训练曲线</h2>
-                <p class="section-heading__note">三组 YOLO11n-cls 实验使用同一批 24 张验证裁剪。</p>
-              </div>
+        <section id="training" class="card chart-card" aria-labelledby="training-toggle" hidden>
+          <div class="section-heading">
+            <div>
+              <h2>眼周分类器的训练表现</h2>
+              <p class="section-heading__note">三组历史实验共用 24 张验证裁片，其中 6 张佩戴、18 张未佩戴。</p>
             </div>
-            <div class="chart-controls">
-              <label>
-                查看实验
-                <span class="select-wrap">
-                  <select id="curve-run" aria-label="训练曲线实验"></select>
-                  <svg class="icon select-wrap__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
-                </span>
-              </label>
-              <label>
-                曲线指标
-                <span class="select-wrap">
-                  <select id="curve-metric" aria-label="训练曲线指标">
-                    <option value="top1">验证 Top-1</option>
-                    <option value="loss">训练 / 验证损失</option>
-                  </select>
-                  <svg class="icon select-wrap__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
-                </span>
-              </label>
-            </div>
-            <svg id="training-chart" viewBox="0 0 700 240" role="img" aria-label="真实训练曲线"></svg>
-            <div class="epoch-reader" id="epoch-reader" hidden>
-              <div id="epoch-value"></div>
-              <input id="curve-epoch" type="range" min="1" value="1" aria-label="查看训练轮次">
-            </div>
-            <p id="curve-caption" class="muted">读取训练历史中…</p>
-          </article>
-
-          <aside class="card decision-card">
-            <span class="decision-card__badge">分类阶段</span>
-            <h2>如何读这张图</h2>
-            <p class="decision-card__body">
-              每个点代表一轮训练。三组实验都使用相同的验证集，其中佩戴 6 张、未佩戴 18 张。
-            </p>
-            <dl class="recipe">
-              <div>
-                <dt>验证 Top-1</dt>
-                <dd>取分数最高的类别，统计判对的比例。每多判对 1 张，指标约提高 4.17 个百分点。</dd>
-              </div>
-              <div>
-                <dt>损失曲线</dt>
-                <dd>灰线表示训练损失，薄荷绿线表示验证损失。训练损失下降时，验证损失仍可能上升。</dd>
-              </div>
-              <div>
-                <dt>适用范围</dt>
-                <dd>曲线只反映裁剪后的分类表现，未计入人脸定位、拒判和普通眼镜复核。</dd>
-              </div>
-            </dl>
-          </aside>
+            <span id="run-scope" class="small-tag"></span>
+          </div>
+          <div class="chart-controls">
+            <label>
+              查看实验
+              <span class="select-wrap">
+                <select id="curve-run" aria-label="训练曲线实验"></select>
+                <svg class="icon select-wrap__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+              </span>
+            </label>
+            <label>
+              曲线指标
+              <span class="select-wrap">
+                <select id="curve-metric" aria-label="训练曲线指标">
+                  <option value="top1">验证 Top-1</option>
+                  <option value="loss">训练 / 验证损失</option>
+                </select>
+                <svg class="icon select-wrap__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
+              </span>
+            </label>
+          </div>
+          <dl class="curve-summary" aria-label="验证指标摘要">
+            <div><dt>首轮</dt><dd id="curve-first">—</dd></div>
+            <div><dt id="best-label">最佳轮次</dt><dd id="curve-best">—</dd></div>
+            <div><dt>末轮</dt><dd id="curve-last">—</dd></div>
+          </dl>
+          <div class="chart-legend" id="curve-legend"></div>
+          <svg id="training-chart" viewBox="0 0 700 240" role="img" aria-label="历史训练曲线"></svg>
+          <div class="epoch-reader" id="epoch-reader" hidden>
+            <div id="epoch-value"></div>
+            <input id="curve-epoch" type="range" min="1" value="1" aria-label="查看训练轮次">
+          </div>
+          <p id="curve-caption" class="muted"></p>
         </section>
 
         <section id="experiments" class="card support-panel" aria-labelledby="experiments-toggle" hidden>
           <div class="section-heading">
             <div>
-              <h2>历史整图实验对照</h2>
-              <p class="section-heading__note">同一批开发图上的历史对照，比较定位、最终判断与拒判。</p>
+              <h2>五种方案的整图表现</h2>
+              <p class="section-heading__note">历史开发集对照 · 所有方案均早于当前的普通眼镜复核版。</p>
             </div>
             <span id="comparison-counts" class="small-tag">—</span>
           </div>
+          <p class="experiment-finding">
+            <strong>旋转补检多判对 3 张整图</strong>
+            基线判对 21 张，旋转补检判对 24 张。两者都把 1 张未佩戴照片误判为佩戴。再加眼周补检，判对数量没有增加。
+          </p>
           <p id="table-hint" class="muted" hidden>左右滑动或按方向键查看更多指标</p>
           <div id="comparison-table" class="table-scroll" role="region" aria-label="历史实验对照表">
             <table>
               <thead>
                 <tr>
                   <th scope="col">实验方案</th>
-                  <th scope="col">定位正确</th>
                   <th scope="col">整图判对</th>
+                  <th scope="col">定位正确</th>
+                  <th scope="col">定位后判对</th>
                   <th scope="col">佩戴判对</th>
                   <th scope="col">未佩戴判对</th>
                   <th scope="col">误报佩戴</th>
@@ -485,50 +473,57 @@
             </table>
           </div>
           <p class="muted">
-            表中各方案均早于当前的普通眼镜复核版本。独立眼周补检仅用于离线实验。历史旋转方案在缩小图压力测试中曾多给出一次错误判断。
+            整图判对以 27 张开发图为分母，定位后判对只计入定位正确的图片。另用 12 张排除图检查模型能否拒判。
+            旋转方案在缩小图测试中曾多给出一次错误判断。独立眼周补检仅用于离线实验。
           </p>
         </section>
 
-        <section id="data-details" class="support-panel" aria-labelledby="data-toggle" hidden>
-          <div class="stat-row" aria-label="双阶段 YOLO 数据概览">
-            <article class="stat">
-              <span>历史基线分类裁剪</span>
-              <strong id="data-count">—</strong>
-              <p id="split-counts">正在读取划分</p>
-            </article>
-            <article class="stat">
-              <span>历史基线开发整图判对</span>
-              <strong id="development-correct">—</strong>
-              <p id="development-wearing">—</p>
-            </article>
-            <article class="stat">
-              <span>历史基线盲测符合预期</span>
-              <strong id="test-correct">—</strong>
-              <p id="test-wearing">—</p>
-            </article>
-          </div>
-
-          <div class="card data-card">
-            <div id="data-breakdown" class="data-breakdown" aria-label="数据划分与类别数量"></div>
-            <p class="muted">
-              分类曲线基于验证裁剪。整图对照包含自动找脸、分类和拒判，另保留历史盲测记录。
-            </p>
+        <section id="data-details" class="card support-panel" aria-labelledby="data-toggle" hidden>
+          <div class="section-heading">
+            <div>
+              <h2>如何判断护目镜佩戴</h2>
+              <p class="section-heading__note">当前规则适用于单人静态照片。分类分数反映模型对类别的偏向，不能当作正确率。</p>
+            </div>
           </div>
 
           <section class="rules" aria-label="判断规则">
             <div>
               <svg class="icon rule-icon rule-icon--wearing" aria-hidden="true"><use href="#i-goggles-check"/></svg>
-              <p><strong>佩戴</strong>防护镜清楚覆盖眼部</p>
+              <p><strong>已佩戴</strong>护目镜处于眼部位置，清楚覆盖双眼。</p>
             </div>
             <div>
               <svg class="icon rule-icon rule-icon--missing" aria-hidden="true"><use href="#i-goggles-off"/></svg>
-              <p><strong>未佩戴</strong>无防护镜、普通眼镜、太阳镜或额头佩戴</p>
+              <p><strong>未佩戴</strong>没有护目镜、仅戴普通眼镜或太阳镜，或将护目镜推到额头。</p>
             </div>
             <div>
               <svg class="icon rule-icon rule-icon--scope" aria-hidden="true"><use href="#i-info"/></svg>
-              <p><strong>无法判断</strong>未定位到唯一可靠人脸，或分类分数不足且没有足够的普通眼镜排除证据</p>
+              <p><strong>无法判断</strong>多人、背脸、找不到可靠人脸，或分类和复核证据都不足。请换一张正面照。</p>
             </div>
           </section>
+          <div class="section-heading archive-heading">
+            <div>
+              <h3>发布版复评与历史盲测</h3>
+              <p class="section-heading__note" id="review-note"></p>
+            </div>
+          </div>
+          <div class="stat-row">
+            <article class="stat">
+              <span>发布版 · 开发整图判对（含缩图）</span>
+              <strong id="development-correct">—</strong>
+              <p id="development-wearing">—</p>
+            </article>
+            <article class="stat">
+              <span>早期版本 · 封存盲测符合预期</span>
+              <strong id="test-correct">—</strong>
+              <p id="test-wearing">—</p>
+            </article>
+          </div>
+          <p class="muted">历史盲测中，3 张实际佩戴的照片均未判对。样本量有限，不能用这组结果推算当前版本的准确率。</p>
+          <div class="section-heading archive-heading">
+            <h3>历史训练与验证裁片</h3>
+            <span id="data-count" class="small-tag">—</span>
+          </div>
+          <div id="data-breakdown" class="data-breakdown" aria-label="训练和验证裁片的类别分布"></div>
         </section>
       </section>
 
