@@ -125,6 +125,7 @@
 
       <section id="overview" class="masthead" aria-labelledby="page-title">
         <div class="masthead__intro">
+          <span class="eyebrow" aria-hidden="true">PPE / VISION DASHBOARD</span>
           <h1 id="page-title">护目镜佩戴识别</h1>
           <p class="lead">
             上传单人照片，查看护目镜是否正确覆盖双眼。
@@ -152,7 +153,39 @@
           <div class="card-body">
             <div id="dropzone" class="dropzone" data-mode="empty" aria-label="照片拖放区域">
               <div id="empty-preview" class="empty-preview">
-                <svg class="empty-preview__glyph" aria-hidden="true"><use href="#i-image-insert"/></svg>
+                <svg class="visor" viewBox="0 0 320 120" aria-hidden="true" fill="none" stroke-linejoin="round">
+                  <defs>
+                    <linearGradient id="lens" x2="0.3" y2="1">
+                      <stop stop-color="#89ffeb" stop-opacity=".46"/>
+                      <stop offset=".5" stop-color="#239e98" stop-opacity=".22"/>
+                      <stop offset="1" stop-color="#40fbd2" stop-opacity=".05"/>
+                    </linearGradient>
+                    <linearGradient id="rim" x2="0" y2="1">
+                      <stop stop-color="#defff8"/>
+                      <stop offset=".45" stop-color="#46f9cd"/>
+                      <stop offset="1" stop-color="#198b80"/>
+                    </linearGradient>
+                    <g id="half-frame">
+                      <path d="M62 47 27 35 22 41v24l43 17" fill="#114038" stroke="#45b199"/>
+                      <path d="m23 45 30 11m-30 4 28 11M32 38v30m5-28v30" stroke="#80efdb" opacity=".5"/>
+                      <path d="M160 14Q90 12 58 29Q49 33 49 48l6 30q3 15 22 19l46 5q12 1 19-11l10-16q3-4 8-4"
+                            fill="#103532" stroke="#5ed4ba" stroke-width="1.5"/>
+                      <path d="M76 29q31-10 75-9m-63 6 4 6m6-8 4 6m7-8 4 7m7-8 4 7" stroke="#77f3d8"/>
+                      <path d="M46 44h12l5 34-13-2Z" fill="#184942" stroke="#7ee6ca"/>
+                      <path d="m51 51 3 17" stroke="#7ee6ca" stroke-width="2"/>
+                    </g>
+                  </defs>
+                  <path d="M6 31V8h23m262 0h23v23m0 58v23h-23m-262 0H6V89" stroke="#56eaca" opacity=".65"/>
+                  <use href="#half-frame"/>
+                  <use href="#half-frame" transform="translate(320 0) scale(-1 1)"/>
+                  <path d="M160 30Q99 26 68 39Q59 43 61 56l7 31q3 13 20 15l36 4q12 1 18-9l12-19q6-9 12 0l12 19q6 10 18 9l36-4q17-2 20-15l7-31q2-13-7-17Q221 26 160 30Z"
+                        fill="url(#lens)" stroke="url(#rim)" stroke-width="3"/>
+                  <path d="M160 36Q98 32 71 45q-5 2-4 10l7 30q2 9 15 11l35 4q8 1 13-7l12-19q11-15 22 0l12 19q5 8 13 7l35-4q13-2 15-11l7-30q1-8-4-10Q222 32 160 36Z"
+                        stroke="#8affe6" opacity=".6"/>
+                  <path d="m104 38-26 51 16 5 30-58Zm27-2-30 59 6 1 30-60Zm81 2-28 54 6 6 30-59Z"
+                        fill="#b2fff5" opacity=".15"/>
+                  <path d="M10 60h300" stroke="#65ffd7" stroke-dasharray="2 5" opacity=".55"/>
+                </svg>
                 <h3>拖放一张单人照片</h3>
                 <p class="empty-preview__hint">请选择双眼清晰可见的照片。</p>
                 <button id="choose" class="button secondary" type="button">
@@ -216,7 +249,7 @@
             <div class="verdict">
               <span class="verdict__icon" aria-hidden="true">
                 <img id="result-thumb" class="verdict__thumb" alt="" hidden>
-                <svg class="icon verdict-icon verdict-icon--empty"><use href="#i-image-insert"/></svg>
+                <svg class="icon verdict-icon verdict-icon--empty"><use href="#i-brand"/></svg>
                 <svg class="icon verdict-icon verdict-icon--busy"><use href="#i-spinner"/></svg>
                 <svg class="icon verdict-icon verdict-icon--positive"><use href="#i-goggles-check"/></svg>
                 <svg class="icon verdict-icon verdict-icon--negative"><use href="#i-goggles-off"/></svg>
@@ -275,8 +308,31 @@
       </section>
 
       <section id="support" class="support" aria-label="模型资料">
-        <div class="support-tools" role="group" aria-label="模型资料">
-          <span class="support-label">模型资料</span>
+        <article class="card model-overview">
+          <div class="card-heading">
+            <h2>
+              <svg class="icon" aria-hidden="true"><use href="#i-columns"/></svg>
+              模型资料
+            </h2>
+            <span class="model-name">双阶段 YOLO · 普通眼镜复核</span>
+          </div>
+          <ol class="model-steps">
+            <li>
+              <h3>定位人脸</h3>
+              <p>YOLOv8n-face 在整图中定位人脸。漏检时尝试旋转补检，找不到唯一可靠的人脸时返回“无法判断”。</p>
+            </li>
+            <li>
+              <h3>判断佩戴</h3>
+              <p>YOLO11n-cls 分析 224 × 224 像素的眼周图像。两类中较高的分数达到 0.70 时，模型给出初步判断。</p>
+            </li>
+            <li>
+              <h3>排除普通眼镜</h3>
+              <p>两种裁剪下的普通眼镜分数均达到 0.70 时，判为未佩戴。若初判和复核都缺少证据，则返回“无法判断”。</p>
+            </li>
+          </ol>
+        </article>
+        <div class="support-tools" role="group" aria-label="历史实验与判断规则">
+          <span class="support-label">历史实验与判断规则</span>
           <div class="segmented">
             <button id="training-toggle" class="support-toggle" type="button" aria-controls="training" aria-expanded="false">
               <svg class="icon support-toggle__icon" aria-hidden="true"><use href="#i-curve"/></svg>
@@ -302,7 +358,7 @@
           <article class="card chart-card">
             <div class="section-heading">
               <div>
-                <h2>第二阶段分类训练</h2>
+                <h2>历史训练曲线</h2>
                 <p class="section-heading__note">三组 YOLO11n-cls 实验使用同一批 24 张验证裁剪。</p>
               </div>
             </div>
@@ -330,28 +386,23 @@
           </article>
 
           <aside class="card decision-card">
-            <span class="decision-card__badge">双阶段 YOLO</span>
-            <h2>护目镜识别流程</h2>
-            <p class="model-name">YOLOv8n-face → YOLO11n-cls</p>
+            <span class="decision-card__badge">分类阶段</span>
+            <h2>如何读这张图</h2>
             <p class="decision-card__body">
-              先定位人脸（漏检时尝试补检），再用眼周裁片判断佩戴，并对符合条件的结果做普通眼镜反向排除。
+              每个点代表一轮训练。三组实验都使用相同的验证集，其中佩戴 6 张、未佩戴 18 张。
             </p>
             <dl class="recipe">
               <div>
-                <dt>第一阶段</dt>
-                <dd>640 × 640 图像内定位唯一人脸</dd>
+                <dt>验证 Top-1</dt>
+                <dd>取分数最高的类别，统计判对的比例。每多判对 1 张，指标约提高 4.17 个百分点。</dd>
               </div>
               <div>
-                <dt>第二阶段</dt>
-                <dd>224 × 224 裁剪内判断护目镜佩戴</dd>
+                <dt>损失曲线</dt>
+                <dd>灰线表示训练损失，薄荷绿线表示验证损失。训练损失下降时，验证损失仍可能上升。</dd>
               </div>
               <div>
-                <dt>分类门槛</dt>
-                <dd>主分类器：最高分类分数至少为 0.70 才给出佩戴或未佩戴的初判</dd>
-              </div>
-              <div>
-                <dt>无法判断</dt>
-                <dd>没有唯一可靠人脸，或分类与反向排除的证据都不足</dd>
+                <dt>适用范围</dt>
+                <dd>曲线只反映裁剪后的分类表现，未计入人脸定位、拒判和普通眼镜复核。</dd>
               </div>
             </dl>
           </aside>
@@ -360,7 +411,7 @@
         <section id="experiments" class="card support-panel" aria-labelledby="experiments-toggle" hidden>
           <div class="section-heading">
             <div>
-              <h2>双阶段 YOLO 整图对照</h2>
+              <h2>历史整图实验对照</h2>
               <p class="section-heading__note">同一批开发图上的历史对照，比较定位、最终判断与拒判。</p>
             </div>
             <span id="comparison-counts" class="small-tag">—</span>
@@ -382,7 +433,7 @@
             </table>
           </div>
           <p class="muted">
-            下表保留历史对照，不是当前发布版的成绩。正式推理使用旋转补检，并在分类后进行普通眼镜反向排除；独立眼周补检仍是离线实验。历史旋转方案在缩小图压力测试中曾多给出一次错误判断。
+            表中各方案均早于当前的普通眼镜复核版本。独立眼周补检仅用于离线实验。历史旋转方案在缩小图压力测试中曾多给出一次错误判断。
           </p>
         </section>
 

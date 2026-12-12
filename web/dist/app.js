@@ -86,7 +86,7 @@
             : "上传图片后点击“开始识别”，判断会显示在这里。";
         for (const prefix of ["wearing", "not-wearing"]) {
             element(prefix + "-score").textContent = "—";
-            element(prefix + "-bar").style.width = "0%";
+            element(prefix + "-bar").style.removeProperty("--score");
             element(prefix + "-bar").classList.remove("is-selected");
             element(prefix + "-bar").setAttribute("aria-valuenow", "0");
         }
@@ -226,7 +226,7 @@
             ]) {
                 const percent = probabilities[key] * 100;
                 element(prefix + "-score").textContent = percent.toFixed(1) + "%";
-                element(prefix + "-bar").style.width = percent + "%";
+                element(prefix + "-bar").style.setProperty("--score", percent + "%");
                 element(prefix + "-bar").classList.toggle("is-selected", result.label === key);
                 element(prefix + "-bar").setAttribute("aria-valuenow", percent.toFixed(1));
             }
