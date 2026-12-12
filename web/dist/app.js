@@ -64,7 +64,7 @@
     function updateControls() {
         element("predict").disabled = !file || !metadataReady || busy || reading || connecting;
         const retry = element("result-zone").dataset.state === "error";
-        const action = retry ? "重新识别" : "开始识别";
+        const action = retry ? "重新识别" : hasOutcome ? "再次识别" : "开始识别";
         element("predict-text").textContent = busy ? "识别中…" : reading ? "正在读取…" : action;
         element("predict").dataset.mode = busy || reading ? "busy" : "idle";
         element("reconnect").disabled = busy || connecting;
@@ -80,6 +80,7 @@
     }
     function setResultState(state) {
         element("result-zone").dataset.state = state;
+        element("result-card").hidden = state === "empty";
     }
     function setResultTone(tone) {
         element("result-state").dataset.tone = tone;
@@ -88,21 +89,17 @@
         hasOutcome = false;
         element("view-result").hidden = true;
         element("error").hidden = true;
-        setResultState(file ? "ready" : "empty");
-        setResultTone("idle");
-        element("result-state").textContent = file ? "图片就绪" : "等待图片";
-        element("result-title").textContent = file ? "图片已就绪" : "等待一张照片";
-        element("result-description").textContent = file
-            ? "点击“开始识别”查看模型判断。"
-            : "上传图片后点击“开始识别”，判断会显示在这里。";
+        setResultState("empty");
+        element("result-state").textContent = "";
+        element("result-title").textContent = "";
+        element("result-description").textContent = "";
         for (const prefix of ["wearing", "not-wearing"]) {
             element(prefix + "-score").textContent = "—";
             element(prefix + "-bar").style.removeProperty("--score");
             element(prefix + "-bar").classList.remove("is-selected");
             element(prefix + "-bar").setAttribute("aria-valuenow", "0");
         }
-        element("scores").hidden = false;
-        element("scores").classList.add("is-pending");
+        element("scores").hidden = true;
         element("score-note").hidden = true;
         element("result-meta").hidden = true;
         element("result-footer").hidden = true;
@@ -136,8 +133,6 @@
             file = null;
             connectionError = false;
             element("preview").removeAttribute("src");
-            element("result-thumb").removeAttribute("src");
-            element("result-thumb").hidden = true;
             if (previewURL) {
                 URL.revokeObjectURL(previewURL);
                 previewURL = null;
@@ -181,8 +176,6 @@
             preview.src = previewURL;
             preview.width = candidate.naturalWidth;
             preview.height = candidate.naturalHeight;
-            element("result-thumb").src = previewURL;
-            element("result-thumb").hidden = false;
             element("filename").textContent = file.name;
             element("file-details").textContent = candidate.naturalWidth + " × "
                 + candidate.naturalHeight + " px · " + (file.size / 1024).toFixed(1) + " KiB";
@@ -229,7 +222,6 @@
         element("result-description").textContent = description;
         const probabilities = result.probabilities;
         element("scores").hidden = !probabilities;
-        element("scores").classList.remove("is-pending");
         element("score-note").hidden = !probabilities;
         if (probabilities) {
             for (const [prefix, key] of [
@@ -361,13 +353,10 @@
             if (!model) {
                 throw new Error("服务没有提供双阶段 YOLO");
             }
-            element("model-note").textContent = model.note;
             serviceName = metadata.server_preview || externalEntry ? "服务器" : "本机服务";
-            element("processing-note").textContent = metadata.server_preview
-                ? "点击识别后，图片将上传至服务器，在内存中处理"
-                : externalEntry
-                    ? "通过外部页面访问，图片会上传到这台服务器，在内存中处理"
-                    : "图片仅在本机处理";
+            element("processing-note").textContent = metadata.server_preview || externalEntry
+                ? "点击识别后上传，仅在服务器内存中处理"
+                : "图片仅在本机处理";
             metadataReady = true;
             maxUploadBytes = metadata.max_upload_bytes || maxUploadBytes;
             setConnection(true, serviceName + "已连接");
@@ -379,7 +368,6 @@
         catch {
             metadataReady = false;
             setConnection(false, serviceName + "未连接");
-            element("model-note").textContent = "请确认服务可用，再点“重新连接”。";
         }
         finally {
             clearTimeout(timeout);

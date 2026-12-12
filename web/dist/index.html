@@ -91,6 +91,49 @@
       </symbol>
     </svg>
 
+    <svg class="aurora" viewBox="0 0 1440 660" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="silk" gradientUnits="userSpaceOnUse" x1="-30" y1="0" x2="1470" y2="0">
+          <stop stop-color="#218cff"/>
+          <stop offset=".12" stop-color="#6bffde"/>
+          <stop offset=".3" stop-color="#4187fa" stop-opacity=".35"/>
+          <stop offset=".5" stop-color="#5c69ef" stop-opacity="0"/>
+          <stop offset=".73" stop-color="#3b79ff" stop-opacity=".5"/>
+          <stop offset=".9" stop-color="#6cdeff"/>
+          <stop offset="1" stop-color="#7566ff"/>
+        </linearGradient>
+        <filter id="bloom" x="-20%" y="-100%" width="140%" height="300%" color-interpolation-filters="sRGB">
+          <feGaussianBlur stdDeviation="24"/>
+        </filter>
+        <filter id="paper-grain">
+          <feTurbulence type="fractalNoise" baseFrequency=".78" numOctaves="2" stitchTiles="stitch"/>
+        </filter>
+        <path id="ribbon" d="M-80 82 C95 98 67 345 325 267 S720 446 918 360
+          C1225 227 1158 140 1324 169 Q1420 191 1510 55"/>
+        <g id="threads" fill="none" stroke="url(#silk)" stroke-width=".85">
+          <use href="#ribbon"/>
+          <use href="#ribbon" transform="matrix(1 -.004 0 1.044 0 -6)"/>
+          <use href="#ribbon" transform="matrix(1 -.008 0 1.088 0 -12)"/>
+          <use href="#ribbon" transform="matrix(1 -.012 0 1.132 0 -18)"/>
+        </g>
+        <g id="fold">
+          <use href="#threads"/>
+          <use href="#threads" transform="matrix(1 -.016 0 1.176 0 -24)" opacity=".8"/>
+          <use href="#threads" transform="matrix(1 -.035 0 1.383 0 -52)" opacity=".55"/>
+          <use href="#threads" transform="matrix(1 -.057 0 1.626 0 -85)" opacity=".3"/>
+        </g>
+      </defs>
+      <g fill="none" stroke="url(#silk)">
+        <use href="#ribbon" stroke-width="54" filter="url(#bloom)" opacity=".74"/>
+        <path d="M-50 200C190 197 265 425 570 420S992 275 1200 308Q1360 334 1490 200"
+              stroke-width="58" filter="url(#bloom)" opacity=".23"/>
+      </g>
+      <use href="#fold" opacity=".64"/>
+      <use href="#fold" transform="matrix(1 -.083 0 1.912 0 -124)" opacity=".15"/>
+      <use href="#fold" transform="matrix(1 .037 0 .64 0 53)" opacity=".22"/>
+      <path filter="url(#paper-grain)" opacity=".065" d="M0 0h1440v660H0z"/>
+    </svg>
+
     <a class="skip-link" href="#try-image">跳到识别工作区</a>
 
     <header class="topbar">
@@ -125,31 +168,23 @@
 
       <section id="overview" class="masthead" aria-labelledby="page-title">
         <div class="masthead__intro">
-          <span class="eyebrow" aria-hidden="true">PPE / VISION DASHBOARD</span>
           <h1 id="page-title">护目镜佩戴识别</h1>
           <p class="lead">
-            上传单人照片，查看护目镜是否正确覆盖双眼。
+            请使用单人正面照，确保双眼清晰可见。
+          </p>
+          <p class="privacy-note">
+            <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
+            <span>
+              <span id="processing-note">点击“开始识别”时提交图片</span>
+              <span class="privacy-note__sep" aria-hidden="true">·</span>
+              <span>不会自动加入训练</span>
+            </span>
           </p>
         </div>
-        <p class="privacy-note">
-          <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
-          <span>
-            <span id="processing-note">点击“开始识别”时提交图片</span>
-            <span class="privacy-note__sep" aria-hidden="true">·</span>
-            <span>不会自动加入训练</span>
-          </span>
-        </p>
       </section>
 
       <section id="try-image" class="workspace" aria-label="照片识别工作区">
         <div class="card upload-card">
-          <div class="card-heading">
-            <h2>
-              <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
-              上传照片
-            </h2>
-          </div>
-
           <div class="card-body">
             <div id="dropzone" class="dropzone" data-mode="empty" aria-label="照片拖放区域">
               <div id="empty-preview" class="empty-preview">
@@ -186,12 +221,11 @@
                         fill="#b2fff5" opacity=".15"/>
                   <path d="M10 60h300" stroke="#65ffd7" stroke-dasharray="2 5" opacity=".55"/>
                 </svg>
-                <h3>拖放一张单人照片</h3>
-                <p class="empty-preview__hint">请选择双眼清晰可见的照片。</p>
-                <button id="choose" class="button secondary" type="button">
+                <button id="choose" class="button secondary" type="button" aria-describedby="formats">
                   <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
                   选择图片
                 </button>
+                <p class="empty-preview__hint">或将照片拖到这里</p>
                 <p id="formats" class="formats">JPG / PNG / BMP / WebP · 最大 8 MiB</p>
               </div>
               <div id="image-preview" class="image-preview" hidden>
@@ -221,16 +255,10 @@
             <p id="error" class="error" role="alert" hidden></p>
 
             <div class="inference-tools">
-              <div class="model-field">
-                <div class="model-actions">
-                  <strong class="model-label">双阶段 YOLO</strong>
-                  <button id="view-result" type="button" aria-controls="result-zone" hidden>
-                    <span id="view-label">查看结果</span>
-                    <svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron"/></svg>
-                  </button>
-                </div>
-                <p id="model-note" class="model-note">连接就绪后即可识别。</p>
-              </div>
+              <button id="view-result" type="button" aria-controls="result-zone" hidden>
+                <span id="view-label">查看结果</span>
+                <svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron"/></svg>
+              </button>
               <button id="predict" class="button primary" type="button" data-mode="idle" disabled>
                 <span id="predict-text">开始识别</span>
                 <span class="primary__icon" aria-hidden="true">
@@ -242,20 +270,18 @@
           </div>
         </div>
 
-        <div class="card result-card">
+        <div id="result-card" class="card result-card" hidden>
           <div class="card-heading">
             <h2>
               <svg class="icon" aria-hidden="true"><use href="#i-goggles-check"/></svg>
               识别结果
             </h2>
-            <span id="result-state" class="status-pill" data-tone="idle">等待图片</span>
+            <span id="result-state" class="status-pill"></span>
           </div>
 
           <div id="result-zone" class="result-zone" data-state="empty" aria-live="polite" aria-atomic="true" aria-busy="false">
             <div class="verdict">
               <span class="verdict__icon" aria-hidden="true">
-                <img id="result-thumb" class="verdict__thumb" alt="" hidden>
-                <svg class="icon verdict-icon verdict-icon--empty"><use href="#i-brand"/></svg>
                 <svg class="icon verdict-icon verdict-icon--busy"><use href="#i-spinner"/></svg>
                 <svg class="icon verdict-icon verdict-icon--positive"><use href="#i-goggles-check"/></svg>
                 <svg class="icon verdict-icon verdict-icon--negative"><use href="#i-goggles-off"/></svg>
@@ -263,15 +289,13 @@
                 <svg class="icon verdict-icon verdict-icon--error"><use href="#i-alert"/></svg>
               </span>
               <div class="verdict__copy">
-                <p id="result-title" class="result-title" tabindex="-1">等待一张照片</p>
-                <p id="result-description" class="result-description">
-                  上传图片后点击“开始识别”，判断会显示在这里。
-                </p>
+                <p id="result-title" class="result-title" tabindex="-1"></p>
+                <p id="result-description" class="result-description"></p>
               </div>
             </div>
           </div>
 
-          <div id="scores" class="scores is-pending" aria-label="两类分类分数">
+          <div id="scores" class="scores" aria-label="两类分类分数" hidden>
             <div class="score-item">
               <div class="score-label">
                 <span class="score-name">
@@ -316,31 +340,47 @@
 
       <section id="support" class="support" aria-label="模型资料">
         <article class="card model-overview">
-          <div class="card-heading">
-            <h2>
-              <svg class="icon" aria-hidden="true"><use href="#i-columns"/></svg>
-              模型资料
-            </h2>
-            <span class="model-name">双阶段 YOLO · 普通眼镜复核</span>
+          <div class="model-heading">
+            <h2>模型资料</h2>
+            <span class="model-name">双阶段 YOLO</span>
           </div>
-          <ol class="model-steps">
+          <ol class="model-steps" aria-label="识别流程">
             <li>
-              <h3>定位人脸</h3>
-              <p>YOLOv8n-face 在整图中定位人脸。漏检时尝试旋转补检，找不到唯一可靠的人脸时返回“无法判断”。</p>
+              <svg class="step-icon" aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3m-8 0H5a2 2 0 0 1-2-2v-3"/>
+                <circle cx="12" cy="9.5" r="3"/>
+                <path d="M6.8 17.5c1.7-5 8.7-5 10.4 0"/>
+              </svg>
+              <div>
+                <h3>人脸定位</h3>
+                <span class="step-detail">YOLOv8n-face</span>
+                <p>漏检时尝试旋转补检。若找不到<span>唯一可靠的人脸</span>，返回<span>“无法判断”</span>。</p>
+              </div>
             </li>
             <li>
-              <h3>判断佩戴</h3>
-              <p>YOLO11n-cls 分析 224 × 224 像素的眼周图像。两类中较高的分数达到 0.70 时，模型给出初步判断。</p>
+              <svg class="step-icon" aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M2 12Q12-3 22 12Q12 27 2 12Z"/>
+                <circle cx="12" cy="12" r="3.5"/>
+              </svg>
+              <div>
+                <h3>佩戴判断</h3>
+                <span class="step-detail">YOLO11n-cls</span>
+                <p>分析 <span>224 × 224</span> 像素的眼周图像，最高分达到 0.70 时给出初判。</p>
+              </div>
             </li>
             <li>
-              <h3>排除普通眼镜</h3>
-              <p>两种裁剪下的普通眼镜分数均达到 0.70 时，判为未佩戴。若初判和复核都缺少证据，则返回“无法判断”。</p>
+              <svg class="step-icon" aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M12 2 3.5 5.5v6C3.5 17 9 21 12 22c3-1 8.5-5 8.5-10.5v-6Z"/>
+                <path d="m8 12 2.7 2.7L16.5 9"/>
+              </svg>
+              <div>
+                <h3>普通眼镜复核</h3>
+                <span class="step-detail">原始裁剪 + 扩大裁剪</span>
+                <p>两张裁片的普通眼镜分数均达到 0.70 时判为<span>未佩戴</span>。初判和复核都无结论时，返回<span>“无法判断”</span>。</p>
+              </div>
             </li>
           </ol>
-        </article>
-        <div class="support-tools" role="group" aria-label="历史实验与判断规则">
-          <span class="support-label">历史实验与判断规则</span>
-          <div class="segmented">
+          <div class="support-tools" role="group" aria-label="历史实验与判断规则">
             <button id="training-toggle" class="support-toggle" type="button" aria-controls="training" aria-expanded="false">
               <svg class="icon support-toggle__icon" aria-hidden="true"><use href="#i-curve"/></svg>
               训练曲线
@@ -357,7 +397,7 @@
               <svg class="icon support-toggle__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
             </button>
           </div>
-        </div>
+        </article>
 
         <p id="training-error" class="error" role="alert" hidden></p>
 
@@ -427,7 +467,7 @@
             </div>
             <span id="comparison-counts" class="small-tag">—</span>
           </div>
-          <p id="table-hint" class="muted" hidden>左右滑动或按方向键查看更多指标，首列固定显示实验方案。</p>
+          <p id="table-hint" class="muted" hidden>左右滑动或按方向键查看更多指标</p>
           <div id="comparison-table" class="table-scroll" role="region" aria-label="历史实验对照表">
             <table>
               <thead>
