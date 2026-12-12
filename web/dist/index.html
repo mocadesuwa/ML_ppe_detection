@@ -225,7 +225,8 @@
                 <div class="model-actions">
                   <strong class="model-label">双阶段 YOLO</strong>
                   <button id="view-result" type="button" aria-controls="result-zone" hidden>
-                    查看结果 <svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron"/></svg>
+                    <span id="view-label">查看结果</span>
+                    <svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron"/></svg>
                   </button>
                 </div>
                 <p id="model-note" class="model-note">连接就绪后即可识别。</p>
@@ -258,6 +259,7 @@
                 <svg class="icon verdict-icon verdict-icon--busy"><use href="#i-spinner"/></svg>
                 <svg class="icon verdict-icon verdict-icon--positive"><use href="#i-goggles-check"/></svg>
                 <svg class="icon verdict-icon verdict-icon--negative"><use href="#i-goggles-off"/></svg>
+                <svg class="icon verdict-icon verdict-icon--uncertain"><use href="#i-info"/></svg>
                 <svg class="icon verdict-icon verdict-icon--error"><use href="#i-alert"/></svg>
               </span>
               <div class="verdict__copy">

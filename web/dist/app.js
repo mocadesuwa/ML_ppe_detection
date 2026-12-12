@@ -63,16 +63,18 @@
     }
     function updateControls() {
         element("predict").disabled = !file || !metadataReady || busy || reading || connecting;
-        element("predict-text").textContent = busy
-            ? "识别中…"
-            : reading ? "正在读取…" : "开始识别";
+        const retry = element("result-zone").dataset.state === "error";
+        const action = retry ? "重新识别" : "开始识别";
+        element("predict-text").textContent = busy ? "识别中…" : reading ? "正在读取…" : action;
         element("predict").dataset.mode = busy || reading ? "busy" : "idle";
         element("reconnect").disabled = busy || connecting;
         element("reconnect").textContent = connecting ? "正在连接…" : "重新连接";
         element("result-zone").setAttribute("aria-busy", String(busy || reading));
     }
     function setConnection(online, message) {
-        element("connection").textContent = message;
+        if (element("connection").textContent !== message) {
+            element("connection").textContent = message;
+        }
         element("connection").className = "connection " + (online ? "connected" : "disconnected");
         element("reconnect").hidden = online;
     }
@@ -112,8 +114,11 @@
         }
     }
     function showError(message) {
-        element("error").textContent = message;
+        cancelRequest();
+        clearResult();
+        element("error").textContent = file ? message + " 已保留原图，请重新选择。" : message;
         element("error").hidden = false;
+        updateControls();
     }
     function cancelRequest() {
         requestId += 1;
@@ -148,12 +153,10 @@
             || /\.(jpe?g|png|bmp|webp)$/i.test(nextFile.name);
         if (!supported || nextFile.size === 0) {
             showError("请选择完整的静态 JPG、PNG、BMP 或 WebP 照片。");
-            updateControls();
             return;
         }
         if (nextFile.size > maxUploadBytes) {
             showError("图片超过上传上限，请先将图片缩小至 8 MiB 以内。");
-            updateControls();
             return;
         }
         reading = true;
@@ -208,16 +211,16 @@
             throw new Error("模型返回的类别不符合当前任务，请联系服务运行者。");
         }
         const reasons = {
-            no_reliable_face: "未找到可靠的人脸，请换一张清晰的单人照片。",
-            multiple_faces: "检测到多张脸，请仅保留一个人。",
-            yolo_low_confidence: "已找到人脸，护目镜分类分数不足，暂时无法判断。",
+            no_reliable_face: "未找到清晰人脸。请正对镜头重拍，确保整张脸在画面内。",
+            multiple_faces: "检测到多张脸。请裁剪照片，只保留要识别的人。",
+            yolo_low_confidence: "已找到人脸，但眼部证据不足。请改善光线，避开镜片反光后重拍。",
             yolo_classified: "已找到人脸，并完成护目镜佩戴分类。",
-            ordinary_eyewear_veto: "检测到普通眼镜的证据，未计为佩戴护目镜。",
+            ordinary_eyewear_veto: "复核发现普通眼镜特征。普通眼镜不计为护目镜。",
         };
         const wearing = result.label === "wearing_goggles";
         const uncertain = result.label === "unable_to_determine";
         setResultState(uncertain ? "uncertain" : wearing ? "positive" : "negative");
-        setResultTone(wearing ? "ok" : "warn");
+        setResultTone(uncertain ? "idle" : wearing ? "ok" : "warn");
         element("result-state").textContent = uncertain ? "证据不足" : "识别完成";
         element("result-title").textContent = uncertain
             ? "无法判断" : wearing ? "已佩戴护目镜" : "未佩戴护目镜";
@@ -281,11 +284,11 @@
             if (response.status === 503) {
                 if (current === requestId) {
                     setConnection(true, serviceName + "已连接");
-                    setResultState("ready");
+                    setResultState("error");
                     setResultTone("warn");
                     element("result-state").textContent = "请稍候";
                     element("result-title").textContent = "识别服务繁忙";
-                    element("result-description").textContent = "当前图片已保留，请稍后再点“开始识别”。";
+                    element("result-description").textContent = "当前图片已保留，请稍后点击“重新识别”。";
                 }
                 void response.text().catch(() => undefined);
                 return;
@@ -310,9 +313,9 @@
                 clearResult();
                 connectionError = !receivedResponse && error instanceof TypeError;
                 const message = connectionError
-                    ? "无法连接识别服务。请确认服务已启动，再点“开始识别”重试。"
+                    ? "无法连接识别服务。请检查网络，点击“重新连接”后再试。"
                     : error instanceof SyntaxError
-                        ? "服务返回内容无法读取，请重新连接后再试。"
+                        ? "服务返回内容无法读取，请稍后点击“重新识别”。"
                         : failure.message || "本次识别失败，请稍后再试。";
                 setResultState("error");
                 setResultTone("danger");
@@ -330,8 +333,10 @@
             if (current === requestId) {
                 busy = false;
                 controller = null;
-                updateControls();
                 hasOutcome = true;
+                element("view-label").textContent =
+                    element("result-zone").dataset.state === "error" ? "查看原因" : "查看结果";
+                updateControls();
                 updateResultLink();
             }
         }
@@ -413,7 +418,6 @@
         if (event.dataTransfer.files.length !== 1) {
             selectionId += 1;
             reading = false;
-            updateControls();
             showError("每次请只放入一张单人照片。");
             return;
         }

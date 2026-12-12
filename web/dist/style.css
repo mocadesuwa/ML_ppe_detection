@@ -925,7 +925,7 @@ select:disabled {
   --verdict-tint: var(--mint-soft);
 }
 
-.result-zone:is([data-state="negative"], [data-state="uncertain"]) {
+.result-zone[data-state="negative"] {
   --verdict-tint: var(--amber-soft);
 }
 
@@ -980,7 +980,7 @@ select:disabled {
 #result-zone[data-state="busy"] .verdict-icon--busy { display: block; }
 #result-zone[data-state="positive"] .verdict-icon--positive { display: block; }
 #result-zone[data-state="negative"] .verdict-icon--negative { display: block; }
-#result-zone[data-state="uncertain"] .verdict-icon--error { display: block; }
+#result-zone[data-state="uncertain"] .verdict-icon--uncertain { display: block; }
 #result-zone[data-state="error"] .verdict-icon--error { display: block; }
 
 #result-zone[data-state="ready"] .verdict__icon {
@@ -1004,8 +1004,7 @@ select:disabled {
   color: var(--mint);
 }
 
-#result-zone[data-state="negative"] .verdict__icon,
-#result-zone[data-state="uncertain"] .verdict__icon {
+#result-zone[data-state="negative"] .verdict__icon {
   border-color: var(--amber-line);
   background: var(--amber-soft);
   color: var(--amber);
