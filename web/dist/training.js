@@ -40,9 +40,12 @@
         }
         const run = summary.classifier_runs.find((item) => item.id === element("curve-run").value);
         const loss = element("curve-metric").value === "loss";
+        const palette = getComputedStyle(document.documentElement);
+        const primary = palette.getPropertyValue("--chart-primary").trim();
+        const secondary = palette.getPropertyValue("--chart-secondary").trim();
         const series = loss
-            ? [["train_loss", "训练损失", "#97afff"], ["val_loss", "验证损失", "#31efb8"]]
-            : [["val_top1", "验证 Top-1", "#31efb8"]];
+            ? [["train_loss", "训练损失", secondary], ["val_loss", "验证损失", primary]]
+            : [["val_top1", "验证 Top-1", primary]];
         const maximum = loss
             ? Math.max(...run.history.flatMap((row) => [row.train_loss, row.val_loss])) * 1.1
             : 1;
@@ -67,7 +70,7 @@
             const value = maximum * tick / 4;
             chart.append(svgElement("line", {
                 x1: 48, x2: width - 20, y1: y(value), y2: y(value),
-                stroke: "#2c2f37", "stroke-width": 1, "stroke-dasharray": "2 4",
+                stroke: palette.getPropertyValue("--chart-grid").trim(), "stroke-width": 1, "stroke-dasharray": "2 4",
             }));
             chart.append(svgElement("text", {
                 x: 37, y: y(value) + 4, "text-anchor": "end", class: "chart-label",
@@ -75,7 +78,7 @@
         }
         chart.append(svgElement("line", {
             x1: x(selected.epoch), x2: x(selected.epoch), y1: 20, y2: 191,
-            stroke: "#9aa3b4", "stroke-dasharray": "3 3",
+            stroke: palette.getPropertyValue("--chart-guide").trim(), "stroke-dasharray": "3 3",
         }));
         for (const [field, title, color] of series) {
             const points = run.history.map((row) => `${x(row.epoch)},${y(row[field])}`).join(" ");
@@ -84,7 +87,7 @@
                 const last = run.history[run.history.length - 1];
                 chart.append(svgElement("polygon", {
                     points: `${x(first.epoch)},191 ${points} ${x(last.epoch)},191`,
-                    fill: "rgba(49, 239, 184, 0.1)", stroke: "none",
+                    fill: palette.getPropertyValue("--chart-area").trim(), stroke: "none",
                 }));
             }
             chart.append(svgElement("polyline", { points, fill: "none", stroke: color, "stroke-width": 2.5 }));
@@ -92,7 +95,7 @@
                 const active = row === selected;
                 const dot = svgElement("circle", {
                     cx: x(row.epoch), cy: y(row[field]), r: active ? 5 : 3, fill: color,
-                    stroke: active ? "#ffffff" : "none", "stroke-width": 1.5,
+                    stroke: active ? palette.getPropertyValue("--surface").trim() : "none", "stroke-width": 1.5,
                 });
                 const value = loss ? row[field].toFixed(4) : percentage(row[field]);
                 dot.append(svgElement("title", {}, `第${row.epoch}轮 · ${title} ${value}`));
@@ -221,6 +224,7 @@
     element("curve-epoch").addEventListener("input", drawCurve);
     element("curve-run").addEventListener("change", drawCurve);
     element("curve-metric").addEventListener("change", drawCurve);
+    document.addEventListener("goggles-themechange", drawCurve);
     window.addEventListener("resize", drawCurve);
     fetch("/training-summary.json")
         .then((response) => {
