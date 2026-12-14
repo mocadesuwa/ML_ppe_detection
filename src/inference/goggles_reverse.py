@@ -2,7 +2,7 @@
 import math
 
 from src.common import local_caches, sha256
-from src.inference.goggles_geometry import square_pad_resize as square
+from src.inference.goggles_geometry import expanded_crop, square_pad_resize
 from src.inference.yolo_labels import NOT_WEARING, class_names
 
 REVERSE_SHA = "18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626"
@@ -30,13 +30,12 @@ def has_reverse_evidence(scores):
 
 
 def apply_reverse(owner, result, capture):
-    frame, (left, top, right, bottom), primary = capture
-    dx, dy = round(.28 * (right-left)), round(.10 * (bottom-top))
-    h,w = frame.shape[:2]
-    extended = square(frame[max(0,top-dy):min(h,bottom+dy), max(0,left-dx):min(w,right+dx)])
+    frame, box, primary = capture
+    extended, _ = expanded_crop(frame, box, 0.28, 0.10)
     model, index = load_reverse(owner)
-    scores = [float(out.probs.data[index]) for out in
-              model.predict([primary, extended], imgsz=224, device="cpu", verbose=False)]
+    patches = [primary, square_pad_resize(extended)]
+    outputs = model.predict(patches, imgsz=224, device="cpu", verbose=False)
+    scores = [float(out.probs.data[index]) for out in outputs]
     if has_reverse_evidence(scores):
         return {"label": NOT_WEARING, "reason": "ordinary_eyewear_veto"}
     return result

@@ -97,6 +97,32 @@ def read_manifest(path: Path, class_count: int, errors: list[str]) -> dict | Non
     return cleaned
 
 
+def _check_frozen_split(root, split, records, actual, seen_groups, errors):
+    filenames = [record["filename"] for record in records]
+    if set(filenames) != actual.keys():
+        errors.append(f"Files disagree with the frozen {split} manifest")
+    split_path = root / "splits" / f"{split}.txt"
+    try:
+        if split_path.read_text(encoding="utf-8").splitlines() != filenames:
+            errors.append(f"Split list disagrees with the frozen {split} manifest")
+    except (OSError, ValueError) as error:
+        errors.append(f"Cannot read {split} split list: {error}")
+    for record in records:
+        filename = record["filename"]
+        sample = actual.get(filename, {})
+        if sample.get("sha256") != record["sha256"]:
+            errors.append(f"Image content changed: {split}/{filename}")
+        if "class_ids" in sample:
+            if sample["class_ids"] != record["class_ids"]:
+                errors.append(f"Label classes changed: {split}/{filename}")
+            if "label_sha256" in record and sample["label_sha256"] != record["label_sha256"]:
+                errors.append(f"Label content changed: {split}/{filename}")
+        group = record["group"]
+        if group in seen_groups and seen_groups[group] != split:
+            errors.append(f"Group {group} crosses data splits")
+        seen_groups[group] = split
+
+
 def validate(config: dict) -> tuple[dict, dict[str, list[tuple[Path, list]]]]:
     from PIL import Image
     report = {"checked_at": utc_now(), "classes": config["names"], "splits": {}, "errors": []}
@@ -118,20 +144,21 @@ def validate(config: dict) -> tuple[dict, dict[str, list[tuple[Path, list]]]]:
         orphaned = {p.stem for p in label_dir.glob("*.txt")} - set(stems)
         if orphaned:
             report["errors"].append(f"Orphan labels in {split}: {sorted(orphaned)}")
-        actual, label_info = {}, {}
+        actual = {}
         for image in images:
+            sample = actual[image.name] = {}
             try:
                 with Image.open(image) as opened:
                     opened.verify()
                 digest = sha256(image)
-                actual[image.name] = digest
+                sample["sha256"] = digest
                 label_path = label_dir / (image.stem + ".txt")
                 labels = read_labels(label_path, len(config["names"]))
                 if digest in seen_hashes:
                     report["errors"].append(f"Duplicate image bytes: {seen_hashes[digest]} and {split}/{image.name}")
                 seen_hashes[digest] = f"{split}/{image.name}"
                 class_ids = [int(label[0]) for label in labels]
-                label_info[image.name] = {"class_ids": class_ids, "sha256": sha256(label_path)}
+                sample.update(class_ids=class_ids, label_sha256=sha256(label_path))
                 counts.update(class_ids)
                 image_counts.update(set(class_ids))
                 empty += not labels
@@ -139,28 +166,10 @@ def validate(config: dict) -> tuple[dict, dict[str, list[tuple[Path, list]]]]:
             except (ValueError, OSError) as error:
                 report["errors"].append(f"{split}/{image.name}: {error}")
         if manifest is not None:
-            records = manifest["splits"][split]
-            if {record["filename"] for record in records} != {image.name for image in images}:
-                report["errors"].append(f"Files disagree with the frozen {split} manifest")
-            split_path = Path(config["path"]) / "splits" / f"{split}.txt"
-            try:
-                if split_path.read_text(encoding="utf-8").splitlines() != [record["filename"] for record in records]:
-                    report["errors"].append(f"Split list disagrees with the frozen {split} manifest")
-            except (OSError, ValueError) as error:
-                report["errors"].append(f"Cannot read {split} split list: {error}")
-            for record in records:
-                if actual.get(record["filename"]) != record["sha256"]:
-                    report["errors"].append(f"Image content changed: {split}/{record['filename']}")
-                label = label_info.get(record["filename"])
-                if label is not None:
-                    if label["class_ids"] != record["class_ids"]:
-                        report["errors"].append(f"Label classes changed: {split}/{record['filename']}")
-                    if "label_sha256" in record and label["sha256"] != record["label_sha256"]:
-                        report["errors"].append(f"Label content changed: {split}/{record['filename']}")
-                group = record["group"]
-                if group in seen_groups and seen_groups[group] != split:
-                    report["errors"].append(f"Group {group} crosses data splits")
-                seen_groups[group] = split
+            _check_frozen_split(
+                manifest_path.parent, split, manifest["splits"][split],
+                actual, seen_groups, report["errors"],
+            )
         if not images:
             report["errors"].append(f"Empty split: {split}")
         for index, name in config["names"].items():

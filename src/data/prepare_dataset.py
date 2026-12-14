@@ -44,8 +44,19 @@ def difference_hash(image) -> int:
     return value
 
 
-def read_samples(raw: Path, classes: dict[str, int], convention: str) -> tuple[list[dict], list[dict]]:
+def image_details(path: Path) -> tuple[int, int, int]:
     from PIL import Image
+
+    with Image.open(path) as image:
+        image.load()
+        return image.width, image.height, difference_hash(image)
+
+
+def voc_box(obj: ET.Element) -> tuple[float, float, float, float]:
+    return tuple(float(obj.findtext(f"bndbox/{key}", "nan")) for key in ("xmin", "ymin", "xmax", "ymax"))
+
+
+def read_samples(raw: Path, classes: dict[str, int], convention: str) -> tuple[list[dict], list[dict]]:
     images: dict[str, Path] = {}
     for image in sorted(p for p in raw.rglob("*") if p.suffix.lower() in IMAGE_SUFFIXES):
         if image.stem in images:
@@ -66,10 +77,7 @@ def read_samples(raw: Path, classes: dict[str, int], convention: str) -> tuple[l
             if image.stem in seen:
                 raise ValueError("More than one annotation for the same image")
             seen.add(image.stem)
-            with Image.open(image) as opened:
-                opened.load()
-                width, height = opened.size
-                dhash = difference_hash(opened)
+            width, height, dhash = image_details(image)
             xml_width = int(root.findtext("size/width", "0"))
             xml_height = int(root.findtext("size/height", "0"))
             if (xml_width, xml_height) != (width, height):
@@ -79,7 +87,7 @@ def read_samples(raw: Path, classes: dict[str, int], convention: str) -> tuple[l
                 name = (obj.findtext("name") or "").strip()
                 if name not in classes:
                     raise ValueError(f"Unknown class: {name}")
-                box = tuple(float(obj.findtext(f"bndbox/{key}", "nan")) for key in ("xmin", "ymin", "xmax", "ymax"))
+                box = voc_box(obj)
                 labels.append([classes[name], *convert_box(box, width, height, convention)])
             samples.append({"image": image, "annotation": annotation, "labels": labels, "sha256": sha256(image), "dhash": dhash})
         except (ValueError, ET.ParseError, OSError) as error:
@@ -145,12 +153,15 @@ def group_samples(samples: list[dict], distance: int, csv_path: Path | None = No
     return list(groups.values())
 
 
-def split_groups(groups: list[list[int]], samples: list[dict], ratios: list[float], seed: int, class_count: int) -> dict[str, list[int]]:
+def _validate_split_inputs(groups, samples, ratios, seed, class_count):
     if isinstance(class_count, bool) or not isinstance(class_count, int) or class_count < 1:
         raise ValueError("Class count must be a positive integer")
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ValueError("Split seed must be an integer")
-    if len(ratios) != 3 or any(isinstance(r, bool) or not isinstance(r, (int, float)) or not math.isfinite(r) or r <= 0 for r in ratios) or not math.isclose(sum(ratios), 1.0):
+    if len(ratios) != 3 or not all(
+        isinstance(r, (int, float)) and not isinstance(r, bool) and math.isfinite(r) and r > 0
+        for r in ratios
+    ) or not math.isclose(sum(ratios), 1.0):
         raise ValueError("Three positive split ratios summing to 1 are required")
     if len(groups) < 3:
         raise ValueError("At least three independent groups are needed")
@@ -166,13 +177,20 @@ def split_groups(groups: list[list[int]], samples: list[dict], ratios: list[floa
             seen.add(index)
     if len(seen) != len(samples):
         raise ValueError("Groups must contain every sample exactly once")
+
+
+def _group_counts(groups, samples, class_count):
     group_counts = []
     for group in groups:
         counts = Counter()
         for index in group:
             for label in samples[index]["labels"]:
                 category = label[0]
-                if isinstance(category, bool) or not isinstance(category, (int, float)) or not math.isfinite(category) or category != int(category) or not 0 <= category < class_count:
+                if (
+                    isinstance(category, bool) or not isinstance(category, (int, float))
+                    or not math.isfinite(category) or category != int(category)
+                    or not 0 <= category < class_count
+                ):
                     raise ValueError(f"Invalid class ID in sample {index}: {category}")
                 counts[int(category)] += 1
         group_counts.append(counts)
@@ -182,6 +200,19 @@ def split_groups(groups: list[list[int]], samples: list[dict], ratios: list[floa
     support = Counter(category for counts in group_counts for category in counts)
     if any(support[c] < len(SPLITS) for c in range(class_count)):
         raise ValueError("Every class must appear in at least three independent groups")
+    return group_counts, totals, support
+
+
+def _split_error(actual, total, ratio):
+    target = total * ratio
+    return ((actual - target) / max(target, 1)) ** 2
+
+
+def split_groups(
+    groups: list[list[int]], samples: list[dict], ratios: list[float], seed: int, class_count: int
+) -> dict[str, list[int]]:
+    _validate_split_inputs(groups, samples, ratios, seed, class_count)
+    group_counts, totals, support = _group_counts(groups, samples, class_count)
     total_images = len(samples)
     best = None
     # Multiple deterministic greedy trials balance group sizes and class instances.
@@ -192,13 +223,10 @@ def split_groups(groups: list[list[int]], samples: list[dict], ratios: list[floa
         order.sort(key=lambda i: len(groups[i]), reverse=True)
         assignments = {split: [] for split in SPLITS}
         counts = {split: Counter() for split in SPLITS}
-        sizes = {split: 0 for split in SPLITS}
         remaining_support = support.copy()
-        complete = True
         for index in order:
-            for category in group_counts[index]:
-                remaining_support[category] -= 1
-            # Reserve enough unassigned groups to cover each still-missing class.
+            remaining_support.subtract(group_counts[index].keys())
+            # With zero remaining groups, this also guarantees full class coverage.
             candidates = [candidate for candidate in SPLITS if all(
                 remaining_support[c] >= sum(
                     counts[split][c] == 0 and not (split == candidate and group_counts[index][c] > 0)
@@ -206,32 +234,35 @@ def split_groups(groups: list[list[int]], samples: list[dict], ratios: list[floa
                 ) for c in range(class_count)
             )]
             if not candidates:
-                complete = False
                 break
             rng.shuffle(candidates)
 
             def cost(candidate: str) -> float:
                 value = 0.0
                 for split, ratio in zip(SPLITS, ratios):
-                    size = sizes[split] + (len(groups[index]) if split == candidate else 0)
-                    value += ((size - total_images * ratio) / max(total_images * ratio, 1)) ** 2
+                    size = len(assignments[split]) + (len(groups[index]) if split == candidate else 0)
+                    value += _split_error(size, total_images, ratio)
                     for c in range(class_count):
                         count = counts[split][c] + (group_counts[index][c] if split == candidate else 0)
-                        value += ((count - totals[c] * ratio) / max(totals[c] * ratio, 1)) ** 2
+                        value += _split_error(count, totals[c], ratio)
                 return value
 
             chosen = min(candidates, key=cost)
             assignments[chosen].extend(groups[index])
-            sizes[chosen] += len(groups[index])
             counts[chosen].update(group_counts[index])
-        if not complete:
-            continue
-        missing = sum(counts[split][c] == 0 for split in SPLITS for c in range(class_count))
-        score = missing * 10000 + sum(((sizes[s] - total_images * r) / max(total_images * r, 1)) ** 2 for s, r in zip(SPLITS, ratios))
-        score += sum(((counts[s][c] - totals[c] * r) / max(totals[c] * r, 1)) ** 2 for s, r in zip(SPLITS, ratios) for c in range(class_count))
-        if best is None or score < best[0]:
-            best = score, assignments, missing
-    if best is None or best[2]:
+        else:
+            score = sum(
+                _split_error(len(assignments[split]), total_images, ratio)
+                for split, ratio in zip(SPLITS, ratios)
+            )
+            score += sum(
+                _split_error(counts[split][category], totals[category], ratio)
+                for split, ratio in zip(SPLITS, ratios)
+                for category in range(class_count)
+            )
+            if best is None or score < best[0]:
+                best = score, assignments
+    if best is None:
         raise ValueError("No valid grouped split found with every class in all three splits. Check grouping or add minority-class data.")
     return {split: sorted(indices) for split, indices in best[1].items()}
 
@@ -263,7 +294,7 @@ def main() -> None:
     write_json(project_path("results/data_preparation/source_check.json"), {"checked_at": utc_now(), "valid_images": len(samples), "errors": errors, "excluded_stems": sorted(excluded)})
     if errors:
         raise ValueError("Source data has errors. See results/data_preparation/source_check.json; no partial split was generated.")
-    unique, hashes, duplicates = [], {}, []
+    hashes, duplicates = {}, []
     for sample in samples:
         digest = sample["sha256"]
         if digest in hashes:
@@ -273,8 +304,7 @@ def main() -> None:
             duplicates.append({"removed": sample["image"].name, "retained": previous["image"].name})
         else:
             hashes[digest] = sample
-            unique.append(sample)
-    samples = unique
+    samples = list(hashes.values())
     groups_csv = project_path(config["groups_csv"]) if config.get("groups_csv") else None
     groups = group_samples(samples, config["near_duplicate_distance"], groups_csv)
     assignments = split_groups(groups, samples, config["ratios"], config["seed"], len(classes))

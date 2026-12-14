@@ -9,17 +9,7 @@ from pathlib import Path
 from time import perf_counter
 
 from src.common import local_caches, project_path, select_device, sha256
-from src.inference.goggles_geometry import (
-    FACE_CONFIDENCE,
-    FACE_NMS_IOU,
-    FACE_SIZE,
-    MIN_FACE_SIDE,
-    PATCH_SIZE,
-    crop_eye_region,
-    eye_region_patch,
-    locate_faces,
-    square_pad_resize,
-)
+from src.inference.goggles_geometry import crop_eye_region, locate_faces, square_pad_resize
 from src.inference.image_io import decode_image
 from src.inference.yolo_labels import CLASSIFIER_CONFIDENCE, LABELS, UNKNOWN, class_names
 
@@ -88,34 +78,26 @@ class GogglesYoloClassifier:
             raise RuntimeError("YOLO face weights changed before loading")
         self.face = cv2.dnn.readNetFromONNX(np.frombuffer(weights, np.uint8))
 
-    def _predict_frame(self, frame, *, on_crop=None):
+    def _predict_frame(self, frame, *, include_face_box=False):
         from src.inference.goggles_reverse import apply_reverse
         from src.inference.goggles_rotation import retry_frame
 
-        primary = []
-
-        def capture(image, box, patch):
-            if not primary:
-                primary.append((image, box, patch))
-                if on_crop is not None:
-                    on_crop(image, box, patch)
-
-        result, device = retry_frame(frame, self.face, self.classify, lambda: self.device,
-                                     on_crop=capture)
+        result, primary = retry_frame(frame, self.face, self.classify)
+        device = self.device if primary else "cpu"
         if primary and result["label"] in (LABELS["wearing"], UNKNOWN):
-            result = apply_reverse(self, result, primary[0])
+            result = apply_reverse(self, result, primary)
+        if include_face_box:
+            result["face_box"] = None
+            if primary:
+                image, (left, top, right, bottom), _ = primary
+                sx = frame.shape[1] / image.shape[1]
+                sy = frame.shape[0] / image.shape[0]
+                result["face_box"] = (round(left * sx), round(top * sy), round(right * sx), round(bottom * sy))
         return result, device
 
     def predict(self, content: bytes, *, include_face_box: bool = False) -> dict:
         image = decode_image(content)
         started = perf_counter()
-        face_boxes = []
-
-        def capture(frame, box, patch):
-            height, width = frame.shape[:2]
-            sx, sy = image.width / width, image.height / height
-            left, top, right, bottom = box
-            face_boxes.append((round(left * sx), round(top * sy), round(right * sx), round(bottom * sy)))
         with redirect_stdout(sys.stderr):
             import cv2
             import numpy as np
@@ -123,13 +105,12 @@ class GogglesYoloClassifier:
             try:
                 self._load_face()
                 frame = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
-                decision, device = self._predict_frame(frame, on_crop=capture if include_face_box else None)
+                decision, device = self._predict_frame(frame, include_face_box=include_face_box)
             except cv2.error as error:
                 raise RuntimeError(f"YOLO inference failed: {error}") from error
 
         return {
             **decision,
-            **({"face_box": face_boxes[0] if face_boxes else None} if include_face_box else {}),
             "image_size": {"width": image.width, "height": image.height},
             "source_sha256": hashlib.sha256(content).hexdigest(),
             "face_weights_sha256": self.face_digest,

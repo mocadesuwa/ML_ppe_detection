@@ -147,30 +147,86 @@ class GogglesRotationFastPathTests(unittest.TestCase):
     def test_soft_focus_retry_runs_once_and_maps_to_original_frame(self):
         image = np.zeros((100, 100, 3), np.uint8)
         proposal = (30, 30, 70, 70)
-        tap = SimpleNamespace(raw=np.zeros((1, 5, 8400), np.float32))
         with patch.object(rotation, "locate_faces", return_value=[(20, 20, 60, 60)]) as detect:
-            rows = rotation.soft_focus_trials(image, [(proposal, .3)], tap)
+            result = rotation.soft_focus_result(image, [proposal], Mock())
             detect.assert_called_once()
-        self.assertEqual(rows, [{"proposal": proposal, "soft_focus": [proposal]}])
-        self.assertEqual(rotation.choose(rows, "soft_focus"), proposal)
-        self.assertFalse(rotation.soft_conflict({"trials": rows}))
+        self.assertEqual(result, (proposal, False))
 
+    def test_soft_focus_conflicts_block_rotation_but_misses_allow_it(self):
+        first = (10, 10, 30, 30)
+        second = (60, 60, 80, 80)
+        frame = np.zeros((100, 100, 3), np.uint8)
+        # The second proposal's crop starts at (50, 50), so its local box equals first.
+        trials = [
+            ([], [], True),
+            ([first], [[(0, 0, 5, 5)]], True),
+            ([first], [[first, (0, 0, 5, 5)]], False),
+            ([first, second], [[first], [first]], False),
+        ]
+        for boxes, detections, should_rotate in trials:
+            with (
+                self.subTest(boxes=boxes, detections=detections),
+                patch.object(rotation, "detect_faces", return_value=([], None)),
+                patch.object(rotation, "proposals", return_value=boxes),
+                patch.object(rotation, "locate_faces", side_effect=detections),
+                patch.object(rotation, "rotation", return_value=(None, [])) as rotate,
+            ):
+                result, primary = rotation.retry_frame(frame, Mock(), Mock())
+                self.assertEqual(result["reason"], "no_reliable_face")
+                self.assertIsNone(primary)
+                self.assertEqual(rotate.called, should_rotate)
+
+    def test_rotated_narrow_patch_uses_upper_sixty_percent_of_face(self):
+        frame = np.random.default_rng(42).integers(0, 256, (120, 120, 3), dtype=np.uint8)
+        actual = rotation._narrow_patch(frame, (5, 10, 105, 110))
+        expected = yolo.square_pad_resize(frame[10:70, :118])
+        np.testing.assert_array_equal(actual, expected)
+
+    def test_rotated_confirmation_uses_all_four_scores_and_only_one_primary_crop(self):
+        image = np.zeros((100, 100, 3), np.uint8)
+        box = (30, 30, 70, 70)
+        aligned = [(image, box), (image, box)]
+        for last, expected in [(0.69, rotation.UNKNOWN), (0.70, rotation.WEARING)]:
+            initial = {"label": rotation.UNKNOWN, "reason": "yolo_low_confidence"}
+            scores = [{"probabilities": {rotation.WEARING: s}} for s in (0.9, 0.8, 0.9, last)]
+            classify = Mock(side_effect=[initial, *scores])
+            with (
+                self.subTest(last=last),
+                patch.object(rotation, "detect_faces", return_value=([], None)),
+                patch.object(rotation, "proposals", return_value=[]),
+                patch.object(rotation, "rotation", return_value=(box, aligned)),
+            ):
+                result, primary = rotation.retry_frame(image, Mock(), classify)
+                self.assertEqual(result["label"], expected)
+                self.assertEqual(classify.call_count, 5)
+                self.assertIs(primary[0], image)
+                self.assertEqual(primary[1], box)
+                self.assertIs(primary[2], classify.call_args_list[0].args[0])
 
     def test_rotation_consensus_rejects_multiple_faces_or_disagreeing_views(self):
         left = (10, 10, 30, 30)
         right = (60, 60, 80, 80)
-        first = {"faces": [left], "mapped": left, "center": (20, 20), "score": .8}
-        second = {"faces": [right], "mapped": right, "center": (70, 70), "score": .9}
-        self.assertEqual(rotation.consensus([first, second], 100, 100),
-                         (None, "rotated_centers_disagree"))
-        self.assertEqual(rotation.consensus([first, {"faces": [left, right]}], 100, 100),
-                         (None, "multiple_rotated_faces"))
-        self.assertEqual(rotation.consensus([first], 100, 100), (first, "rotated_face"))
+        frame = np.zeros((100, 100, 3), np.uint8)
+        raw = np.ones((1, 5, 1), np.float32)
+        identity = np.eye(2, 3)
+        with (
+            patch.object(rotation, "_rotate", return_value=(frame, identity)),
+            patch.object(rotation, "detect_faces") as detect,
+            patch.object(rotation, "view", return_value=[]) as view,
+        ):
+            detect.side_effect = [([left], raw), ([right], raw)]
+            self.assertEqual(rotation.rotation(frame, Mock()), (None, []))
+            view.assert_not_called()
+            detect.side_effect = [([left], raw), ([left, right], raw)]
+            self.assertEqual(rotation.rotation(frame, Mock()), (None, []))
+            self.assertEqual([call.args[2] for call in view.call_args_list], [-60, -40, -20, 20, 40, 60])
+            detect.side_effect = [([left], raw), ([], raw)]
+            self.assertEqual(rotation.rotation(frame, Mock())[0], left)
 
     def test_rotation_view_maps_box_back_to_original_frame(self):
         frame = np.zeros((100, 100, 3), np.uint8)
         with patch.object(rotation, "locate_faces", return_value=[(20, 10, 40, 30)]):
-            _, candidates = rotation.view(frame, 90, Mock())
+            candidates = rotation.view(frame, frame, 90, Mock())
         self.assertEqual(len(candidates), 1)
         np.testing.assert_allclose(candidates[0]["mapped"], (70, 20, 90, 40), atol=1, rtol=0)
         np.testing.assert_allclose(candidates[0]["center"], (80, 30), atol=1e-4, rtol=0)
@@ -211,13 +267,10 @@ class GogglesReverseTests(unittest.TestCase):
             (yolo.LABELS["not_wearing"], True, False),
             (yolo.UNKNOWN, False, False),
         ):
-            def retry(frame, network, classify, device, *, on_crop):
-                if found:
-                    on_crop(frame, hit, frame)
-                return {"label": label}, "cpu"
-
+            primary = (frame, hit, frame) if found else None
+            retry = ({"label": label}, primary)
             negative = {"label": yolo.LABELS["not_wearing"], "reason": "ordinary_eyewear_veto"}
-            with patch.object(rotation, "retry_frame", side_effect=retry), patch.object(
+            with patch.object(rotation, "retry_frame", return_value=retry), patch.object(
                 goggles_reverse, "apply_reverse", return_value=negative
             ) as apply:
                 outcome, _ = owner._predict_frame(frame)

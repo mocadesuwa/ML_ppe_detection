@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from src.common import IMAGE_SUFFIXES, config_path, project_path, sha256, utc_now, write_json
-from src.data.prepare_dataset import convert_box, difference_hash
+from src.data.prepare_dataset import convert_box, image_details, voc_box
 
 
 def snapshot(raw: Path) -> tuple[list[dict], str]:
@@ -26,7 +26,6 @@ def inspect(raw: Path, classes: list[str]) -> dict:
         raise ValueError("Class names must be non-empty strings without surrounding whitespace")
     if len(set(classes)) != len(classes):
         raise ValueError("Class names must be distinct")
-    from PIL import Image
 
     images = {p.name: p for p in (raw / "images").iterdir() if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES}
     annotations = sorted((raw / "annotations").glob("*.xml"))
@@ -43,17 +42,14 @@ def inspect(raw: Path, classes: list[str]) -> dict:
                 raise ValueError(f"Repeated annotation for image: {filename}")
             referenced.add(filename)
             image = images[filename]
-            with Image.open(image) as opened:
-                opened.load()
-                width, height = opened.size
-                dhash = difference_hash(opened)
+            width, height, dhash = image_details(image)
             declared = (int(tree.findtext("size/width", "0")), int(tree.findtext("size/height", "0")))
             if declared != (width, height):
                 raise ValueError(f"XML size {declared} differs from image {(width, height)}")
             objects = []
             for index, obj in enumerate(tree.findall("object"), 1):
                 name = (obj.findtext("name") or "").strip()
-                values = tuple(float(obj.findtext("bndbox/" + key, "nan")) for key in ("xmin", "ymin", "xmax", "ymax"))
+                values = voc_box(obj)
                 item = {"index": index, "class": name, "box": list(values)}
                 if name not in classes:
                     errors.append({"annotation": annotation.name, "object_index": index, "error": f"Unknown class: {name}"})

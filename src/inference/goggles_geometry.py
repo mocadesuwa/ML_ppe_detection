@@ -26,7 +26,11 @@ def _prepare_face_input(frame):
 
 
 def locate_faces(frame, network):
-    """Detect face boxes and map them from letterboxed input to source pixels."""
+    return detect_faces(frame, network)[0]
+
+
+def detect_faces(frame, network):
+    """Return source-pixel boxes and raw scores from the same forward pass."""
     import cv2
     import numpy as np
 
@@ -52,7 +56,7 @@ def locate_faces(frame, network):
             scores.append(float(score))
 
     if not rectangles:
-        return []
+        return [], prediction
     keep = cv2.dnn.NMSBoxes(rectangles, scores, FACE_CONFIDENCE, FACE_NMS_IOU)
     boxes = []
     for index in np.asarray(keep).ravel():
@@ -60,7 +64,17 @@ def locate_faces(frame, network):
         box = tuple(round(value) for value in (left, top, left + box_width, top + box_height))
         if box[0] < box[2] and box[1] < box[3]:
             boxes.append(box)
-    return boxes
+    return boxes, prediction
+
+
+def expanded_crop(frame, box, horizontal, vertical):
+    """Return a clipped face crop and its origin in the source frame."""
+    left, upper, right, lower = box
+    dx = round(horizontal * (right - left))
+    dy = round(vertical * (lower - upper))
+    x = max(0, left - dx)
+    y = max(0, upper - dy)
+    return frame[y:lower + dy, x:right + dx], (x, y)
 
 
 def eye_region_patch(frame, box):
