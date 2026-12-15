@@ -325,7 +325,7 @@
               </div>
             </li>
           </ol>
-          <div class="support-tools" role="group" aria-label="历史实验与判断规则">
+          <div class="support-tools" role="group" aria-label="训练、评估与判断规则">
             <button id="training-toggle" class="support-toggle" type="button" aria-controls="training" aria-expanded="false">
               <svg class="icon support-toggle__icon" aria-hidden="true"><use href="#i-curve"/></svg>
               训练曲线
@@ -333,7 +333,7 @@
             </button>
             <button id="experiments-toggle" class="support-toggle" type="button" aria-controls="experiments" aria-expanded="false">
               <svg class="icon support-toggle__icon" aria-hidden="true"><use href="#i-columns"/></svg>
-              实验对照
+              模型评估
               <svg class="icon support-toggle__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
             </button>
             <button id="data-toggle" class="support-toggle" type="button" aria-controls="data-details" aria-expanded="false">
@@ -350,7 +350,7 @@
           <div class="section-heading">
             <div>
               <h2>眼周分类器的训练表现</h2>
-              <p class="section-heading__note">三组历史实验共用 24 张验证裁片，其中 6 张佩戴、18 张未佩戴。</p>
+              <p class="section-heading__note">三组历史实验共用 24 张眼周验证裁片。切换曲线查看分类准确率和损失随训练轮次的变化。</p>
             </div>
             <span id="run-scope" class="small-tag"></span>
           </div>
@@ -390,8 +390,45 @@
         <section id="experiments" class="card support-panel" aria-labelledby="experiments-toggle" hidden>
           <div class="section-heading">
             <div>
-              <h2>五种方案的整图表现</h2>
-              <p class="section-heading__note">历史开发集对照 · 所有方案均早于当前的普通眼镜复核版。</p>
+              <h2>发布版整图评估</h2>
+              <p class="section-heading__note" id="review-note"></p>
+            </div>
+            <span class="small-tag">开发集 · 含缩图</span>
+          </div>
+          <div class="stat-row">
+            <article class="stat">
+              <span>整图判对</span>
+              <strong id="development-correct">—</strong>
+              <p id="development-wearing">—</p>
+            </article>
+            <article class="stat">
+              <span>Macro F1</span>
+              <strong id="macro-f1">—</strong>
+              <p id="class-f1"></p>
+            </article>
+          </div>
+          <div class="section-heading">
+            <h3>混淆矩阵</h3>
+            <span class="small-tag">单位 · 张</span>
+          </div>
+          <div class="review-metrics">
+            <table aria-label="发布版开发集混淆矩阵，行是真实类别，列是预测结果，单位为张">
+              <thead>
+                <tr>
+                  <th scope="col">真实 / 预测</th>
+                  <th scope="col">佩戴</th>
+                  <th scope="col">未佩戴</th>
+                  <th scope="col">无法判断</th>
+                </tr>
+              </thead>
+              <tbody id="review-matrix"></tbody>
+            </table>
+          </div>
+          <p class="muted">行表示真实类别，列表示预测结果。无法判断计入真实类别的漏判。Macro F1 取佩戴与未佩戴两类 F1 的平均值。</p>
+          <div class="section-heading archive-heading">
+            <div>
+              <h3>历史实验对照</h3>
+              <p class="section-heading__note">五种方案均早于普通眼镜复核版，使用开发原图。发布版复评包含缩图，两组成绩不宜直接排名。</p>
             </div>
             <span id="comparison-counts" class="small-tag">—</span>
           </div>
@@ -421,6 +458,13 @@
             整图判对以 27 张开发图为分母，定位后判对只计入定位正确的图片。另用 12 张排除图检查模型能否拒判。
             旋转方案在缩小图测试中曾多给出一次错误判断。独立眼周补检仅用于离线实验。
           </p>
+          <div class="section-heading archive-heading">
+            <h3>早期版本封存盲测</h3>
+          </div>
+          <p class="experiment-finding">
+            <strong>符合预期 <span id="test-correct">—</span></strong>
+            <span id="test-wearing">—</span>。这组照片仅用于早期版本盲测，不能据此推算发布版准确率。
+          </p>
         </section>
 
         <section id="data-details" class="card support-panel" aria-labelledby="data-toggle" hidden>
@@ -447,48 +491,9 @@
           </section>
           <div class="section-heading archive-heading">
             <div>
-              <h3>发布版复评与历史盲测</h3>
-              <p class="section-heading__note" id="review-note"></p>
+              <h3>训练与验证样本分布</h3>
+              <p class="section-heading__note">以下统计基线实验中成功匹配人脸后生成的眼周裁片。整图评估还包括未能生成裁片的开发图。</p>
             </div>
-          </div>
-          <div class="stat-row">
-            <article class="stat">
-              <span>发布版 · 开发整图判对（含缩图）</span>
-              <strong id="development-correct">—</strong>
-              <p id="development-wearing">—</p>
-            </article>
-            <article class="stat">
-              <span>早期版本 · 封存盲测符合预期</span>
-              <strong id="test-correct">—</strong>
-              <p id="test-wearing">—</p>
-            </article>
-          </div>
-          <p class="muted">历史盲测中，3 张实际佩戴的照片均未判对。样本量有限，不能用这组结果推算当前版本的准确率。</p>
-          <div class="section-heading archive-heading">
-            <h3>发布版混淆矩阵</h3>
-            <span class="small-tag">开发整图 · 含缩图</span>
-          </div>
-          <div class="review-metrics">
-            <table aria-label="发布版开发集混淆矩阵，行是真实类别，列是预测结果，单位为张">
-              <thead>
-                <tr>
-                  <th scope="col">真实 / 预测</th>
-                  <th scope="col">佩戴</th>
-                  <th scope="col">未佩戴</th>
-                  <th scope="col">无法判断</th>
-                </tr>
-              </thead>
-              <tbody id="review-matrix"></tbody>
-            </table>
-            <div class="stat">
-              <span>Macro F1</span>
-              <strong id="macro-f1">—</strong>
-              <p id="class-f1"></p>
-            </div>
-          </div>
-          <p class="muted">每行代表真实类别，每列代表预测结果，数字为图片张数。无法判断计入对应真实类别的漏判。Macro F1 为佩戴和未佩戴两类 F1 的算术平均值。</p>
-          <div class="section-heading archive-heading">
-            <h3>历史训练与验证裁片</h3>
             <span id="data-count" class="small-tag">—</span>
           </div>
           <div id="data-breakdown" class="data-breakdown" aria-label="训练和验证裁片的类别分布"></div>

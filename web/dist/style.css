@@ -1602,8 +1602,6 @@ tbody tr:last-child td { border-bottom: 0; }
 }
 
 .review-metrics {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
   margin-bottom: var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
@@ -1624,20 +1622,6 @@ tbody tr:last-child td { border-bottom: 0; }
 .review-metrics .correct {
   background: var(--mint-soft);
   color: var(--mint-light);
-}
-
-.review-metrics .stat {
-  display: grid;
-  align-content: center;
-  background: var(--surface-inset);
-}
-
-@media (max-width: 760px) {
-  .review-metrics { grid-template-columns: 1fr; }
-  .review-metrics .stat {
-    border-left: 0;
-    border-top: 1px solid var(--line);
-  }
 }
 
 .data-breakdown {
