@@ -5,6 +5,8 @@
     "located": 27,
     "wearing_correct": 4,
     "not_wearing_correct": 19,
+    "wearing_abstained": 1,
+    "not_wearing_abstained": 1,
     "resized": 23
   },
   "crop_counts": {

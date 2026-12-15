@@ -25,6 +25,9 @@
     "development-correct": HTMLElement;
     "development-wearing": HTMLElement;
     "review-note": HTMLElement;
+    "review-matrix": HTMLTableSectionElement;
+    "macro-f1": HTMLElement;
+    "class-f1": HTMLElement;
     "test-correct": HTMLElement;
     "test-wearing": HTMLElement;
     "data-breakdown": HTMLElement;
@@ -70,6 +73,8 @@
       located: number;
       wearing_correct: number;
       not_wearing_correct: number;
+      wearing_abstained: number;
+      not_wearing_abstained: number;
       resized: number;
     };
     crop_counts: Record<"train" | "val", Counts>;
@@ -227,6 +232,40 @@
     return cell;
   }
 
+  function renderReleaseMetrics({development, release_review: review}: TrainingSummary) {
+    const wearing = development.wearing_goggles;
+    const missing = development.not_wearing_goggles;
+    const missed = wearing - review.wearing_correct - review.wearing_abstained;
+    const falseAlarm = missing - review.not_wearing_correct - review.not_wearing_abstained;
+    const matrix = [
+      [review.wearing_correct, missed, review.wearing_abstained],
+      [falseAlarm, review.not_wearing_correct, review.not_wearing_abstained],
+    ];
+    const body = element("review-matrix");
+    body.replaceChildren();
+    const scores = ["佩戴", "未佩戴"].map((label, index) => {
+      const row = body.insertRow();
+      const heading = document.createElement("th");
+      heading.scope = "row";
+      heading.textContent = label;
+      row.append(heading);
+      const counts = matrix[index];
+      counts.forEach((count, column) => {
+        const cell = row.insertCell();
+        cell.textContent = String(count);
+        if (index === column) {
+          cell.className = "correct";
+        }
+      });
+      // F1 = 2 TP / (actual + predicted). Abstentions count only toward actual.
+      const actual = counts[0] + counts[1] + counts[2];
+      const predicted = matrix[0][index] + matrix[1][index];
+      return 2 * counts[index] / (actual + predicted);
+    });
+    element("macro-f1").textContent = percentage((scores[0] + scores[1]) / 2);
+    element("class-f1").textContent = `佩戴 ${percentage(scores[0])} · 未佩戴 ${percentage(scores[1])}`;
+  }
+
   function renderSummary(data: TrainingSummary) {
     if (data.format_version !== 2) {
       throw new Error("训练摘要版本不匹配");
@@ -251,6 +290,7 @@
       `发布版复评了 ${total} 张开发图，其中 ${review.resized} 张超出像素限制，缩小后重新编码。` +
       `定位成功 ${review.located}/${total}，定位后判对 ${reviewCorrect}/${review.located}，` +
       `整图判对率为 ${percentage(reviewCorrect / total)}。`;
+    renderReleaseMetrics(data);
     const test = data.historical_test;
     element("test-correct").textContent = `${test.correct}/${test.images}`;
     element("test-wearing").textContent = `佩戴判对 ${test.wearing_correct}/${test.wearing_images}`;

@@ -1601,6 +1601,45 @@ tbody tr:last-child td { border-bottom: 0; }
   font: 600 26px/1.2 var(--font-mono);
 }
 
+.review-metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin-bottom: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.review-metrics :is(th, td) {
+  position: static;
+  padding: 10px 4px;
+  text-align: center;
+  white-space: normal;
+}
+
+.review-metrics td {
+  font: 600 16px var(--font-mono);
+}
+
+.review-metrics .correct {
+  background: var(--mint-soft);
+  color: var(--mint-light);
+}
+
+.review-metrics .stat {
+  display: grid;
+  align-content: center;
+  background: var(--surface-inset);
+}
+
+@media (max-width: 760px) {
+  .review-metrics { grid-template-columns: 1fr; }
+  .review-metrics .stat {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+
 .data-breakdown {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));

@@ -465,6 +465,29 @@
           </div>
           <p class="muted">历史盲测中，3 张实际佩戴的照片均未判对。样本量有限，不能用这组结果推算当前版本的准确率。</p>
           <div class="section-heading archive-heading">
+            <h3>发布版混淆矩阵</h3>
+            <span class="small-tag">开发整图 · 含缩图</span>
+          </div>
+          <div class="review-metrics">
+            <table aria-label="发布版开发集混淆矩阵，行是真实类别，列是预测结果，单位为张">
+              <thead>
+                <tr>
+                  <th scope="col">真实 / 预测</th>
+                  <th scope="col">佩戴</th>
+                  <th scope="col">未佩戴</th>
+                  <th scope="col">无法判断</th>
+                </tr>
+              </thead>
+              <tbody id="review-matrix"></tbody>
+            </table>
+            <div class="stat">
+              <span>Macro F1</span>
+              <strong id="macro-f1">—</strong>
+              <p id="class-f1"></p>
+            </div>
+          </div>
+          <p class="muted">每行代表真实类别，每列代表预测结果，数字为图片张数。无法判断计入对应真实类别的漏判。Macro F1 为佩戴和未佩戴两类 F1 的算术平均值。</p>
+          <div class="section-heading archive-heading">
             <h3>历史训练与验证裁片</h3>
             <span id="data-count" class="small-tag">—</span>
           </div>
