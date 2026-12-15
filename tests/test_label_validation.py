@@ -1,4 +1,4 @@
-"""YOLO label boundaries and compatibility with the existing converter."""
+"""YOLO label boundaries and serialization tolerance."""
 from __future__ import annotations
 
 import tempfile
@@ -6,7 +6,6 @@ import unittest
 from pathlib import Path
 
 from src.data.check_dataset import read_labels
-from src.data.prepare_dataset import convert_box
 
 
 class LabelTests(unittest.TestCase):
@@ -63,16 +62,25 @@ class LabelTests(unittest.TestCase):
         self.assertEqual(self.parse("\ufeff\n \t\n"), [])
         self.assertEqual(self.parse("\ufeff0\t0.5  0.5\t0.2 0.2\r\n"), [[0.0, 0.5, 0.5, 0.2, 0.2]])
 
-    def test_converted_boundary_boxes_survive_eight_decimal_serialization(self):
+    def test_boundary_boxes_survive_eight_decimal_serialization(self):
+        self.assertEqual(len(self.parse("0 0.5 0.5 1 1")), 1)
         for size in (1, 6, 7, 11, 101, 640, 1024, 7680):
-            for convention in ("zero_based_continuous", "voc_one_based_inclusive"):
-                boxes = ((0, 0, size, size), (0, 0, 1, 1), (size - 1, size - 1, size, size))
-                for box in boxes:
-                    source = (box[0] + 1, box[1] + 1, box[2], box[3]) if convention == "voc_one_based_inclusive" else box
-                    normalized = convert_box(source, size, size, convention)
-                    line = "0 " + " ".join(f"{value:.8f}" for value in normalized)
-                    with self.subTest(size=size, convention=convention, box=source):
-                        self.assertEqual(len(self.parse(line)), 1)
+            side = 1 / size
+            for center in (side / 2, 1 - side / 2):
+                line = f"0 {center:.8f} {center:.8f} {side:.8f} {side:.8f}"
+                with self.subTest(size=size, center=center):
+                    self.assertEqual(len(self.parse(line)), 1)
+
+    def test_label_fields_and_geometry(self):
+        for line in (
+            "0 0.9 0.5 0.5 0.2",
+            "1.2 0.5 0.5 0.2 0.2",
+            "3 0.5 0.5 0.2 0.2",
+            "0 nan 0.5 0.2 0.2",
+            "0 0.5 0.5",
+        ):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                self.parse(line)
 
     def test_overhang_beyond_serialization_tolerance_is_rejected(self):
         for line in ("0 0.09999998 0.5 0.2 0.2", "0 0.90000002 0.5 0.2 0.2", "0 0.5 0.09999998 0.2 0.2", "0 0.5 0.90000002 0.2 0.2"):

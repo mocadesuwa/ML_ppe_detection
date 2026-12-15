@@ -104,7 +104,7 @@ node server/dist/src/main.js --device cpu --port 8765 --open-browser
 | `configs/`、`scripts/` | 训练、验证和预测入口分别为 `scripts.train`、`scripts.val`、`scripts.predict`。 |
 | `weights/`、`results/` | 正式推理权重与各次实验产物。 |
 | `docs/reports/`、`deploy/` | 实验报告与服务部署说明。 |
-| `src/data/` | 原始数据导入、头像裁剪、复核、划分及冻结数据集导出。 |
+| `src/data/` | 校验冻结数据集、生成标注抽样图，记录人工审核结果。 |
 
 网页、单图预测和整图验证共用 `src/inference/goggles_yolo.py` 的 `create_inference_pipeline()`，三份权重齐备才能运行。反向排除只会否决“佩戴”或在证据充分时将低分拒判改为“未佩戴”，不会将任何结果升级为“佩戴”。服务不需要训练数据或历史实验脚本。
 

@@ -5,61 +5,56 @@ import contextlib
 import copy
 import io
 import json
-import random
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from src.data.check_dataset import validate
-from src.common import dataset_config, dataset_fingerprint, require_review, write_json
-from src.data.prepare_dataset import main as prepare_main
+from src.common import dataset_config, dataset_fingerprint, require_review, sha256, write_json
 from src.data.review_dataset import main as review_main
 
 
 class IntegrityTests(unittest.TestCase):
     def setUp(self):
-        from PIL import Image
         import yaml
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        raw = self.root / "raw"
-        raw.mkdir()
-        for index in range(12):
-            rng = random.Random(index)
-            image = Image.new("L", (16, 16))
-            image.putdata([rng.randrange(256) for _ in range(256)])
-            image.save(raw / f"sample_{index}.png")
-            (raw / f"sample_{index}.xml").write_text(
-                f"<annotation><filename>sample_{index}.png</filename><size><width>16</width><height>16</height></size>"
-                "<object><name>object_a</name><bndbox><xmin>1</xmin><ymin>1</ymin><xmax>15</xmax><ymax>15</ymax></bndbox></object></annotation>", encoding="utf-8")
         self.output = self.root / "prepared"
-        self.prepare_path = self.root / "prepare.yaml"
-        self.prepare_config = {"raw": str(raw), "output": str(self.output), "seed": 42, "ratios": [0.7, 0.2, 0.1], "coordinates": "zero_based_continuous", "near_duplicate_distance": 0, "classes": {"object_a": 0}}
-        self.prepare_path.write_text(yaml.safe_dump(self.prepare_config), encoding="utf-8")
         self.data_path = self.root / "dataset.yaml"
         self.data_config = {"path": "prepared", "train": "images/train", "val": "images/val", "test": "images/test", "names": ["class_a"]}
         self.data_path.write_text(yaml.safe_dump(self.data_config), encoding="utf-8")
 
     def prepare(self):
-        with patch("sys.argv", ["prepare_dataset", "--config", str(self.prepare_path)]), patch("src.data.prepare_dataset.write_json") as write, contextlib.redirect_stdout(io.StringIO()):
-            write.side_effect = lambda path, value: write_json(self.root / "source_check.json" if path.name == "source_check.json" else path, value)
-            prepare_main()
+        from PIL import Image
+
+        splits = {}
+        lists = self.output / "splits"
+        lists.mkdir(parents=True)
+        for group, split in enumerate(("train", "val", "test")):
+            image = self.output / "images" / split / f"{split}.png"
+            label = self.output / "labels" / split / f"{split}.txt"
+            image.parent.mkdir(parents=True)
+            label.parent.mkdir(parents=True)
+            Image.new("L", (16, 16), color=group).save(image)
+            label.write_text("0 0.5 0.5 0.875 0.875\n", encoding="utf-8")
+            (lists / f"{split}.txt").write_text(image.name + "\n", encoding="utf-8")
+            record = {
+                "filename": image.name,
+                "group": group,
+                "class_ids": [0],
+                "sha256": sha256(image),
+                "label_sha256": sha256(label),
+            }
+            splits[split] = [record]
+
+        write_json(self.output / "manifest.json", {"format_version": 1, "splits": splits})
         return dataset_config(self.data_path)
 
     def review(self):
         with patch("sys.argv", ["review_dataset", "--data", str(self.data_path), "--reviewer", "synthetic-test", "--notes", "Synthetic fixtures only", "--license-source", "temporary test fixture"]), contextlib.redirect_stdout(io.StringIO()):
             review_main()
-
-    def test_conversion_rejects_invalid_class_mapping_before_writing(self):
-        import yaml
-        for classes in ({"object_a": 0.5}, {"object_a": False}, {"object_a": "0"}, {}, {"object_a": 0, "object_b": 0}):
-            config = dict(self.prepare_config, classes=classes)
-            self.prepare_path.write_text(yaml.safe_dump(config), encoding="utf-8")
-            with self.subTest(classes=classes), self.assertRaises(ValueError):
-                self.prepare()
-            self.assertFalse(self.output.exists())
 
     def test_dataset_names_reject_invalid_or_colliding_ids(self):
         import yaml
@@ -127,22 +122,6 @@ class IntegrityTests(unittest.TestCase):
         self.assertTrue(report["ok"], report["errors"])
         self.review()
         require_review(config)
-
-    def test_declared_missing_image_does_not_fall_back_to_annotation_stem(self):
-        annotation = self.root / "raw" / "sample_0.xml"
-        annotation.write_text(annotation.read_text(encoding="utf-8").replace("sample_0.png", "missing.png"), encoding="utf-8")
-        with self.assertRaises(ValueError):
-            self.prepare()
-        self.assertFalse(self.output.exists())
-        report = json.loads((self.root / "source_check.json").read_text(encoding="utf-8"))
-        self.assertTrue(any("No matching image" in error["error"] for error in report["errors"]))
-
-    def test_missing_filename_still_uses_annotation_stem(self):
-        annotation = self.root / "raw" / "sample_0.xml"
-        annotation.write_text(annotation.read_text(encoding="utf-8").replace("<filename>sample_0.png</filename>", ""), encoding="utf-8")
-        config = self.prepare()
-        report, _ = validate(config)
-        self.assertTrue(report["ok"], report["errors"])
 
     def test_removing_manifest_or_adding_orphan_label_invalidates_review(self):
         config = self.prepare()
