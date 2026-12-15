@@ -52,6 +52,16 @@ def _write_frame(stream: BinaryIO, value: dict) -> None:
     stream.flush()
 
 
+def _read_object(stream: BinaryIO, length: int, field: str) -> dict:
+    try:
+        value = json.loads(_read_exact(stream, length).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ProtocolError(f"invalid {field} JSON") from error
+    if not isinstance(value, dict):
+        raise ProtocolError(f"{field} must be a JSON object")
+    return value
+
+
 def _read_frame(stream: BinaryIO) -> dict | None:
     prefix = stream.read(4)
     if not prefix:
@@ -61,13 +71,7 @@ def _read_frame(stream: BinaryIO) -> dict | None:
     length = struct.unpack(">I", prefix)[0]
     if not 0 < length <= MAX_HEADER_BYTES:
         raise ProtocolError("invalid header length")
-    try:
-        header = json.loads(_read_exact(stream, length).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ProtocolError("invalid header JSON") from error
-    if not isinstance(header, dict):
-        raise ProtocolError("header must be a JSON object")
-    return header
+    return _read_object(stream, length, "header")
 
 
 def read_request(stream: BinaryIO) -> Request | None:
@@ -90,16 +94,7 @@ def read_request(stream: BinaryIO) -> Request | None:
     if (isinstance(image_length, bool) or not isinstance(image_length, int)
             or not 0 < image_length <= MAX_UPLOAD_BYTES):
         raise ProtocolError("invalid image length")
-    raw_metadata = _read_exact(stream, metadata_length)
-    if metadata_length:
-        try:
-            metadata = json.loads(raw_metadata.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise ProtocolError("invalid metadata JSON") from error
-        if not isinstance(metadata, dict):
-            raise ProtocolError("metadata must be a JSON object")
-    else:
-        metadata = {}
+    metadata = _read_object(stream, metadata_length, "metadata") if metadata_length else {}
     content = _read_exact(stream, image_length)
     return Request(request_id, model_id, metadata, content)
 
@@ -124,12 +119,11 @@ def serve(source: BinaryIO, sink: BinaryIO, application, log: Callable[[str], No
             response = {"type": "result", "id": request.request_id, "status": 200, "body": body}
         except ValueError as error:
             response = {"type": "error", "id": request.request_id, "status": 422, "error": str(error)}
-        except (OSError, RuntimeError, KeyError) as error:
-            log(f"worker: prediction failed: {error}")
-            response = {"type": "error", "id": request.request_id, "status": 500,
-                        "error": "识别失败，请检查服务窗口中的提示。"}
-        except Exception as error:  # Keep the framing alive after an unexpected model error.
-            log(f"worker: unexpected prediction failure: {error}\n{traceback.format_exc()}")
+        except Exception as error:  # Keep the framing alive after a model error.
+            if isinstance(error, (OSError, RuntimeError, KeyError)):
+                log(f"worker: prediction failed: {error}")
+            else:
+                log(f"worker: unexpected prediction failure: {error}\n{traceback.format_exc()}")
             response = {"type": "error", "id": request.request_id, "status": 500,
                         "error": "识别失败，请检查服务窗口中的提示。"}
         try:

@@ -13,7 +13,7 @@ from PIL import Image
 
 from src.inference import goggles_yolo as yolo
 from src.inference import goggles_rotation as rotation
-from scripts.goggles_training import crop as training_crop
+from scripts.goggles_training import Face, crop as training_crop
 
 
 class GogglesYoloTests(unittest.TestCase):
@@ -81,6 +81,22 @@ class GogglesYoloTests(unittest.TestCase):
         self.prediction[0, :, 3] = [540, 320, 80, 80, .44]
         self.assertEqual(yolo.locate_faces(frame, self.network), [(120, 50, 200, 110)])
         self.assertEqual(self.network.setInput.call_args.args[0].shape, (1, 3, 640, 640))
+
+    def test_training_keeps_nms_scores_and_inference_ignores_collapsed_boxes(self):
+        frame = np.zeros((160, 320, 3), np.uint8)
+        self.prediction[0, :, 0] = [320, 320, 160, 120, 0.875]
+        self.prediction[0, :, 1] = [322, 320, 160, 120, 0.75]
+        self.prediction[0, :, 2] = [0, 320, 160, 120, 0.625]
+        self.prediction[0, :, 3] = [-19.5, 320, 40, 80, 0.5]
+        detector = Face.__new__(Face)
+        detector.net = self.network
+        expected = [(120, 50, 200, 110), (0, 50, 40, 110)]
+        self.assertEqual(detector.boxes(frame), [
+            (expected[0], 0.875),
+            (expected[1], 0.625),
+            ((0, 60, 0, 100), 0.5),
+        ])
+        self.assertEqual(yolo.locate_faces(frame, self.network), expected)
 
     def test_rejects_an_unexpected_detector_output_shape(self):
         self.network.forward.return_value = np.zeros((1, 4, 8400), np.float32)

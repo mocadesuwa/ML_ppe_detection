@@ -7,6 +7,8 @@ import cv2
 import numpy as np
 
 from src.inference.goggles_geometry import (
+    FACE_SIZE,
+    MIN_FACE_SIDE,
     crop_eye_region,
     detect_faces,
     expanded_crop,
@@ -27,14 +29,14 @@ def iou(first, second):
 
 def proposals(frame, raw):
     h, w = frame.shape[:2]
-    s = 640 / max(h, w)
-    ox = (640 - round(w * s)) // 2
-    oy = (640 - round(h * s)) // 2
+    s = FACE_SIZE / max(h, w)
+    ox = (FACE_SIZE - round(w * s)) // 2
+    oy = (FACE_SIZE - round(h * s)) // 2
     out = []
     for x, y, bw, bh, score in sorted(raw[0].T, key=lambda z: float(z[4]), reverse=True):
         if score < 0.1:
             break
-        if min(bw, bh) < 24:
+        if min(bw, bh) < MIN_FACE_SIDE:
             continue
         b = (max(0, round((x - bw / 2 - ox) / s)), max(0, round((y - bh / 2 - oy) / s)), min(w, round((x + bw / 2 - ox) / s)), min(h, round((y + bh / 2 - oy) / s)))
         if b[2] - b[0] < 12 or b[3] - b[1] < 12 or any((iou(b, previous) > 0.35 for previous in out)):

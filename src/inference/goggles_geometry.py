@@ -7,14 +7,16 @@ MIN_FACE_SIDE = 24
 PATCH_SIZE = 224
 
 
-def _prepare_face_input(frame):
+def _prepare_face_input(frame, *, training=False):
     import cv2
     import numpy as np
 
     height, width = frame.shape[:2]
     scale = FACE_SIZE / max(height, width)
-    scaled_width = max(1, round(width * scale))
-    scaled_height = max(1, round(height * scale))
+    # Inference accepts extreme aspect ratios. Training retains OpenCV's zero-size error.
+    minimum = 0 if training else 1
+    scaled_width = max(minimum, round(width * scale))
+    scaled_height = max(minimum, round(height * scale))
     offset_x = (FACE_SIZE - scaled_width) // 2
     offset_y = (FACE_SIZE - scaled_height) // 2
     canvas = np.full((FACE_SIZE, FACE_SIZE, 3), 114, np.uint8)
@@ -31,14 +33,23 @@ def locate_faces(frame, network):
 
 def detect_faces(frame, network):
     """Return source-pixel boxes and raw scores from the same forward pass."""
+    detections, prediction = scored_faces(frame, network)
+    boxes = [box for box, _ in detections if box[0] < box[2] and box[1] < box[3]]
+    return boxes, prediction
+
+
+def scored_faces(frame, network, *, training=False):
+    """Keep scores aligned with NMS boxes, including boxes collapsed by rounding."""
     import cv2
     import numpy as np
 
     height, width = frame.shape[:2]
-    blob, scale, offset_x, offset_y = _prepare_face_input(frame)
+    blob, scale, offset_x, offset_y = _prepare_face_input(frame, training=training)
     network.setInput(blob)
     prediction = network.forward()
     if prediction.shape != (1, 5, 8400):
+        if training:
+            raise ValueError(f"Unexpected face model output: {prediction.shape}")
         raise RuntimeError(f"Unexpected YOLO face output shape: {prediction.shape}")
 
     rectangles = []
@@ -58,13 +69,12 @@ def detect_faces(frame, network):
     if not rectangles:
         return [], prediction
     keep = cv2.dnn.NMSBoxes(rectangles, scores, FACE_CONFIDENCE, FACE_NMS_IOU)
-    boxes = []
+    detections = []
     for index in np.asarray(keep).ravel():
         left, top, box_width, box_height = rectangles[index]
         box = tuple(round(value) for value in (left, top, left + box_width, top + box_height))
-        if box[0] < box[2] and box[1] < box[3]:
-            boxes.append(box)
-    return boxes, prediction
+        detections.append((box, scores[index]))
+    return detections, prediction
 
 
 def expanded_crop(frame, box, horizontal, vertical):

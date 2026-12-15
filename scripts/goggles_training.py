@@ -1,6 +1,5 @@
 """Shared training and development-validation helpers for two-stage YOLO."""
 import csv
-import hashlib
 import json
 import math
 from pathlib import Path
@@ -9,13 +8,15 @@ import cv2
 import numpy as np
 from ultralytics import YOLO
 
-from src.inference.goggles_geometry import eye_region_patch, square_pad_resize
+from src.common import sha256 as sha
+from src.inference.goggles_geometry import (
+    PATCH_SIZE,
+    eye_region_patch,
+    scored_faces,
+    square_pad_resize,
+)
 
 CLASSES = ("wearing", "not_wearing")
-
-
-def sha(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def read(path):
@@ -38,30 +39,8 @@ class Face:
         self.net = cv2.dnn.readNetFromONNX(np.frombuffer(weights.read_bytes(), np.uint8))
 
     def boxes(self, frame):
-        h, w = frame.shape[:2]
-        scale = 640 / max(h, w)
-        nw, nh = round(w*scale), round(h*scale)
-        dx, dy = (640-nw)//2, (640-nh)//2
-        canvas = np.full((640, 640, 3), 114, np.uint8)
-        canvas[dy:dy+nh, dx:dx+nw] = cv2.resize(frame, (nw, nh))
-        self.net.setInput(cv2.dnn.blobFromImage(canvas, 1/255, swapRB=True))
-        pred = self.net.forward()
-        if pred.shape != (1, 5, 8400):
-            raise ValueError(f"Unexpected face model output: {pred.shape}")
-        rects, scores = [], []
-        for cx, cy, bw, bh, confidence in pred[0].T[pred[0, 4] >= .45]:
-            if min(bw, bh) < 24:
-                continue
-            x1, y1 = max(0, (cx-bw/2-dx)/scale), max(0, (cy-bh/2-dy)/scale)
-            x2, y2 = min(w, (cx+bw/2-dx)/scale), min(h, (cy+bh/2-dy)/scale)
-            if x2 > x1 and y2 > y1:
-                rects.append([float(x1), float(y1), float(x2-x1), float(y2-y1)])
-                scores.append(float(confidence))
-        if not rects:
-            return []
-        keep = np.asarray(cv2.dnn.NMSBoxes(rects, scores, .45, .45)).ravel()
-        return [(tuple(round(x) for x in (rects[i][0], rects[i][1],
-                   rects[i][0]+rects[i][2], rects[i][1]+rects[i][3])), scores[i]) for i in keep]
+        detections, _ = scored_faces(frame, self.net, training=True)
+        return detections
 
 
 def face_in_head(face, head):
@@ -89,11 +68,13 @@ def prepare(detector, *, source_dir, holdout_dir, crop_root):
     assert not ({r["sha256"] for s in ("train","val") for r in source[s]} & {r["sha256"] for r in held})
     assert not ({r["group"] for r in source["train"]} & {r["group"] for r in source["val"]})
     data = crop_root / "crops"
-    for split in ("train","val"):
-        for cls in CLASSES:
-            (data/split/cls).mkdir(parents=True,exist_ok=True)
-    rows=[]
-    for split in ("train","val"):
+    rows = []
+    counts = {}
+    for split in ("train", "val"):
+        counts[split] = dict.fromkeys(CLASSES, 0)
+        for label in CLASSES:
+            (data / split / label).mkdir(parents=True, exist_ok=True)
+
         for row in source[split]:
             if len(row["class_ids"]) != 1 or not row["box_xyxy"]:
                 continue
@@ -102,20 +83,34 @@ def prepare(detector, *, source_dir, holdout_dir, crop_root):
             if sha(path) != row["sha256"]:
                 raise ValueError(f"changed source: {path.name}")
             frame = image(path)
-            faces = [b for b,_ in detector.boxes(frame) if face_in_head(b,row["box_xyxy"])]
-            dst=None
-            if len(faces)==1:
-                dst=data/split/label/(Path(row["filename"]).stem+".png")
-                dst.write_bytes(cv2.imencode(".png",crop(frame,faces[0],face=True))[1].tobytes())
-            rows.append(dict(split=split,label=label,source=path.name,source_sha=row["sha256"],
-                             group=row["group"],reference_head=row["box_xyxy"],subtype=row.get("subtype"),
-                             matched_faces=len(faces),face_xyxy=faces[0] if len(faces)==1 else None,
-                             crop=dst.relative_to(crop_root).as_posix() if dst else None))
+            faces = [
+                box for box, _ in detector.boxes(frame)
+                if face_in_head(box, row["box_xyxy"])
+            ]
+            face = faces[0] if len(faces) == 1 else None
+            destination = None
+            if face is not None:
+                destination = data / split / label / (path.stem + ".png")
+                patch = crop(frame, face, face=True)
+                destination.write_bytes(cv2.imencode(".png", patch)[1].tobytes())
+                counts[split][label] += 1
+
+            rows.append({
+                "split": split,
+                "label": label,
+                "source": path.name,
+                "source_sha": row["sha256"],
+                "group": row["group"],
+                "reference_head": row["box_xyxy"],
+                "subtype": row.get("subtype"),
+                "matched_faces": len(faces),
+                "face_xyxy": face,
+                "crop": destination.relative_to(crop_root).as_posix() if destination else None,
+            })
+
     save(crop_root / "crop_manifest.json", rows)
-    counts={s:{c:sum(r["split"]==s and r["label"]==c and r["crop"] is not None for r in rows)
-               for c in CLASSES} for s in ("train","val")}
     save(crop_root / "crop_counts.json", counts)
-    if min(counts["train"].values())<10 or min(counts["val"].values())<3:
+    if min(counts["train"].values()) < 10 or min(counts["val"].values()) < 3:
         raise ValueError(f"Insufficient matched face crops: {counts}")
     return data
 
@@ -124,7 +119,7 @@ def train(data, epochs, name, *, initial, output, device, batch=8, seed=42):
     model = YOLO(str(initial))
     before = next(model.model.parameters()).detach().cpu().clone()
     model.train(
-        data=str(data), epochs=epochs, batch=batch, imgsz=224, device=device,
+        data=str(data), epochs=epochs, batch=batch, imgsz=PATCH_SIZE, device=device,
         project=str(output), name=name, workers=0, seed=seed, patience=epochs,
         amp=False, plots=False, verbose=False, erasing=0.0, auto_augment=None,
     )
@@ -140,7 +135,7 @@ def train(data, epochs, name, *, initial, output, device, batch=8, seed=42):
     delta = float((next(checked.model.parameters()).detach().cpu() - before).abs().max())
     if delta <= 0:
         raise ValueError("Reloaded checkpoint did not update the first layer")
-    blank = np.zeros((224, 224, 3), np.uint8)
+    blank = np.zeros((PATCH_SIZE, PATCH_SIZE, 3), np.uint8)
     probs = checked.predict(blank, device=device, verbose=False)[0].probs
     if probs is None or not np.isfinite(probs.data.cpu().numpy()).all():
         raise ValueError("Best checkpoint could not perform finite classification")
