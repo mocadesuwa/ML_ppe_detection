@@ -4,123 +4,232 @@
 
 # 实验室护目镜佩戴识别
 
-单人静态图片的护目镜佩戴识别演示。YOLOv8n-face 先定位人脸，YOLO11n-cls 再判断眼周裁片；普通眼镜反向排除并入第二阶段的最终判定。网页可查看结果并下载 JSON，图片在运行服务的机器内存中处理。[部署说明](deploy/README.md)
+给一张单人静态照片，程序会返回 **已佩戴护目镜**、**未佩戴护目镜** 或 **无法判断**。可以在网页拖入一张照片，也可以在终端一次处理整个文件夹。两种方式共用同一套推理代码。
 
-**[快速开始](#快速开始)** · [启动识别](#启动识别) · [识别范围](#识别范围) · [模型是怎样训练的](#模型是怎样训练的) · [代码分区](#代码分区) · [常见问题](#常见问题)
+[快速开始](#快速开始) · [启动识别](#启动识别) · [个人配置](#个人配置) · [训练与验证](#训练与验证) · [常见问题](#常见问题) · [代码分区](#代码分区)
+
+**已配好环境？** 在项目根目录打开 PowerShell，确认已使用项目虚拟环境，然后按需求选一条命令。首次使用请先准备[依赖和三份权重](#快速开始)。
+
+| 想做什么 | 命令 | 结果 |
+| --- | --- | --- |
+| 网页拖图识别 | `python -m scripts.serve` | 启动网页、Node 服务和常驻 Python 推理进程 |
+| 识别一张图片 | `python -m scripts.predict --image "D:\照片\test.jpg"` | 输出单张图片的 JSON 结果 |
+| 批量识别 | `python -m scripts.predict --image input/` | 逐张显示结果，最后汇总数量和耗时 |
+| 使用个人配置中的图片或目录 | `python -m scripts.predict` | 读取 `predict.image` |
+| 检查训练条件 | `python -m scripts.train` | 显示配置和预计实验名，不开始训练 |
+| 正式训练 | `python -m scripts.train --start` | 在 CUDA 上训练并保存新实验 |
+| 验证模型 | `python -m scripts.val` | 在有标注的开发集上输出 JSON 和中文摘要 |
 
 ## 快速开始
 
-**安装前先向项目维护者取得三份当前推理权重。** 源码 ZIP 不含模型，[GitHub Releases](https://github.com/mocadesuwa/ML_ppe_detection/releases) 的旧 `v2_control` 不能替代当前双阶段权重。缺少匹配权重时识别服务不会启动。文件名和 SHA-256 见第 3 步。
+### 1. 准备项目和权重
 
-以下步骤适用于 **64 位 Windows**。首次安装需要联网下载程序和依赖，并准备三份推理权重。完成一次后，下次可直接跳到“启动识别”。只做网页识别不需要安装 [历史实验额外依赖](requirements-experiments.txt)。
+[下载项目 ZIP](https://github.com/mocadesuwa/ML_ppe_detection/archive/refs/heads/main.zip) 并解压，或克隆仓库。打开能同时看到 `README.md`、`scripts/`、`src/` 和 `configs/` 的文件夹。在资源管理器地址栏输入 `powershell` 并回车，后面的命令都在这里执行。
 
-### 1. 下载并解压项目
+**源码不包含模型权重和训练数据。** 只做识别时，向维护者取得下列三份发布权重，放入项目根目录的 `weights/`。旧版 `v2_control` 无法用于当前推理流程。
 
-[点击下载项目 ZIP](https://github.com/mocadesuwa/ML_ppe_detection/archive/refs/heads/main.zip)。下载完成后，在“下载”文件夹里右键点击 ZIP，选择 **全部提取 → 提取**。打开解压出来的文件夹，再往里打开一层，直到能同时看到 `README.md`（或 `README`）、`src` 和 `web`。
+| 文件名 | 用途 | SHA-256 |
+| --- | --- | --- |
+| `yolov8n-face.onnx` | 人脸定位 | `fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046` |
+| `goggles-yolo11n-cls-reverse-v1.pt` | 护目镜佩戴分类 | `2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645` |
+| `goggles-reverse-type.pt` | 普通眼镜反向排除 | `18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626` |
 
-在**这个文件夹**里，点击文件资源管理器顶部显示文件夹路径的地址栏，输入 `powershell`，按回车。接下来的命令都粘贴到弹出的窗口中执行。
+[生产发布包](docs/releases/production-2026-12-09.md)中的主分类权重名为 `goggles-yolo11n-cls.pt`。核对哈希后，按上表的本机文件名保存。可用 `Get-FileHash .\weights\* -Algorithm SHA256` 检查。
 
-### 2. 检查 Node.js 和 Python
+### 2. 创建 Python 环境
 
-在 PowerShell 中分别检查两个运行环境。新安装推荐从 [Node.js 官方发布页](https://nodejs.org/en/about/previous-releases) 选用 24 LTS；服务代码的兼容下限仍是 20。找不到 `node` 时，安装后重新打开 PowerShell。
-
-```powershell
-node --version
-py -3.12 --version
-```
-
-看到 `Python 3.12.x` 就直接进入第 3 步，末尾的数字可以不同。如果提示找不到 `py` 或没有对应版本，在下面的官方下载页找到 **Files → Windows installer (64-bit)**，下载并运行，保留 Python Launcher 安装选项，点 **Install Now**。安装完成后关闭 PowerShell，按第 1 步在项目文件夹重新打开，再检查一次版本。[Python 3.12 Windows 安装程序下载页](https://www.python.org/downloads/release/python-31210/)
-
-### 3. 安装依赖，准备推理权重
-
-先逐行运行下面三条命令。每行都等窗口重新出现 `PS ...>` 提示符，再执行下一行。下载依赖可能需要几分钟。
+下面以 64 位 Windows 和 [Python 3.12](https://www.python.org/downloads/release/python-31210/) 为例。已有可用的 `.venv` 时只需激活，无需重新创建。
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cpu
-.\.venv\Scripts\python.exe -m pip install ultralytics==8.4.174
+.\.venv\Scripts\Activate.ps1
+python -c "import sys; print(sys.executable)"
 ```
 
-把取得的三份权重放进项目的 `weights/`。若主分类权重来自生产包，请将本机文件名改为 `goggles-yolo11n-cls-reverse-v1.pt`，不要覆盖旧对照。
+最后一行应指向项目中的 `.venv\Scripts\python.exe`。如果新终端没有自动激活，重新执行第二行即可。也可以把后续命令中的 `python` 换成 `.\.venv\Scripts\python.exe`。
 
-| 本机文件名 | 用途 | SHA-256 |
-| --- | --- | --- |
-| yolov8n-face.onnx | 定位人脸 | fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046 |
-| goggles-yolo11n-cls-reverse-v1.pt | 判断护目镜佩戴 | 2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645 |
-| goggles-reverse-type.pt | 普通眼镜反向排除 | 18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626 |
+### 3. 按用途安装依赖
+
+**只做 CPU 识别或开发集验证**，在已激活的虚拟环境中运行：
+
+```powershell
+python -m pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -r requirements.txt ultralytics==8.4.174
+```
+
+**需要训练**，请使用与本机显卡及驱动兼容的 CUDA 版 PyTorch 和 torchvision，再安装 [requirements.txt](requirements.txt) 中的依赖。[requirements-lock.txt](requirements-lock.txt) 记录了项目验证过的一组 Windows/CUDA 版本。训练前用下列命令确认当前解释器能使用 GPU：
+
+```powershell
+python -c "import torch; print(torch.cuda.is_available())"
+```
+
+**使用网页**还需要 [Node.js](https://nodejs.org/) 20 或更高版本，可用 `node --version` 检查。仓库已附带编译好的网页和服务，直接启动无需运行 `npm install`。仅使用 Python 预测、训练和验证时无需安装 Node.js。
 
 ## 启动识别
 
-在项目文件夹的 PowerShell 中执行下面的命令。服务运行期间请保持窗口打开。
+### 在网页拖入照片
 
 ```powershell
-node server/dist/src/main.js --device cpu --port 8765 --open-browser
+python -m scripts.serve
 ```
 
-浏览器打开后，右上方会显示 **本机服务已连接**。
+服务默认打开 [本机网页](http://127.0.0.1:8765)。看到“本机服务已连接”后，拖入一张照片或点击“选择图片”，确认预览，再点击“开始识别”。结果可以下载为 JSON。
 
-1. 点 **选择图片**，选一张眼部清晰的单人原图。服务会自动定位人脸并裁剪。
-2. 看一眼预览，确认选对了人，再点 **开始识别**。第一次需要加载模型，请等结果出现。
-3. 页面会显示 **已佩戴护目镜**、**未佩戴护目镜** 或 **无法判断**。要保存，点 **下载本次判断 JSON**；只想看结果，读到这里就完成了。
+终端会显示实际使用的模型路径、设备和端口。首次识别时按需加载模型，后续请求复用同一进程。照片在服务所在机器的内存中处理。使用期间保持终端打开，按 **Ctrl+C** 停止服务。临时改端口或关闭自动打开浏览器可用：
 
-用完后切回 PowerShell，按 **Ctrl+C** 停止服务。下次使用时，在同一文件夹重新运行这一条启动命令即可。
+```powershell
+python -m scripts.serve --port 8766 --no-open-browser
+```
 
-项目已附带编译好的网页和 Node 服务，直接运行无需安装 npm 依赖。TypeScript 负责网页交互和浏览器接口，Python 负责数据处理、训练、评估和推理。[前端开发说明](web/README.md) · [服务开发说明](server/README.md)
+### 在终端识别单图或整个文件夹
 
-## 识别范围
+```powershell
+python -m scripts.predict --image "D:\照片\test.jpg"
+python -m scripts.predict --image "D:\照片"
+```
 
-防护镜正确覆盖双眼属于“佩戴”。普通眼镜、太阳镜或推到额头上的护目镜均属于“未佩戴”。未定位到唯一人脸时返回无法判断。找到可靠人脸后，分类低分时通常拒判；两种裁剪都给出足够强的普通眼镜证据时，可将“佩戴”或低分拒判改为“未佩戴”，不会反推为“佩戴”。[双阶段实验对照](docs/reports/goggles_two_stage_benchmarks.md)
+单图输出包含判定、原因、图片尺寸、模型校验值和耗时。有分类分数时还会显示各类别分数。文件夹模式按文件名顺序处理当前层的图片，跳过其他文件和子目录。遇到损坏或超限图片会记录失败并继续，其余图片仍可得到结果。
 
-分类分数表示模型对两类的相对倾向。早期双阶段版本的 10 张整图盲测判对 6/10（60%），佩戴样本判对 0/3（0%）；这不是当前发布版的准确率。课程演示之外，实验室安全检查仍需人工确认。[历史评估记录](docs/reports/goggles_two_stage_benchmarks.md)
+批量汇总把“无法判断”和“处理失败”分开计数。文件夹里的图片无需标注，因此这里只统计识别结果的分布。要计算准确率，请使用[开发集验证](#开发集验证)。
 
-## 模型是怎样训练的
+### 识别范围
 
-下面是主分类器的训练流程，不包含辅助的普通眼镜反向排除权重。网页资料列出训练曲线和整图实验结果。[训练、验证和预测](configs/README.md) · [版本对照](docs/reports/goggles_two_stage_benchmarks.md)
+- 支持静态 JPG、JPEG、PNG、BMP 和 WebP。单张最多 8 MiB，宽高各至少 16 像素，总像素最多 1600 万。
+- 护目镜应正确覆盖双眼。普通眼镜、太阳镜和推到额头上的护目镜均按未佩戴处理。
+- 多人、背脸、没有可靠人脸或佩戴证据不足时，可能返回“无法判断”。建议换用眼部清晰、正面可见的单人照。
+- 分类分数只反映模型对当前裁片的判断。项目用于课程演示和实验，实验室安全检查仍需人工确认。
 
-1. 从训练和验证原图中，选出能与人工头框匹配的单张人脸，向额头扩展裁剪并填充到 224 × 224 像素。
-2. 从预训练的 YOLO11n-cls 开始，先短跑 2 轮检查参数更新和权重重载，再正式训练 20 轮。YOLOv8n-face 定位器使用固定权重。
-3. 重载正式训练的最佳分类权重，与同一定位器组合，在整图上检查分类结果和拒判情况。网页使用的三份权重及校验值见[快速开始](#快速开始)。
+## 个人配置
+
+需要固定设备、输入目录或训练参数时，复制一次[配置模板](configs/local.example.yaml)。已有个人配置会保留。
+
+```powershell
+if (-not (Test-Path .\configs\local.yaml)) {
+    Copy-Item .\configs\local.example.yaml .\configs\local.yaml
+}
+```
+
+编辑 `configs/local.yaml`。下例让网页和命令行推理使用 CPU，训练使用第一块 CUDA 显卡。相对路径从项目根目录计算。
+
+```yaml
+device: cpu
+seed: random
+
+server:
+  port: 8765
+  device: cpu
+  open_browser: true
+
+predict:
+  image: input/
+
+train:
+  name: auto
+  device: "0"
+  smoke_epochs: 2
+  epochs: 20
+  batch: 8
+
+val:
+  resize_oversize: false
+```
+
+如果使用上面的 `input/`，请在项目根目录创建该文件夹并放入照片。以后运行 `python -m scripts.predict` 即可。网页始终使用你上传的图片。`configs/local.yaml` 和 `input/` 均已加入 Git 忽略列表。
+
+命令行显式参数优先于个人配置。训练未填写的参数沿用 [goggles_yolo.yaml](configs/goggles_yolo.yaml)。训练和验证显式传入 `--config` 时会跳过个人配置。更多路径、设备和权重选项见[配置说明](configs/README.md)。
+
+## 训练与验证
+
+### 启动训练
+
+训练需要已审核的 v5 数据集、保留集清单、人脸定位权重和初始分类权重。请先核对[本机资产清单](configs/README.md#原有命令与数据要求)和[数据来源](docs/data_sources/README.md)。已有三份推理权重仍不足以复现训练。
+
+```powershell
+python -m scripts.train
+```
+
+预检会核对审核记录、数据指纹、权重和输出目录，打印训练计划。确认后再运行：
+
+```powershell
+python -m scripts.train --start
+```
+
+默认先短跑 2 轮，再从同一份初始权重开始正式训练 20 轮。训练对象为眼周裁片分类器，人脸定位器保持固定。训练结束时终端会显示随机种子、耗时、裁片数量、末轮和最高验证准确率、损失以及最佳权重路径。
+
+- `name: auto` 会检查结果和裁片目录，从最大编号往后排。预检不占用编号，正式启动时重新计算。
+- `seed: random` 每次调用训练命令时重新生成种子。要复现实验，可用 `--seed 42` 指定记录中的实际数值，并保持数据和其他参数一致。
+- 要为当次训练指定名称，可加 `--name trial_01`。已有目录受保护，不会被覆盖。
+
+以 `debug_001` 为例，训练后的关键文件如下：
+
+```text
+results/debug_001/
+├── run.json                 实际配置、随机种子、输入校验值和运行状态
+├── smoke/                   短跑结果
+└── formal/
+    ├── results.csv          每轮训练与验证指标
+    ├── verified.json        训练完成后的权重检查记录
+    └── weights/best.pt      可用于整图验证的分类权重
+```
+
+### 开发集验证
+
+```powershell
+python -m scripts.val
+```
+
+验证使用审核过的开发集 `val` 分区。终端同时显示 JSON 和中文摘要。想把 JSON 单独保存并在终端保留摘要，可以运行 `python -m scripts.val > val.json`。
+
+| 指标 | 如何理解 |
+| --- | --- |
+| 人脸定位 | 有头框标注的目标样本中，预测人脸框与标注匹配的比例 |
+| 定位后判定 | 在定位正确的样本中，经过佩戴分类和反向排除后判对的比例 |
+| 端到端准确率 | 全部验证图片中整条流程判断正确的比例，分母包含被拒收的输入 |
+
+训练总结的 Top-1 只衡量裁片分类。整图验证还涉及输入限制、定位、拒判和普通眼镜反向排除。开发集结果与独立测试结果应分开报告。
+
+用 `--resize-oversize` 可在内存中缩小超大 JPEG，原文件保持不变。用 `--no-resize-oversize` 可按网页上传限制验证。比较两个模型时，请保持输入方式一致。
+
+### 用刚训练的模型识别图片
+
+训练完成后，网页和预测不会自动切换权重。将下例中的 `debug_001` 换成终端摘要里的实际名称：
+
+```powershell
+python -m scripts.val --weights results/debug_001/formal/weights/best.pt
+python -m scripts.predict --weights results/debug_001/formal/weights/best.pt --image input/
+```
+
+要让网页也使用这份模型，在个人 YAML 顶层加入 `experiment: debug_001`，再重启 `python -m scripts.serve`。这会同时指定预测、验证和训练的实验名。下一次自动编号训练前请移除该行。选定的实验缺少权重时会报错。
 
 ## 常见问题
 
-| 看到的情况 | 可以怎么做 |
-| --- | --- |
-| 启动时提示找不到路径或模块 | 确认所在文件夹能看到 `src` 和 `README.md`。若第 3 步的安装命令报错，从报错的那一行重新执行。 |
-| 启动时提示缺少 YOLO 权重 | 按第 3 步核对三份文件的路径和 SHA-256。 |
-| 浏览器没有自动打开 | 保持启动服务的 PowerShell 窗口运行，在浏览器地址栏输入 `http://127.0.0.1:8765`。若刚关闭过窗口，请先重新启动服务。 |
-| 图片选了却无法识别 | 试用一张静态 JPG 或 PNG。也支持 BMP 和 WebP；单张最多 8 MiB，宽高各至少 16 像素，总像素最多 1600 万。 |
+**为什么在项目根目录运行 `python -m scripts.val`？**
+
+PowerShell 先找到当前环境的 `python`。`-m` 告诉 Python 按模块名查找并执行代码。`scripts.val` 对应 [scripts/val.py](scripts/val.py)，其中的 `main()` 负责读取配置、执行验证和打印结果。用这种方式启动时，项目根目录在模块搜索路径中，代码可以导入 `scripts.local_config` 和 `src.common`。直接运行 `python scripts/val.py` 时，搜索起点变成 `scripts/`，可能出现 `No module named 'scripts'`。
+
+**命令找不到依赖怎么办？**
+
+运行 `python -c "import sys; print(sys.executable)"` 检查解释器，再用 `python -m pip --version` 确认安装位置。虚拟环境只需在每个新终端激活一次。
+
+**为什么网页能启动，但第一张图片需要等待？**
+
+启动时先检查权重文件，首次处理图片时才加载需要的模型。若网页没有打开，请查看终端打印的本机地址。若提示缺少权重或校验失败，核对[快速开始](#快速开始)中的三份文件。
 
 ## 代码分区
 
-| 目录 | 职责 |
+网页、预测和验证都使用 [create_inference_pipeline()](src/inference/goggles_yolo.py)。YOLOv8n-face 定位人脸，YOLO11n-cls 判断眼周裁片。普通眼镜反向排除只会将有充分证据的结果改判为未佩戴，不会将结果提升为佩戴。
+
+| 位置 | 职责 |
 | --- | --- |
-| `web/` | 浏览器端的上传、结果展示和实验图表。`src/` 为 TypeScript 源码，`npm run build` 生成 `dist/` 中的脚本；HTML、CSS 直接编辑。 |
-| `server/` | Node.js + TypeScript 网页服务、Python stdio worker 客户端和测试；构建产物可直接运行。 |
-| `src/backend/` | 常驻 Python 推理进程接收 Node 转发的图片，调用双阶段 YOLO 并返回结果。 |
-| `src/inference/` | 图片解码、双阶段推理、旋转补检与普通眼镜反向排除。 |
-| `dataset/raw/` | 按文件内容去重的原图。 |
-| `dataset/interim/eye_crops/` | 可重新生成的眼周裁片。 |
-| `dataset/processed/` | 审核后的标签、冻结划分及引用原图的训练目录。 |
-| `configs/`、`scripts/` | 训练、验证和预测入口分别为 `scripts.train`、`scripts.val`、`scripts.predict`。 |
-| `weights/`、`results/` | 正式推理权重与各次实验产物。 |
-| `docs/reports/`、`deploy/` | 实验报告与服务部署说明。 |
-| `src/data/` | 校验冻结数据集、生成标注抽样图，记录人工审核结果。 |
+| [scripts/](scripts/) | 终端入口、配置合并和训练辅助代码 |
+| [src/inference/](src/inference/) | 图片解码、人脸定位、补检、分类和反向排除 |
+| [src/data/](src/data/) | 数据检查、标签抽样和审核记录 |
+| [web/](web/README.md) | 浏览器上传、结果展示和实验图表 |
+| [server/](server/README.md) 与 [src/backend/](src/backend/) | Node HTTP 服务与常驻 Python 推理进程 |
+| `dataset/`、`weights/`、`results/` | 本机数据、权重和实验产物，不随源码分发 |
 
-网页、单图预测和整图验证共用 `src/inference/goggles_yolo.py` 的 `create_inference_pipeline()`，三份权重齐备才能运行。反向排除只会否决“佩戴”或在证据充分时将低分拒判改为“未佩戴”，不会将任何结果升级为“佩戴”。服务不需要训练数据或历史实验脚本。
-
-`scripts/ppe_two_stage_yolo.py` 只用于复现旧对照，不含反向排除。`docs/history/` 保留历史资料；数据、权重、运行产物和逐图评审文件 `docs/goggles_eval_review.json` 都留在本地，不纳入 Git。
-
-## 项目文档
-
-- [Ubuntu 服务器私有预览](deploy/README.md#ubuntu-server-2404-云端试部署) — 在自己的电脑通过 SSH 隧道使用云端 CPU 识别。
-- [生产版本与权重清单](docs/releases/production-2026-12-09.md) — 本机默认推理和线上发布包的区别。
-- [网页服务部署与接口](deploy/README.md) — 构建产物、启动停止、回环访问、反向代理的 Host/Origin 与外部入口提示。
-- [Node 服务实现](server/README.md) — Node 服务、Python worker 协议、构建与测试。
-- [双阶段训练入口与数据格式](configs/README.md) · [数据来源与划分](docs/data_sources/README.md) — 训练入口、数据发布方和样本数量。
-- [版本记录](CHANGELOG.md) — 各版本的主要变化；[历史实验](docs/history/README.md)仅供回顾。
+[部署与接口](deploy/README.md) · [生产发布记录](docs/releases/production-2026-12-09.md) · [双阶段实验报告](docs/reports/goggles_two_stage_benchmarks.md) · [历史实验](docs/history/README.md) · [版本记录](CHANGELOG.md)
 
 ## 许可证与数据使用
 
-本项目的原创代码和配套文档采用 MIT 许可证，允许使用、修改和再发布。分发时须保留版权声明和许可文本。软件按现状提供，担保和责任限制见[许可证全文](LICENSE)。
-
-训练图片、标注及逐图清单由使用者按数据发布方的许可自行获取和使用。请在上传或处理照片前确认已取得所需授权。第三方依赖、预训练权重和 Release 中的模型权重均不在本项目的 MIT 授权范围内。[数据来源与许可说明](docs/data_sources/README.md) · [贡献指南](CONTRIBUTING.md)
+项目原创代码和配套文档采用 [MIT 许可证](LICENSE)。分发时须保留版权声明和许可文本。第三方依赖、预训练权重、模型权重、训练图片和标注遵循各自的许可。处理照片前请确认已获授权。详见[数据来源与许可说明](docs/data_sources/README.md)和[贡献指南](CONTRIBUTING.md)。
