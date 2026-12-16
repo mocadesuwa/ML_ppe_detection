@@ -5,7 +5,9 @@ import argparse
 import hashlib
 import io
 import json
+import sys
 from collections import Counter
+from time import perf_counter
 from typing import TYPE_CHECKING, cast
 
 from scripts.local_config import DEFAULT_CONFIG, inference_pipeline, load_local
@@ -59,6 +61,44 @@ def predict_validation_image(
     return result, True
 
 
+def format_accuracy(correct: int, total: int) -> str:
+    if total == 0:
+        return "0/0（无样本）"
+    return f"{correct}/{total}（{correct / total:.2%}）"
+
+
+def print_validation_summary(
+    counts: dict[str, Counter[str]],
+    localization: Counter[str],
+    classification: Counter[str],
+    *,
+    weights: str,
+    resize_oversize: bool,
+    resized: int,
+    elapsed: float,
+) -> None:
+    total = sum(group["total"] for group in counts.values())
+    correct = sum(group["correct"] for group in counts.values())
+    rejected = sum(group["rejected"] for group in counts.values())
+    abstained = sum(group["abstained"] for group in counts.values())
+    profile = "超大 JPEG 内存缩图" if resize_oversize else "原图上传限制"
+    lines = [
+        "\n=== 开发集验证完成 ===",
+        f"分类权重：{weights}",
+        f"输入方式：{profile} | 共 {total} 张 | 缩图 {resized} 张 | 耗时 {elapsed:.2f} 秒",
+        f"人脸定位：{format_accuracy(localization['correct'], localization['total'])}",
+        f"定位后判定：{format_accuracy(classification['correct'], classification['total'])}",
+        f"端到端准确率：{format_accuracy(correct, total)}",
+    ]
+    for label, title in (("wearing", "已佩戴"), ("not_wearing", "未佩戴"), ("unknown", "无法判断")):
+        group = counts[label]
+        if group["total"]:
+            lines.append(f"标注为{title}：{format_accuracy(group['correct'], group['total'])}")
+    lines.append(f"模型无法判断 {abstained} 张 | 输入拒收 {rejected} 张")
+    # Keep stdout machine-readable for callers that parse the JSON report.
+    print("\n".join(lines), file=sys.stderr, flush=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", help="Explicit training YAML, bypassing local.yaml")
@@ -69,6 +109,7 @@ def main() -> None:
         help="Evaluate an in-memory resized variant of oversized JPEGs",
     )
     args = parser.parse_args()
+    started = perf_counter()
 
     try:
         config = load_yaml(project_path(args.config or DEFAULT_CONFIG))
@@ -131,7 +172,14 @@ def main() -> None:
         "classification_after_reverse_on_localized": classification,
         "counts": counts,
         "reasons": reasons,
-    }, indent=2))
+    }, indent=2), flush=True)
+    print_validation_summary(
+        counts, localization, classification,
+        weights=str(pipeline.classifier_weights),
+        resize_oversize=args.resize_oversize,
+        resized=resized,
+        elapsed=perf_counter() - started,
+    )
 
 
 if __name__ == "__main__":
