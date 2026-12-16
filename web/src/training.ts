@@ -8,36 +8,31 @@
     "curve-epoch": HTMLInputElement;
     "epoch-reader": HTMLElement;
     "epoch-value": HTMLElement;
-    "comparison-table": HTMLElement;
-    "table-hint": HTMLElement;
+    "metric-table": HTMLElement;
+    "metric-rows": HTMLElement;
+    "baseline-correct": HTMLElement;
+    "baseline-detail": HTMLElement;
+    "baseline-macro-f1": HTMLElement;
+    "baseline-matrix": HTMLTableSectionElement;
+    "improved-correct": HTMLElement;
+    "improved-detail": HTMLElement;
+    "improved-macro-f1": HTMLElement;
+    "improved-matrix": HTMLTableSectionElement;
+    "class-f1": HTMLElement;
+    "data-count": HTMLElement;
+    "data-note": HTMLElement;
+    "data-breakdown": HTMLElement;
+    experiments: HTMLElement;
+    "data-details": HTMLElement;
     "training-chart": SVGSVGElement;
     "curve-caption": HTMLElement;
     "training-error": HTMLElement;
-    "experiment-rows": HTMLElement;
-    "data-count": HTMLElement;
     "run-scope": HTMLElement;
     "best-label": HTMLElement;
     "curve-first": HTMLElement;
     "curve-best": HTMLElement;
     "curve-last": HTMLElement;
     "curve-legend": HTMLElement;
-    "comparison-counts": HTMLElement;
-    "development-correct": HTMLElement;
-    "development-wearing": HTMLElement;
-    "review-note": HTMLElement;
-    "review-matrix": HTMLTableSectionElement;
-    "macro-f1": HTMLElement;
-    "class-f1": HTMLElement;
-    "test-correct": HTMLElement;
-    "test-wearing": HTMLElement;
-    "data-breakdown": HTMLElement;
-    experiments: HTMLElement;
-    "data-details": HTMLElement;
-  }
-
-  interface Counts {
-    not_wearing_goggles: number;
-    wearing_goggles: number;
   }
 
   interface HistoryRow {
@@ -56,39 +51,41 @@
     history: HistoryRow[];
   }
 
-  interface Variant {
-    id: string;
+  interface SplitCounts {
+    wearing_goggles: number;
+    not_wearing_goggles: number;
+    groups: number;
+  }
+
+  interface SchemeData {
     title: string;
     located: number;
-    wearing_correct: number;
-    not_wearing_correct: number;
-    false_wearing: number;
-    excluded_rejected: number;
+    matrix: number[][];
+  }
+
+  interface Course300 {
+    total_images: number;
+    groups: number;
+    splits: Record<"train" | "val" | "test", SplitCounts>;
+    sources: {
+      local_train: number;
+      wikimedia_train: number;
+      wikimedia_val: number;
+      wikimedia_test: number;
+    };
+    test: {
+      images: number;
+      wearing_goggles: number;
+      not_wearing_goggles: number;
+      baseline: SchemeData;
+      improved: SchemeData;
+    };
   }
 
   interface TrainingSummary {
     format_version: number;
-    baseline_variant: string;
-    release_review: {
-      located: number;
-      wearing_correct: number;
-      not_wearing_correct: number;
-      wearing_abstained: number;
-      not_wearing_abstained: number;
-      resized: number;
-    };
-    crop_counts: Record<"train" | "val", Counts>;
     classifier_runs: ClassifierRun[];
-    development: Counts & {
-      excluded: number;
-      variants: Variant[];
-    };
-    historical_test: {
-      images: number;
-      correct: number;
-      wearing_images: number;
-      wearing_correct: number;
-    };
+    course300: Course300;
   }
 
   function element<K extends keyof Elements>(id: K): Elements[K];
@@ -222,26 +219,31 @@
     }
   }
 
-  function comparisonCell(correct: number, total: number) {
-    const cell = document.createElement("td");
-    cell.className = "comparison-value";
-    cell.textContent = `${correct}/${total}`;
-    const rate = document.createElement("span");
-    rate.textContent = total ? percentage(correct / total) : "—";
-    cell.append(rate);
-    return cell;
+  interface SchemeMetrics {
+    scheme: SchemeData;
+    total: number;
+    correct: number;
+    located: number;
+    locatedRate: number;
+    postLocated: number;
+    abstained: number;
+    decided: number;
+    wrong: number;
+    errorsDecided: number;
+    wearingCorrect: number;
+    notWearingCorrect: number;
+    wearingTotal: number;
+    notWearingTotal: number;
+    wearingRecall: number;
+    falseAlarm: number;
+    falseAlarmRate: number;
+    wearingF1: number;
+    notWearingF1: number;
+    macroF1: number;
   }
 
-  function renderReleaseMetrics({development, release_review: review}: TrainingSummary) {
-    const wearing = development.wearing_goggles;
-    const missing = development.not_wearing_goggles;
-    const missed = wearing - review.wearing_correct - review.wearing_abstained;
-    const falseAlarm = missing - review.not_wearing_correct - review.not_wearing_abstained;
-    const matrix = [
-      [review.wearing_correct, missed, review.wearing_abstained],
-      [falseAlarm, review.not_wearing_correct, review.not_wearing_abstained],
-    ];
-    const body = element("review-matrix");
+  function renderScheme(scheme: SchemeData, body: HTMLTableSectionElement): SchemeMetrics {
+    const matrix = scheme.matrix;
     body.replaceChildren();
     const scores = ["佩戴", "未佩戴"].map((label, index) => {
       const row = body.insertRow();
@@ -249,8 +251,7 @@
       heading.scope = "row";
       heading.textContent = label;
       row.append(heading);
-      const counts = matrix[index];
-      counts.forEach((count, column) => {
+      matrix[index].forEach((count, column) => {
         const cell = row.insertCell();
         cell.textContent = String(count);
         if (index === column) {
@@ -258,87 +259,138 @@
         }
       });
       // F1 = 2 TP / (actual + predicted). Abstentions count only toward actual.
-      const actual = counts[0] + counts[1] + counts[2];
+      const actual = matrix[index].reduce((sum, count) => sum + count, 0);
       const predicted = matrix[0][index] + matrix[1][index];
-      return 2 * counts[index] / (actual + predicted);
+      return 2 * matrix[index][index] / (actual + predicted);
     });
-    element("macro-f1").textContent = percentage((scores[0] + scores[1]) / 2);
-    element("class-f1").textContent = `佩戴 ${percentage(scores[0])} · 未佩戴 ${percentage(scores[1])}`;
+    const total = matrix.flat().reduce((sum, count) => sum + count, 0);
+    const correct = matrix[0][0] + matrix[1][1];
+    const wearingTotal = matrix[0].reduce((sum, count) => sum + count, 0);
+    const notWearingTotal = matrix[1].reduce((sum, count) => sum + count, 0);
+    const abstained = matrix[0][2] + matrix[1][2];
+    const wrong = matrix[0][1] + matrix[1][0];
+    const decided = total - abstained;
+    const falseAlarm = matrix[1][0];
+    return {
+      scheme,
+      total,
+      correct,
+      located: scheme.located,
+      locatedRate: scheme.located / total,
+      postLocated: correct / scheme.located,
+      abstained,
+      decided,
+      wrong,
+      errorsDecided: wrong / decided,
+      wearingCorrect: matrix[0][0],
+      notWearingCorrect: matrix[1][1],
+      wearingTotal,
+      notWearingTotal,
+      wearingRecall: matrix[0][0] / wearingTotal,
+      falseAlarm,
+      falseAlarmRate: falseAlarm / notWearingTotal,
+      wearingF1: scores[0],
+      notWearingF1: scores[1],
+      macroF1: (scores[0] + scores[1]) / 2,
+    };
+  }
+
+  function renderCourse300({course300: course}: TrainingSummary) {
+    const test = course.test;
+    const baseline = renderScheme(test.baseline, element("baseline-matrix"));
+    const improved = renderScheme(test.improved, element("improved-matrix"));
+    const detail = (metrics: SchemeMetrics) =>
+      `准确率 ${percentage(metrics.correct / metrics.total)} · ` +
+      `Macro F1 ${percentage(metrics.macroF1)} · ` +
+      `佩戴召回 ${percentage(metrics.wearingRecall)}`;
+    element("baseline-correct").textContent = `${baseline.correct}/${baseline.total}`;
+    element("baseline-detail").textContent = detail(baseline);
+    element("improved-correct").textContent = `${improved.correct}/${improved.total}`;
+    element("improved-detail").textContent = detail(improved);
+    element("baseline-macro-f1").textContent = percentage(baseline.macroF1);
+    element("improved-macro-f1").textContent = percentage(improved.macroF1);
+    element("class-f1").textContent =
+      `各类 F1：${test.baseline.title} 佩戴 ${percentage(baseline.wearingF1)} · ` +
+      `未佩戴 ${percentage(baseline.notWearingF1)}；` +
+      `${test.improved.title} 佩戴 ${percentage(improved.wearingF1)} · ` +
+      `未佩戴 ${percentage(improved.notWearingF1)}。`;
+
+    const metricRows: Array<[string, (metrics: SchemeMetrics) => string]> = [
+      ["返回单脸框（定位）", (m) => `${m.located}/${m.total}（${percentage(m.locatedRate)}）`],
+      ["定位后判对", (m) => `${m.correct}/${m.located}（${percentage(m.postLocated)}）`],
+      ["端到端准确率", (m) => `${m.correct}/${m.total}（${percentage(m.correct / m.total)}）`],
+      ["Macro F1", (m) => percentage(m.macroF1)],
+      ["佩戴召回", (m) => `${m.wearingCorrect}/${m.wearingTotal}（${percentage(m.wearingRecall)}）`],
+      ["未佩戴误报为佩戴", (m) => `${m.falseAlarm}/${m.notWearingTotal}（${percentage(m.falseAlarmRate)}）`],
+      ["拒判", (m) => `${m.abstained}/${m.total}（${percentage(m.abstained / m.total)}）`],
+      ["已作出判断中的错误", (m) => `${m.wrong}/${m.decided}（${percentage(m.errorsDecided)}）`],
+    ];
+    const rows = element("metric-rows");
+    rows.replaceChildren();
+    for (const [label, format] of metricRows) {
+      const row = document.createElement("tr");
+      const name = document.createElement("td");
+      name.textContent = label;
+      const baseCell = document.createElement("td");
+      baseCell.textContent = format(baseline);
+      const improvedCell = document.createElement("td");
+      improvedCell.textContent = format(improved);
+      row.append(name, baseCell, improvedCell);
+      rows.append(row);
+    }
+
+    const splitNames: Record<"train" | "val" | "test", string> = {
+      train: "训练集",
+      val: "验证集",
+      test: "测试集",
+    };
+    let wearingTotal = 0;
+    let notWearingTotal = 0;
+    for (const name of ["train", "val", "test"] as const) {
+      const item = course.splits[name];
+      const total = item.wearing_goggles + item.not_wearing_goggles;
+      wearingTotal += item.wearing_goggles;
+      notWearingTotal += item.not_wearing_goggles;
+      const box = document.createElement("p");
+      const title = document.createElement("strong");
+      title.textContent = `${splitNames[name]} · ${total} 张`;
+      const bar = document.createElement("span");
+      bar.className = "split-bar";
+      bar.setAttribute("aria-hidden", "true");
+      bar.style.setProperty("--wearing", percentage(item.wearing_goggles / total));
+      const detailRow = document.createElement("span");
+      detailRow.className = "split-labels";
+      const wearing = document.createElement("span");
+      wearing.textContent = `佩戴 ${item.wearing_goggles}`;
+      const missing = document.createElement("span");
+      missing.textContent = `未佩戴 ${item.not_wearing_goggles}`;
+      detailRow.append(wearing, missing);
+      box.append(title, bar, detailRow);
+      element("data-breakdown").append(box);
+    }
+    const wikimediaTotal =
+      course.sources.wikimedia_train + course.sources.wikimedia_val + course.sources.wikimedia_test;
+    element("data-count").textContent =
+      `${course.total_images} 张 · 佩戴 ${wearingTotal} / 未佩戴 ${notWearingTotal}`;
+    element("data-note").textContent =
+      `共 ${course.groups} 个来源分组：训练 ${course.splits.train.groups}、` +
+      `验证 ${course.splits.val.groups}、测试 ${course.splits.test.groups}，` +
+      `各划分组名与文件 SHA-256 无交集。本机原库 ${course.sources.local_train} 张仅进入训练集；` +
+      `新增 Wikimedia Commons ${wikimediaTotal} 张（训练 ${course.sources.wikimedia_train}、` +
+      `验证 ${course.sources.wikimedia_val}、测试 ${course.sources.wikimedia_test}）。` +
+      `新增图片尚未用于模型训练，标签未经第二位标注者复核。`;
   }
 
   function renderSummary(data: TrainingSummary) {
-    if (data.format_version !== 2) {
+    if (data.format_version !== 3) {
       throw new Error("训练摘要版本不匹配");
     }
-    const development = data.development;
-    const review = data.release_review;
-    const total = development.wearing_goggles + development.not_wearing_goggles;
-    const totals = Object.entries(data.crop_counts).map(([name, counts]) => ({
-      name,
-      ...counts,
-      total: counts.not_wearing_goggles + counts.wearing_goggles,
-    }));
-    const splitNames: Record<string, string> = {train: "训练", val: "验证"};
-    element("data-count").textContent = totals.reduce((sum, item) => sum + item.total, 0) + " 张眼周裁片";
-    element("comparison-counts").textContent = `${total} 张整图 + ${development.excluded} 张排除图`;
-    const reviewCorrect = review.wearing_correct + review.not_wearing_correct;
-    element("development-correct").textContent = `${reviewCorrect}/${total}`;
-    element("development-wearing").textContent =
-      `佩戴判对 ${review.wearing_correct}/${development.wearing_goggles}，` +
-      `未佩戴判对 ${review.not_wearing_correct}/${development.not_wearing_goggles}`;
-    element("review-note").textContent =
-      `发布版复评了 ${total} 张开发图，其中 ${review.resized} 张超出像素限制，缩小后重新编码。` +
-      `定位成功 ${review.located}/${total}，定位后判对 ${reviewCorrect}/${review.located}，` +
-      `整图判对率为 ${percentage(reviewCorrect / total)}。`;
-    renderReleaseMetrics(data);
-    const test = data.historical_test;
-    element("test-correct").textContent = `${test.correct}/${test.images}`;
-    element("test-wearing").textContent = `佩戴判对 ${test.wearing_correct}/${test.wearing_images}`;
+    renderCourse300(data);
     for (const run of data.classifier_runs) {
       const option = document.createElement("option");
       option.value = run.id;
       option.textContent = run.title;
       element("curve-run").append(option);
-    }
-    for (const variant of development.variants) {
-      const row = document.createElement("tr");
-      if (variant.id === data.baseline_variant) {
-        row.className = "selected-run";
-      }
-      const correct = variant.wearing_correct + variant.not_wearing_correct;
-      const name = document.createElement("td");
-      name.textContent = variant.title;
-      const errors = document.createElement("td");
-      errors.textContent = `${variant.false_wearing} 张`;
-      row.append(
-        name,
-        comparisonCell(correct, total),
-        comparisonCell(variant.located, total),
-        comparisonCell(correct, variant.located),
-        comparisonCell(variant.wearing_correct, development.wearing_goggles),
-        comparisonCell(variant.not_wearing_correct, development.not_wearing_goggles),
-        errors,
-        comparisonCell(variant.excluded_rejected, development.excluded),
-      );
-      element("experiment-rows").append(row);
-    }
-    for (const item of totals) {
-      const box = document.createElement("p");
-      const title = document.createElement("strong");
-      title.textContent = `${splitNames[item.name]}集 · ${item.total} 张`;
-      const bar = document.createElement("span");
-      bar.className = "split-bar";
-      bar.setAttribute("aria-hidden", "true");
-      bar.style.setProperty("--wearing", percentage(item.wearing_goggles / item.total));
-      const detail = document.createElement("span");
-      detail.className = "split-labels";
-      const wearing = document.createElement("span");
-      wearing.textContent = `佩戴 ${item.wearing_goggles}`;
-      const missing = document.createElement("span");
-      missing.textContent = `未佩戴 ${item.not_wearing_goggles}`;
-      detail.append(wearing, missing);
-      box.append(title, bar, detail);
-      element("data-breakdown").append(box);
     }
     summary = data;
     drawCurve();
@@ -358,14 +410,12 @@
     });
   }
 
-  const table = element("comparison-table");
+  const table = element("metric-table");
   const tableObserver = new ResizeObserver(() => {
-    const scrollable = table.scrollWidth > table.clientWidth;
-    element("table-hint").hidden = !scrollable;
-    table.tabIndex = scrollable ? 0 : -1;
+    table.tabIndex = table.scrollWidth > table.clientWidth ? 0 : -1;
   });
   tableObserver.observe(table);
-  tableObserver.observe(element("experiment-rows"));
+  tableObserver.observe(element("metric-rows"));
 
   element("curve-epoch").addEventListener("input", drawCurve);
   element("curve-run").addEventListener("change", drawCurve);

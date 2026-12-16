@@ -77,28 +77,41 @@ class DemoApplicationTests(unittest.TestCase):
 
 
 class TrainingSummaryTests(unittest.TestCase):
-    def test_yolo_summary_separates_crop_training_from_full_image_evaluations(self):
+    def test_yolo_summary_uses_course300_paired_test_with_historical_training_curves(self):
         path = Path(__file__).resolve().parents[1] / "web/dist/training-summary.json"
         summary = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(summary["format_version"], 2)
-        self.assertEqual(sum(summary["crop_counts"]["val"].values()), 24)
+        self.assertEqual(summary["format_version"], 3)
         for run in summary["classifier_runs"]:
             self.assertEqual([row["epoch"] for row in run["history"]], list(range(1, 21)))
             self.assertTrue(all(0 <= row["val_top1"] <= 1 for row in run["history"]))
 
-        development = summary["development"]
-        self.assertEqual(development["wearing_goggles"] + development["not_wearing_goggles"], 27)
-        self.assertEqual(development["excluded"], 12)
-        variants = {row["id"]: row for row in development["variants"]}
-        self.assertEqual(summary["baseline_variant"], "original")
-        self.assertEqual(summary["release_review"], {
-            "located": 27, "wearing_correct": 4, "not_wearing_correct": 19, "resized": 23,
-            "wearing_abstained": 1, "not_wearing_abstained": 1,
+        course = summary["course300"]
+        self.assertEqual(course["total_images"], 300)
+        self.assertEqual(course["groups"], 272)
+        self.assertEqual(course["splits"], {
+            "train": {"wearing_goggles": 105, "not_wearing_goggles": 105, "groups": 183},
+            "val": {"wearing_goggles": 22, "not_wearing_goggles": 23, "groups": 44},
+            "test": {"wearing_goggles": 23, "not_wearing_goggles": 22, "groups": 45},
         })
-        self.assertEqual(variants["original"]["wearing_correct"], 4)
-        self.assertEqual(variants["direct_eye"]["located"], 27)
-        self.assertEqual(summary["historical_test"], {
-            "images": 10, "correct": 6, "wearing_images": 3, "wearing_correct": 0,
+        self.assertEqual(course["sources"], {
+            "local_train": 92,
+            "wikimedia_train": 118,
+            "wikimedia_val": 45,
+            "wikimedia_test": 45,
+        })
+        test = course["test"]
+        self.assertEqual(test["images"], 45)
+        self.assertEqual(test["wearing_goggles"], 23)
+        self.assertEqual(test["not_wearing_goggles"], 22)
+        self.assertEqual(test["baseline"], {
+            "title": "基线方案",
+            "located": 40,
+            "matrix": [[12, 3, 8], [1, 18, 3]],
+        })
+        self.assertEqual(test["improved"], {
+            "title": "改进版",
+            "located": 45,
+            "matrix": [[13, 6, 4], [2, 19, 1]],
         })
 
 

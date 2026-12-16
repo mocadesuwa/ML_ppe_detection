@@ -1,24 +1,5 @@
 {
-  "format_version": 2,
-  "baseline_variant": "original",
-  "release_review": {
-    "located": 27,
-    "wearing_correct": 4,
-    "not_wearing_correct": 19,
-    "wearing_abstained": 1,
-    "not_wearing_abstained": 1,
-    "resized": 23
-  },
-  "crop_counts": {
-    "train": {
-      "wearing_goggles": 28,
-      "not_wearing_goggles": 62
-    },
-    "val": {
-      "wearing_goggles": 6,
-      "not_wearing_goggles": 18
-    }
-  },
+  "format_version": 3,
   "classifier_runs": [
     {
       "id": "original",
@@ -402,62 +383,68 @@
       ]
     }
   ],
-  "development": {
-    "wearing_goggles": 7,
-    "not_wearing_goggles": 20,
-    "excluded": 12,
-    "variants": [
-      {
-        "id": "original",
-        "title": "历史基线",
-        "located": 24,
-        "wearing_correct": 4,
-        "not_wearing_correct": 17,
-        "false_wearing": 1,
-        "excluded_rejected": 11
+  "course300": {
+    "total_images": 300,
+    "groups": 272,
+    "splits": {
+      "train": {
+        "wearing_goggles": 105,
+        "not_wearing_goggles": 105,
+        "groups": 183
       },
-      {
-        "id": "merged",
-        "title": "合并旧头像",
-        "located": 24,
-        "wearing_correct": 4,
-        "not_wearing_correct": 18,
-        "false_wearing": 0,
-        "excluded_rejected": 11
+      "val": {
+        "wearing_goggles": 22,
+        "not_wearing_goggles": 23,
+        "groups": 44
       },
-      {
-        "id": "synthetic",
-        "title": "加合成角度图",
-        "located": 24,
-        "wearing_correct": 3,
-        "not_wearing_correct": 16,
-        "false_wearing": 0,
-        "excluded_rejected": 11
-      },
-      {
-        "id": "roll",
-        "title": "旋转补检",
-        "located": 27,
-        "wearing_correct": 5,
-        "not_wearing_correct": 19,
-        "false_wearing": 1,
-        "excluded_rejected": 11
-      },
-      {
-        "id": "direct_eye",
-        "title": "旋转＋眼周",
-        "located": 27,
-        "wearing_correct": 5,
-        "not_wearing_correct": 19,
-        "false_wearing": 1,
-        "excluded_rejected": 11
+      "test": {
+        "wearing_goggles": 23,
+        "not_wearing_goggles": 22,
+        "groups": 45
       }
-    ]
-  },
-  "historical_test": {
-    "images": 10,
-    "correct": 6,
-    "wearing_images": 3,
-    "wearing_correct": 0
+    },
+    "sources": {
+      "local_train": 92,
+      "wikimedia_train": 118,
+      "wikimedia_val": 45,
+      "wikimedia_test": 45
+    },
+    "test": {
+      "images": 45,
+      "wearing_goggles": 23,
+      "not_wearing_goggles": 22,
+      "baseline": {
+        "title": "基线方案",
+        "located": 40,
+        "matrix": [
+          [
+            12,
+            3,
+            8
+          ],
+          [
+            1,
+            18,
+            3
+          ]
+        ]
+      },
+      "improved": {
+        "title": "改进版",
+        "located": 45,
+        "matrix": [
+          [
+            13,
+            6,
+            4
+          ],
+          [
+            2,
+            19,
+            1
+          ]
+        ]
+      }
+    }
   }
 }

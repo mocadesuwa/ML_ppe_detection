@@ -1602,10 +1602,54 @@ tbody tr:last-child td { border-bottom: 0; }
 }
 
 .review-metrics {
-  margin-bottom: var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   overflow: hidden;
+}
+
+.matrix-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: var(--space-3);
+}
+
+.matrix-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.matrix-card h4 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-inset);
+  color: var(--text-soft);
+  font-size: var(--text-footnote);
+  font-weight: 550;
+}
+
+.matrix-f1 {
+  color: var(--muted);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.matrix-f1 strong {
+  color: var(--white);
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.matrix-card .review-metrics {
+  margin-bottom: 0;
+  border: 0;
+  border-radius: 0;
 }
 
 .review-metrics :is(th, td) {
@@ -1786,7 +1830,8 @@ tbody tr:last-child td { border-bottom: 0; }
   .result-footer { padding: 14px 16px 16px; }
 
   .stat-row,
-  .data-breakdown {
+  .data-breakdown,
+  .matrix-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
