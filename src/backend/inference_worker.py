@@ -136,9 +136,16 @@ def serve(source: BinaryIO, sink: BinaryIO, application, log: Callable[[str], No
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", default="0", help="Inference device (default: GPU 0)")
+    parser.add_argument("--local-config", action="store_true", help="Use personal model settings")
     args = parser.parse_args()
     try:
-        yolo = goggles_yolo.create_inference_pipeline(args.device)
+        if args.local_config:
+            from scripts.local_config import inference_pipeline, load_local
+
+            yolo = inference_pipeline(load_local(), args.device, None)
+            print(f"classifier {yolo.classifier_weights}", file=sys.stderr, flush=True)
+        else:
+            yolo = goggles_yolo.create_inference_pipeline(args.device)
         application = DemoApplication(yolo)
     except (ValueError, OSError, KeyError) as error:
         print(f"worker: cannot open YOLO weights: {error}", file=sys.stderr, flush=True)

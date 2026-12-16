@@ -21,6 +21,7 @@ function usage() {
         "  --python <path>        项目 Python 解释器（默认 .venv 中的解释器）",
         "  --server-preview       预览模式，默认使用 CPU",
         "  --open-browser         就绪后打开本机页面",
+        "  --local-config         让推理进程使用个人配置中的模型和实验",
         "  --help                 显示本帮助",
     ].join("\n");
 }
@@ -30,6 +31,7 @@ function parseArgs(argv) {
     let python = null;
     let serverPreview = false;
     let openBrowser = false;
+    let localConfig = false;
     for (let index = 0; index < argv.length; index += 1) {
         const argument = argv[index];
         const value = () => {
@@ -68,6 +70,9 @@ function parseArgs(argv) {
             case "--open-browser":
                 openBrowser = true;
                 break;
+            case "--local-config":
+                localConfig = true;
+                break;
             case "--help":
             case "-h":
                 return null;
@@ -88,6 +93,7 @@ function parseArgs(argv) {
         python: resolvedPython,
         serverPreview,
         openBrowser,
+        localConfig,
     };
 }
 function listen(server, port) {
@@ -153,6 +159,7 @@ async function main() {
         args: [
             "-X", "utf8", "-u", "-m", "src.backend.inference_worker",
             "--device", options.device,
+            ...(options.localConfig ? ["--local-config"] : []),
         ],
         cwd: ROOT,
         env: { ...process.env, PYTHONIOENCODING: "utf-8" },

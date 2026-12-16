@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts import local_config, predict, train
+from scripts import local_config, predict, serve, train
 from src.common import project_path
 
 
@@ -26,6 +26,35 @@ class LocalConfigTests(unittest.TestCase):
             factory.assert_called_once_with(
                 "cpu", face_weights=None, classifier_weights=None, reverse_weights=None
             )
+
+    def test_serve_passes_local_settings_and_cli_overrides_to_node(self) -> None:
+        self.local.write_text(
+            "device: cpu\nserver: {port: 8877, device: 'cuda:1', open_browser: true}\n",
+            encoding="utf-8",
+        )
+        cases = [
+            ([], "8877", "1", True),
+            (["--port", "0", "--device", "cpu", "--no-open-browser"], "0", "cpu", False),
+        ]
+        for args, port, device, open_browser in cases:
+            with (
+                self.subTest(args=args),
+                patch("sys.argv", ["serve", *args]),
+                patch.object(serve.subprocess, "Popen") as launch,
+            ):
+                launch.return_value.__enter__.return_value.wait.return_value = 0
+                self.assertEqual(serve.main(), 0)
+                command = launch.call_args.args[0]
+                self.assertIn("--local-config", command)
+                self.assertEqual(command[command.index("--port") + 1], port)
+                self.assertEqual(command[command.index("--device") + 1], device)
+                self.assertEqual("--open-browser" in command, open_browser)
+
+    def test_invalid_server_settings_are_rejected(self) -> None:
+        for field in ("port: 65536", "port: true", "open_browser: 'false'"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.local.write_text(f"server:\n  {field}\n", encoding="utf-8")
+                local_config.load_local()
 
     def test_experiment_links_training_and_inference_with_cli_overrides(self) -> None:
         self.local.write_text(

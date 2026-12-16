@@ -5,6 +5,11 @@ seed: 42
 # 同时指定训练名称和验证、预测使用的实验。未启用时使用下方 train.name 和发布权重。
 # experiment: debug_001
 
+server:
+  port: 8765
+  device: cpu
+  open_browser: true
+
 train:
   name: debug_001
   device: "0"  # 第一块 CUDA 显卡

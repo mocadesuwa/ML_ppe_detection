@@ -10,6 +10,7 @@
 python -m scripts.train                     # 只预检，打印实际配置和输入校验值
 python -m scripts.train --start             # 明确启动训练
 python -m scripts.predict                   # 读取 predict.image
+python -m scripts.serve                     # 启动网页、Node 服务与常驻推理进程
 python -m scripts.val                       # 开发集验证
 python -m scripts.predict --image photo.jpg --device cpu
 python -m scripts.train --name trial_02 --epochs 10 --batch 4
@@ -21,6 +22,19 @@ python -m scripts.val --no-resize-oversize  # 临时按原图上传限制验证
 - 默认用 `train.name` 命名新训练，预测和验证使用发布模型。要串联同一次实验，设置顶层 `experiment: trial_02`，它优先于 `train.name`。训练完成后，预测和验证都会读取 `results/trial_02/formal/weights/best.pt`，缺失时直接报错。再次训练请换新名称。命令行 `--name` 只影响当次训练。
 - 主分类权重按 `--weights`、`experiment`、`model.classifier`、发布权重的顺序选择。训练起点由 `train.initial_weights` 控制。反向排除权重即使改路径也必须匹配发布校验值。
 - `val.resize_oversize: true` 仅在开发验证时缩小超大 JPEG，原图保持不变。网页和单图预测仍按原上传限制处理。
+
+### 拖图识别
+
+在已激活项目虚拟环境的终端运行 `python -m scripts.serve`。默认打开 `http://127.0.0.1:8765`，拖入一张单人照片后点击「开始识别」。首次识别会加载模型，后续请求复用同一个进程。按 Ctrl+C 停止服务。
+
+```yaml
+server:
+  port: 8765
+  device: cpu
+  open_browser: true
+```
+
+网页使用上传的原图，不读取 `predict.image`。模型与命令行预测共享 `experiment` 和 `model` 设置。修改后重启服务，启动日志会显示实际主分类权重路径。省略 `server.device` 时继承顶层 `device`。可用 `python -m scripts.serve --port 8766 --device cpu --no-open-browser` 临时覆盖。直接运行原来的 Node 命令仍默认使用发布权重。
 
 ## 原有命令与数据要求
 

@@ -19,6 +19,7 @@ SECTIONS = {
     "train": {"name", "device", "initial_weights", "epochs", "smoke_epochs", "batch"},
     "predict": {"image"},
     "val": {"resize_oversize"},
+    "server": {"port", "device", "open_browser"},
 }
 
 
@@ -44,6 +45,11 @@ def load_local() -> dict[str, Any]:
         validate_run_name(local["experiment"])
     if not isinstance(local.get("val", {}).get("resize_oversize", False), bool):
         raise ValueError("val.resize_oversize must be true or false")
+    server = local.get("server", {})
+    if "port" in server and (type(server["port"]) is not int or not 0 <= server["port"] <= 65535):
+        raise ValueError("server.port must be an integer from 0 to 65535")
+    if not isinstance(server.get("open_browser", True), bool):
+        raise ValueError("server.open_browser must be true or false")
     return local
 
 
