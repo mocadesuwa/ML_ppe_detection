@@ -142,7 +142,7 @@ val:
 
 ### 启动训练
 
-训练需要已审核的 v5 数据集、保留集清单、人脸定位权重和初始分类权重。请先核对[本机资产清单](configs/README.md#原有命令与数据要求)和[数据来源](docs/data_sources/README.md)。已有三份推理权重仍不足以复现训练。
+训练默认使用已审核的 course300 派生数据集 `dataset/processed/course300_20261216_yolo`、对应保留集清单、人脸定位权重和初始分类权重。它来自冻结的整图分类数据集 `dataset/processed/course300_20261216`，转换命令为 `python -m scripts.convert_course300`；源数据、来源和限制见[配置说明](configs/README.md#原有命令与数据要求)与[数据来源](docs/data_sources/README.md)。已有三份推理权重仍不足以复现训练。
 
 ```powershell
 python -m scripts.train
@@ -178,13 +178,15 @@ results/debug_001/
 python -m scripts.val
 ```
 
-验证使用审核过的开发集 `val` 分区。终端同时显示 JSON 和中文摘要。想把 JSON 单独保存并在终端保留摘要，可以运行 `python -m scripts.val > val.json`。
+验证使用审核过的开发集 `val` 分区（默认 course300 派生数据）。终端同时显示 JSON 和中文摘要。想把 JSON 单独保存并在终端保留摘要，可以运行 `python -m scripts.val > val.json`。
 
 | 指标 | 如何理解 |
 | --- | --- |
 | 人脸定位 | 有头框标注的目标样本中，预测人脸框与标注匹配的比例 |
 | 定位后判定 | 在定位正确的样本中，经过佩戴分类和反向排除后判对的比例 |
 | 端到端准确率 | 全部验证图片中整条流程判断正确的比例，分母包含被拒收的输入 |
+
+course300 验证分区没有人工头框，终端会显示“人脸定位：无人工头框标注，不统计”；定位后判定按流程返回人脸框的样本统计，端到端以整图类别真值计算。
 
 训练总结的 Top-1 只衡量裁片分类。整图验证还涉及输入限制、定位、拒判和普通眼镜反向排除。开发集结果与独立测试结果应分开报告。
 

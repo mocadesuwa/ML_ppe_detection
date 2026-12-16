@@ -25,8 +25,8 @@ val:
   resize_oversize: false
 
 # data:
-#   train: dataset/processed/head_detection_v5
-#   holdout: dataset/processed/head_detection_v5_new_holdout
+#   train: dataset/processed/course300_20261216_yolo
+#   holdout: dataset/processed/course300_20261216_holdout
 # model:
 #   face: weights/yolov8n-face.onnx
 #   classifier: weights/goggles-yolo11n-cls-reverse-v1.pt

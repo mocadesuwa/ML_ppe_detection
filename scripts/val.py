@@ -86,10 +86,17 @@ def print_validation_summary(
         "\n=== 开发集验证完成 ===",
         f"分类权重：{weights}",
         f"输入方式：{profile} | 共 {total} 张 | 缩图 {resized} 张 | 耗时 {elapsed:.2f} 秒",
-        f"人脸定位：{format_accuracy(localization['correct'], localization['total'])}",
+    ]
+    if localization["total"]:
+        lines.append(f"人脸定位：{format_accuracy(localization['correct'], localization['total'])}")
+    else:
+        lines.append("人脸定位：无人工头框标注，不统计")
+    lines.extend([
         f"定位后判定：{format_accuracy(classification['correct'], classification['total'])}",
         f"端到端准确率：{format_accuracy(correct, total)}",
-    ]
+    ])
+    if not localization["total"]:
+        lines.append("说明：定位后判定按流程返回值中含人脸框的样本统计，端到端不要求人工头框。")
     for label, title in (("wearing", "已佩戴"), ("not_wearing", "未佩戴"), ("unknown", "无法判断")):
         group = counts[label]
         if group["total"]:
@@ -136,7 +143,7 @@ def main() -> None:
             content = path.read_bytes()
             if hashlib.sha256(content).hexdigest() != row["sha256"]:
                 raise ValueError(f"Changed validation image: {path.name}")
-            head_box = row["box_xyxy"]
+            head_box = row.get("box_xyxy")
             counts[expected]["total"] += 1
             if expected != "unknown" and head_box:
                 localization["total"] += 1
@@ -151,12 +158,15 @@ def main() -> None:
                 continue
             predicted = labels[result["label"]]
             face_box = result["face_box"]
-            located = bool(face_box and head_box and face_in_head(face_box, head_box))
+            if head_box:
+                located = bool(face_box and face_in_head(face_box, head_box))
+            else:
+                located = face_box is not None
             if expected != "unknown" and head_box:
                 localization["correct"] += located
-                if located:
-                    classification["total"] += 1
-                    classification["correct"] += predicted == expected
+            if expected != "unknown" and located:
+                classification["total"] += 1
+                classification["correct"] += predicted == expected
             reasons[result["reason"]] += 1
             counts[expected]["abstained"] += predicted == "unknown"
             counts[expected]["correct"] += predicted == expected and (expected == "unknown" or located)

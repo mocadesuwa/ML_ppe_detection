@@ -1,6 +1,6 @@
 name: auto
-data: dataset/processed/head_detection_v5
-holdout: dataset/processed/head_detection_v5_new_holdout
+data: dataset/processed/course300_20261216_yolo
+holdout: dataset/processed/course300_20261216_holdout
 face_weights: weights/yolov8n-face.onnx
 initial_weights: results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt
 smoke_epochs: 2

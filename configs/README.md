@@ -55,10 +55,18 @@ server:
 
 | 操作 | 所需文件 |
 | --- | --- |
-| 训练预检（不带 `--start`） | `dataset/processed/head_detection_v5/`：`data.yaml`、`manifest.json`、`quality_review.json` 以及各划分的图片、标签；`dataset/processed/head_detection_v5_new_holdout/manifest.json`；人脸定位权重 `weights/yolov8n-face.onnx`；初始分类权重 `results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt`。 |
+| 训练预检（不带 `--start`） | `dataset/processed/course300_20261216_yolo/`：`data.yaml`、`manifest.json`、`quality_review.json` 以及各划分的图片、标签；`dataset/processed/course300_20261216_holdout/manifest.json`；人脸定位权重 `weights/yolov8n-face.onnx`；初始分类权重 `results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt`。 |
 | 正式训练（带 `--start`） | 同上，另需完整保留集和可用的 CUDA PyTorch。 |
-| 开发验证 | 经审核的 v5 数据和三份[推理权重](../README.md#快速开始)；指定 `--weights` 时只替换主分类权重。 |
+| 开发验证 | 经审核的 course300 派生数据（同上）和三份[推理权重](../README.md#快速开始)；指定 `--weights` 时只替换主分类权重。 |
 | 单图或批量预测 | 三份[推理权重](../README.md#快速开始)和待识别原图，不需要训练数据。 |
+
+`course300_20261216_yolo` 由冻结的整图分类数据集 `dataset/processed/course300_20261216` 转换而来，源目录保持不变：
+
+```powershell
+python -m scripts.convert_course300
+```
+
+转换保留 source 的 train 210 / val 45 / test 45 划分与分组；能按 SHA-256 匹配到 v5 审阅头框的图片沿用头框，其余新图没有人工头框，在 manifest 中记为 `box_xyxy: null`，仅用整图类别生成标签标记。验证时这类样本不统计“人脸定位”，判定和端到端按流程是否返回人脸框计算。`val/test` 保留为独立划分，`test` 清单同时作为训练泄漏检查的 holdout。
 
 第一条命令只检查前置条件，不训练、不生成裁片。验证示例使用刚训练出的主分类权重；要验证发布版，省略 `--weights`。
 
@@ -69,8 +77,8 @@ python -m scripts.val --weights results/goggles_run/formal/weights/best.pt --dev
 python -m scripts.predict photo.jpg --device cpu
 ```
 
-- **训练**先核对 v5 数据指纹与审核记录。加 `--start` 才会生成裁片，并在 CUDA 上按配置依次短跑和训练。使用新实验名称，裁片写入 `dataset/interim/eye_crops/<名称>/`，权重、指标和运行记录写入 `results/<名称>/`。
-- **验证**在 v5 的开发验证分区上使用与网页相同的推理链路（包括反向排除），分别输出定位、定位成功后判定、端到端的计数。定位匹配沿用原实验的头框包含规则。 原图超出上传限制会单列为拒收。可另加 --resize-oversize，仅在内存等比缩小超大 JPEG，结果与原图验收分开看。也可省略 `--weights` 查看当前发布版权重在同一分区上的表现。
+- **训练**先核对派生数据指纹与审核记录。加 `--start` 才会生成裁片，并在 CUDA 上按配置依次短跑和训练。使用新实验名称，裁片写入 `dataset/interim/eye_crops/<名称>/`，权重、指标和运行记录写入 `results/<名称>/`。旧 v5 数据仍可把 `data.train` 和 `data.holdout` 指回原路径用于历史对照。
+- **验证**在 course300 开发验证分区上使用与网页相同的推理链路（包括反向排除），分别输出定位、定位成功后判定、端到端的计数。有头框的行沿用原实验的头框包含规则；整图派生数据中新图没有人工头框，不统计定位分母，定位后判定与端到端按流程是否返回人脸框计算。 原图超出上传限制会单列为拒收。可另加 --resize-oversize，仅在内存等比缩小超大 JPEG，结果与原图验收分开看。也可省略 `--weights` 查看当前发布版权重在同一分区上的表现。
 - 验证结束时，中文摘要写入标准错误流，原有 JSON 保留在标准输出。运行 `python -m scripts.val > val.json` 可将 JSON 单独保存，终端仍显示摘要。端到端准确率的分母包括输入被拒收的图片。
 - **预测**接受一张原图或一个图片文件夹，默认调用与网页相同的三份权重和推理代码。实验权重可通过 `--weights` 显式指定。
 

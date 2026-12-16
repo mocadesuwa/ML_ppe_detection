@@ -89,17 +89,17 @@ def prepare(
             (data / split / label).mkdir(parents=True, exist_ok=True)
 
         for row in source[split]:
-            if len(row["class_ids"]) != 1 or not row["box_xyxy"]:
+            if len(row["class_ids"]) != 1:
                 continue
             label = CLASSES[row["class_ids"][0]]
             path = source_dir / "images" / split / row["filename"]
             if sha(path) != row["sha256"]:
                 raise ValueError(f"changed source: {path.name}")
             frame = image(path)
-            faces = [
-                box for box, _ in detector.boxes(frame)
-                if face_in_head(box, row["box_xyxy"])
-            ]
+            head_box = row.get("box_xyxy")
+            faces = [box for box, _ in detector.boxes(frame)]
+            if head_box:
+                faces = [box for box in faces if face_in_head(box, head_box)]
             face = faces[0] if len(faces) == 1 else None
             destination = None
             if face is not None:
@@ -114,7 +114,7 @@ def prepare(
                 "source": path.name,
                 "source_sha": row["sha256"],
                 "group": row["group"],
-                "reference_head": row["box_xyxy"],
+                "reference_head": head_box,
                 "subtype": row.get("subtype"),
                 "matched_faces": len(faces),
                 "face_xyxy": face,
