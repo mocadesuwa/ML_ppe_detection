@@ -52,6 +52,7 @@
     id: string;
     title: string;
     training_crops: number;
+    validation_crops: number;
     history: HistoryRow[];
   }
 
@@ -130,7 +131,7 @@
     element("best-label").textContent = `${loss ? "最低" : "最高"} · 第 ${best.epoch} 轮`;
     element("curve-caption").textContent = loss
       ? "上方摘要比较验证损失，数值越低越好。训练损失下降时，验证损失仍可能上升。"
-      : `Top-1 按最高分选类，每多判对 1 张约提高 ${(100 / rows.length).toFixed(2)} 个百分点。并列最高时标出首次达到的轮次。这里不计入整图定位、拒判和普通眼镜复核。`;
+      : `Top-1 按最高分选类，以 ${run.validation_crops} 张验证裁片计，每多判对 1 张约提高 ${(100 / run.validation_crops).toFixed(2)} 个百分点。并列最高时标出首次达到的轮次。这里不计入整图定位、拒判和普通眼镜复核。`;
   }
 
   function drawCurve() {
@@ -391,7 +392,7 @@
       `各划分组名与文件 SHA-256 无交集。本机原库 ${course.sources.local_train} 张仅进入训练集；` +
       `新增 Wikimedia Commons ${wikimediaTotal} 张（训练 ${course.sources.wikimedia_train}、` +
       `验证 ${course.sources.wikimedia_val}、测试 ${course.sources.wikimedia_test}）。` +
-      `新训练实验使用训练集和验证集（200 / 43 张眼周裁片），45 张测试集仍只用于最终评估；` +
+      `新训练版使用训练集和验证集（200 / 43 张眼周裁片），45 张测试集仍只用于最终评估；` +
       `标签未经第二位标注者复核。`;
   }
 

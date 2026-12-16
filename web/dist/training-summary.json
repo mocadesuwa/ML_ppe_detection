@@ -5,6 +5,7 @@
       "id": "course300",
       "title": "course300 新训练集 · 50 轮",
       "training_crops": 200,
+      "validation_crops": 43,
       "history": [
         {
           "epoch": 1,
@@ -312,6 +313,7 @@
       "id": "original",
       "title": "历史基线",
       "training_crops": 90,
+      "validation_crops": 24,
       "history": [
         {
           "epoch": 1,
@@ -439,6 +441,7 @@
       "id": "merged",
       "title": "基线 + 旧头像训练样本",
       "training_crops": 182,
+      "validation_crops": 24,
       "history": [
         {
           "epoch": 1,
@@ -566,6 +569,7 @@
       "id": "synthetic",
       "title": "合并数据 + 合成角度样本",
       "training_crops": 190,
+      "validation_crops": 24,
       "history": [
         {
           "epoch": 1,
@@ -721,7 +725,7 @@
       "wearing_goggles": 23,
       "not_wearing_goggles": 22,
       "baseline": {
-        "title": "基线方案",
+        "title": "基线",
         "located": 40,
         "matrix": [
           [
@@ -737,7 +741,7 @@
         ]
       },
       "improved": {
-        "title": "改进版",
+        "title": "原改进版",
         "located": 45,
         "matrix": [
           [
@@ -753,7 +757,7 @@
         ]
       },
       "retrained": {
-        "title": "新训练模型",
+        "title": "新训练版（debug_007，发布模型）",
         "located": 45,
         "matrix": [
           [

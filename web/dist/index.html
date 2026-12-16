@@ -350,7 +350,7 @@
           <div class="section-heading">
             <div>
               <h2>眼周分类器的训练表现</h2>
-              <p class="section-heading__note">以下为分类器训练记录。历史三组实验共用 24 张眼周验证裁片；新训练实验使用 course300 数据集的 43 张验证裁片（训练 200 张裁片），正式训练 50 轮。可切换曲线查看分类准确率和损失随轮次的变化。</p>
+              <p class="section-heading__note">以下为分类器训练记录。历史三组实验共用 24 张眼周验证裁片；新训练版使用 course300 数据集的 43 张验证裁片（训练 200 张裁片），正式训练 50 轮。可切换曲线查看分类准确率和损失随轮次的变化。</p>
             </div>
             <span id="run-scope" class="small-tag"></span>
           </div>
@@ -391,23 +391,23 @@
           <div class="section-heading">
             <div>
               <h2>三人组测试集对照</h2>
-              <p class="section-heading__note">同一批 45 张测试整图（佩戴 23、未佩戴 22），对三套模型逐张实测。新训练模型使用 course300 训练集与验证集得到的 debug_007 最佳权重，未用测试集调参；线上推理仍使用当前发布权重。</p>
+              <p class="section-heading__note">同一批 45 张测试整图（佩戴 23、未佩戴 22），对三版模型逐张实测。基线、原改进版与新训练版（debug_007，发布模型）使用相同的测试文件字节；新训练版权重来自 course300 训练集与验证集，未用测试集调参。</p>
             </div>
-            <span class="small-tag">测试集 45 张 · 基线 / 改进 / 新训练</span>
+            <span class="small-tag">测试集 45 张 · 基线 / 原改进版 / 新训练版</span>
           </div>
           <div class="stat-row">
             <article class="stat">
-              <span>基线方案 · 整图判对</span>
+              <span>基线 · 整图判对</span>
               <strong id="baseline-correct">—</strong>
               <p id="baseline-detail">—</p>
             </article>
             <article class="stat">
-              <span>改进版 · 整图判对</span>
+              <span>原改进版 · 整图判对</span>
               <strong id="improved-correct">—</strong>
               <p id="improved-detail">—</p>
             </article>
             <article class="stat">
-              <span>新训练模型 · 整图判对</span>
+              <span>新训练版（debug_007，发布模型） · 整图判对</span>
               <strong id="retrained-correct">—</strong>
               <p id="retrained-detail">—</p>
             </article>
@@ -416,14 +416,14 @@
             <h3>三方案指标对照</h3>
             <span class="small-tag">全部 45 张测试图</span>
           </div>
-          <div id="metric-table" class="table-scroll" role="region" aria-label="基线、改进与新训练方案测试指标对照表">
+          <div id="metric-table" class="table-scroll" role="region" aria-label="基线、原改进版与新训练版测试指标对照表">
             <table>
               <thead>
                 <tr>
                   <th scope="col">指标</th>
-                  <th scope="col">基线方案</th>
-                  <th scope="col">改进版</th>
-                  <th scope="col">新训练模型</th>
+                  <th scope="col">基线</th>
+                  <th scope="col">原改进版</th>
+                  <th scope="col">新训练版（debug_007，发布模型）</th>
                 </tr>
               </thead>
               <tbody id="metric-rows"></tbody>
@@ -438,9 +438,9 @@
           </div>
           <div class="matrix-grid">
             <article class="matrix-card">
-              <h4><span>基线方案</span><span class="matrix-f1">Macro F1 <strong id="baseline-macro-f1">—</strong></span></h4>
+              <h4><span>基线</span><span class="matrix-f1">Macro F1 <strong id="baseline-macro-f1">—</strong></span></h4>
               <div class="review-metrics">
-                <table aria-label="基线方案测试集混淆矩阵，行是真实类别，列是预测结果，单位为张">
+                <table aria-label="基线测试集混淆矩阵，行是真实类别，列是预测结果，单位为张">
                   <thead>
                     <tr>
                       <th scope="col">真实 / 预测</th>
@@ -454,9 +454,9 @@
               </div>
             </article>
             <article class="matrix-card">
-              <h4><span>改进版</span><span class="matrix-f1">Macro F1 <strong id="improved-macro-f1">—</strong></span></h4>
+              <h4><span>原改进版</span><span class="matrix-f1">Macro F1 <strong id="improved-macro-f1">—</strong></span></h4>
               <div class="review-metrics">
-                <table aria-label="改进版测试集混淆矩阵，行是真实类别，列是预测结果，单位为张">
+                <table aria-label="原改进版测试集混淆矩阵，行是真实类别，列是预测结果，单位为张">
                   <thead>
                     <tr>
                       <th scope="col">真实 / 预测</th>
@@ -470,9 +470,9 @@
               </div>
             </article>
             <article class="matrix-card">
-              <h4><span>新训练模型</span><span class="matrix-f1">Macro F1 <strong id="retrained-macro-f1">—</strong></span></h4>
+              <h4><span>新训练版（debug_007，发布模型）</span><span class="matrix-f1">Macro F1 <strong id="retrained-macro-f1">—</strong></span></h4>
               <div class="review-metrics">
-                <table aria-label="新训练模型测试集混淆矩阵，行是真实类别，列是预测结果，单位为张">
+                <table aria-label="新训练版（debug_007，发布模型）测试集混淆矩阵，行是真实类别，列是预测结果，单位为张">
                   <thead>
                     <tr>
                       <th scope="col">真实 / 预测</th>
@@ -494,13 +494,16 @@
             </div>
           </div>
           <p class="experiment-finding">
-            <strong>新训练模型判对 39 张，端到端准确率 86.67%</strong>
-            基线判对 30 张（66.67%），发布改进版判对 32 张（71.11%）。新训练模型佩戴召回 20/23（86.96%），
+            <strong>新训练版（debug_007，发布模型）判对 39 张，端到端准确率 86.67%</strong>
+            基线判对 30 张（66.67%），原改进版判对 32 张（71.11%）。新训练版佩戴召回 20/23（86.96%），
             未佩戴误报 2/22（9.09%），拒判 2 张，已判断样本中错误 4/43（9.30%），Macro F1 88.63%。
-            新权重来自 course300 训练集与验证集，测试集仅用于最终评估；样本量较小，尚未替换线上发布权重。
+            新训练版权重来自 course300 训练集与验证集，测试集仅用于最终评估；测试集仅 45 张且为人工选样，
+            结论保留样本量、百分比与逐图证据，基线与原改进版结果仅作对照。
           </p>
           <p class="muted">
-            基线使用早期分类权重与单次原图定位；改进版使用当前发布流程，包括更新后的分类权重、低置信候选补检、旋转对齐与补判和普通眼镜双裁片复核。新训练模型使用同一发布流程与 debug_007 最佳分类权重，仅替换眼周分类器。三版共用同一人脸权重与 0.70 分类门槛，只有整体配对结果，没有单独分离各组件的因果贡献。
+            基线使用早期主分类权重与旧版原图单次定位，不启用候选补检、旋转补检和反向排除。原改进版相对基线不只增加普通眼镜复核，
+            还包含低置信候选补检、旋转对齐与补判，并更新了主分类权重。新训练版（debug_007，发布模型）沿用与原改进版相同的正式推理流程、
+            人脸定位和反向排除权重，仅替换主分类权重。三版共用同一人脸定位权重与 0.70 分类门槛；只有整体配对结果，没有单独分离各组件的因果贡献。
           </p>
         </section>
 

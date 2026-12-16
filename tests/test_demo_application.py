@@ -85,9 +85,17 @@ class TrainingSummaryTests(unittest.TestCase):
         for run in runs.values():
             self.assertEqual([row["epoch"] for row in run["history"]], list(range(1, len(run["history"]) + 1)))
             self.assertTrue(all(0 <= row["val_top1"] <= 1 for row in run["history"]))
+        expected_crops = {
+            "course300": (200, 43),
+            "original": (90, 24),
+            "merged": (182, 24),
+            "synthetic": (190, 24),
+        }
+        for run_id, (training_crops, validation_crops) in expected_crops.items():
+            self.assertEqual(runs[run_id]["training_crops"], training_crops)
+            self.assertEqual(runs[run_id]["validation_crops"], validation_crops)
         for run_id in ("original", "merged", "synthetic"):
             self.assertEqual(len(runs[run_id]["history"]), 20)
-        self.assertEqual(runs["course300"]["training_crops"], 200)
         self.assertEqual(len(runs["course300"]["history"]), 50)
         self.assertEqual(runs["course300"]["history"][22]["val_top1"], 0.97674)
         self.assertEqual(runs["course300"]["history"][-1]["val_top1"], 0.97674)
@@ -111,20 +119,31 @@ class TrainingSummaryTests(unittest.TestCase):
         self.assertEqual(test["wearing_goggles"], 23)
         self.assertEqual(test["not_wearing_goggles"], 22)
         self.assertEqual(test["baseline"], {
-            "title": "基线方案",
+            "title": "基线",
             "located": 40,
             "matrix": [[12, 3, 8], [1, 18, 3]],
         })
         self.assertEqual(test["improved"], {
-            "title": "改进版",
+            "title": "原改进版",
             "located": 45,
             "matrix": [[13, 6, 4], [2, 19, 1]],
         })
         self.assertEqual(test["retrained"], {
-            "title": "新训练模型",
+            "title": "新训练版（debug_007，发布模型）",
             "located": 45,
             "matrix": [[20, 2, 1], [2, 19, 1]],
         })
+
+    def test_web_page_uses_release_names_and_removes_stale_release_wording(self):
+        root = Path(__file__).resolve().parents[1]
+        page = (root / "web/dist/index.html").read_text(encoding="utf-8")
+        for stale in ("尚未替换线上发布权重", "线上推理仍使用当前发布权重", "新训练模型", "基线方案"):
+            self.assertNotIn(stale, page)
+        for current in (
+            "基线", "原改进版", "新训练版（debug_007，发布模型）",
+            "低置信候选补检", "旋转对齐与补判", "主分类权重",
+        ):
+            self.assertIn(current, page)
 
 
 if __name__ == "__main__":
