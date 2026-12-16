@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
+from typing import TYPE_CHECKING, TypedDict, cast
 
 import cv2
 import numpy as np
@@ -15,10 +17,29 @@ from src.inference.goggles_geometry import (
     locate_faces,
     square_pad_resize as square,
 )
+from src.inference.goggles_types import FaceBox
 from src.inference.yolo_labels import CLASSIFIER_CONFIDENCE, NOT_WEARING, UNKNOWN, WEARING
 
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
 
-def iou(first, second):
+    from src.inference.goggles_types import Capture, Classification, Decision, FaceTensor, Frame
+
+
+class MappedFace(TypedDict):
+    mapped: FaceBox
+    center: list[float]
+
+
+class ScoredFace(MappedFace):
+    score: float
+
+
+class AngledFace(MappedFace):
+    angle: int
+
+
+def iou(first: FaceBox, second: FaceBox) -> float:
     overlap_width = min(first[2], second[2]) - max(first[0], second[0])
     overlap_height = min(first[3], second[3]) - max(first[1], second[1])
     intersection = max(0, overlap_width) * max(0, overlap_height)
@@ -27,12 +48,12 @@ def iou(first, second):
     return intersection / (first_area + second_area - intersection)
 
 
-def proposals(frame, raw):
+def proposals(frame: Frame, raw: FaceTensor) -> list[FaceBox]:
     h, w = frame.shape[:2]
     s = FACE_SIZE / max(h, w)
     ox = (FACE_SIZE - round(w * s)) // 2
     oy = (FACE_SIZE - round(h * s)) // 2
-    out = []
+    out: list[FaceBox] = []
     for x, y, bw, bh, score in sorted(raw[0].T, key=lambda z: float(z[4]), reverse=True):
         if score < 0.1:
             break
@@ -47,14 +68,14 @@ def proposals(frame, raw):
     return out
 
 
-def focus(roi, box):
+def focus(roi: Frame, box: FaceBox) -> Frame:
     left, top, right, bottom = box
     width, height = right - left, bottom - top
     yy, xx = np.ogrid[:roi.shape[0], :roi.shape[1]]
     x = (xx - left) / width
     y = (yy - top) / height
 
-    def mask(center_y, spread_x, spread_y):
+    def mask(center_y: float, spread_x: float, spread_y: float) -> NDArray[np.float64]:
         return np.exp(-0.5 * ((x - 0.5) ** 2 / spread_x ** 2 + (y - center_y) ** 2 / spread_y ** 2))
 
     # Strengthen local contrast at the eyes and nose bridge.
@@ -70,12 +91,15 @@ def focus(roi, box):
     sigma = max(1, min(width, height) * 0.012)
     blurred = cv2.GaussianBlur(roi, (0, 0), sigma).astype(np.float32)
     weight = (0.55 * (1 - keep))[:, :, None]
-    return np.uint8(np.clip(strong * (1 - weight) + blurred * weight, 0, 255))
+    focused = np.uint8(np.clip(strong * (1 - weight) + blurred * weight, 0, 255))
+    return cast("Frame", focused)
 
 
-def soft_focus_result(frame, candidates, network):
+def soft_focus_result(
+    frame: Frame, candidates: list[FaceBox], network: cv2.dnn.Net
+) -> tuple[FaceBox | None, bool]:
     """A miss permits rotation, but conflicting detections forbid it."""
-    chosen = None
+    chosen: FaceBox | None = None
     for box in candidates:
         left, top, right, bottom = box
         roi, (x, y) = expanded_crop(frame, box, 0.5, 0.5)
@@ -96,7 +120,7 @@ def soft_focus_result(frame, candidates, network):
     return chosen, False
 
 
-def _scaled_frame(frame):
+def _scaled_frame(frame: Frame) -> Frame:
     height, width = frame.shape[:2]
     scale = min(1, 1280 / max(width, height))
     if scale == 1:
@@ -105,7 +129,7 @@ def _scaled_frame(frame):
     return cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
 
 
-def _rotate(frame, angle):
+def _rotate(frame: Frame, angle: int) -> tuple[Frame, cv2.typing.MatLike]:
     height, width = frame.shape[:2]
     matrix = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1)
     cosine, sine = abs(matrix[0, 0]), abs(matrix[0, 1])
@@ -116,7 +140,14 @@ def _rotate(frame, angle):
     return rotated, cv2.invertAffineTransform(matrix)
 
 
-def _map_face(face, inverse, scaled, original, *, single):
+def _map_face(
+    face: FaceBox,
+    inverse: cv2.typing.MatLike,
+    scaled: Frame,
+    original: Frame,
+    *,
+    single: bool,
+) -> MappedFace | None:
     height, width = original.shape[:2]
     scale = np.array([scaled.shape[1] / width, scaled.shape[0] / height])
     left, top, right, bottom = face
@@ -138,10 +169,12 @@ def _map_face(face, inverse, scaled, original, *, single):
     return None
 
 
-def rotation(src, network):
+def rotation(
+    src: Frame, network: cv2.dnn.Net
+) -> tuple[FaceBox | None, list[tuple[Frame, FaceBox]]]:
     scaled = _scaled_frame(src)
-    candidates = []
-    oriented = []
+    candidates: list[ScoredFace] = []
+    oriented: list[tuple[Frame, FaceBox]] = []
     for angle in (-40, 40):
         frame, inverse = _rotate(scaled, angle)
         faces, raw = detect_faces(frame, network)
@@ -152,8 +185,7 @@ def rotation(src, network):
         if faces:
             mapped = _map_face(faces[0], inverse, scaled, src, single=True)
             if mapped:
-                mapped["score"] = float(raw[0, 4].max())
-                candidates.append(mapped)
+                candidates.append(ScoredFace(**mapped, score=float(raw[0, 4].max())))
                 oriented.append((frame, faces[0]))
 
     if not candidates:
@@ -167,11 +199,11 @@ def rotation(src, network):
     return best["mapped"], oriented
 
 
-def agrees(a, b, distance):
+def agrees(a: MappedFace, b: MappedFace, distance: float) -> bool:
     return iou(a['mapped'], b['mapped']) >= 0.5 and math.dist(a['center'], b['center']) <= distance
 
 
-def corroborate(options, h, w):
+def corroborate(options: list[list[AngledFace]], h: int, w: int) -> AngledFace | None:
     distance = 0.15 * min(h, w)
     singles = [q for view in options if len(view) == 1 for q in view]
     supported = [q for q in singles if any((q is not t and agrees(q, t, distance) for t in singles))]
@@ -184,30 +216,32 @@ def corroborate(options, h, w):
     return max(supported, key=lambda q: (sum((iou(q['mapped'], t['mapped']) for t in supported)), -abs(q['angle'])))
 
 
-def view(im, scaled, angle, network):
+def view(im: Frame, scaled: Frame, angle: int, network: cv2.dnn.Net) -> list[AngledFace]:
     frame, inverse = _rotate(scaled, angle)
-    candidates = []
+    candidates: list[AngledFace] = []
     for face in locate_faces(frame, network):
         mapped = _map_face(face, inverse, scaled, im, single=False)
         if mapped:
-            candidates.append(dict(angle=angle, **mapped))
+            candidates.append(AngledFace(angle=angle, **mapped))
     return candidates
 
 
-def _narrow_patch(frame, box):
+def _narrow_patch(frame: Frame, box: FaceBox) -> Frame:
     left, top, right, bottom = box
     margin = round(0.13 * (right - left))
     end = top + round(0.60 * (bottom - top))
     return square(frame[top:end, max(0, left - margin):right + margin])
 
 
-def retry_frame(frame, network, classify):
+def retry_frame(
+    frame: Frame, network: cv2.dnn.Net, classify: Callable[[Frame], Classification]
+) -> tuple[Decision, Capture | None]:
     """Retry only if the original frame has no accepted face."""
     faces, raw = detect_faces(frame, network)
     if len(faces) > 1:
         return {"label": UNKNOWN, "reason": "multiple_faces"}, None
 
-    oriented = []
+    oriented: list[tuple[Frame, FaceBox]] = []
     if faces:
         box = faces[0]
     else:
@@ -227,9 +261,9 @@ def retry_frame(frame, network, classify):
             return {"label": UNKNOWN, "reason": "no_reliable_face"}, None
 
     patch = crop_eye_region(frame, box)
-    decision = classify(patch)
+    decision: Classification = classify(patch)
     if decision["label"] == UNKNOWN and len(oriented) == 2:
-        scores = []
+        scores: list[float] = []
         for aligned, aligned_box in oriented:
             narrow = _narrow_patch(aligned, aligned_box)
             for trial in (crop_eye_region(aligned, aligned_box), narrow):

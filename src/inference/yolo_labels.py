@@ -12,7 +12,7 @@ def class_names(names: object) -> dict[int, str]:
     message = "Model class names must have distinct non-empty names and contiguous integer IDs"
     if not isinstance(names, (dict, list)) or not names:
         raise ValueError(message)
-    normalized = {}
+    normalized: dict[int, str] = {}
     for key, name in (enumerate(names) if isinstance(names, list) else names.items()):
         numeric_string = isinstance(key, str) and re.fullmatch(r"[0-9]+", key)
         if isinstance(key, bool) or not (isinstance(key, int) or numeric_string):

@@ -1,16 +1,24 @@
 """Validate two-stage goggles decisions on the reviewed development split."""
+from __future__ import annotations
+
 import argparse
 import hashlib
 import io
 import json
 from collections import Counter
+from typing import TYPE_CHECKING, cast
 
 from src.common import dataset_config, load_yaml, project_path, require_review
 from src.inference.goggles_yolo import FACE_WEIGHTS, LABELS, UNKNOWN, create_inference_pipeline
 from src.inference.image_io import ImageInputError, OversizedImageError
 
 
-def resize_oversize_jpeg(content):
+if TYPE_CHECKING:
+    from src.inference.goggles_types import PredictionWithBox
+    from src.inference.goggles_yolo import GogglesYoloClassifier
+
+
+def resize_oversize_jpeg(content: bytes) -> bytes:
     """Build an in-memory upload variant and preserve face-box coordinates."""
     from PIL import Image, ImageOps
 
@@ -26,9 +34,12 @@ def resize_oversize_jpeg(content):
     return out.getvalue()
 
 
-def predict_validation_image(pipeline, content, *, resize_oversize):
+def predict_validation_image(
+    pipeline: GogglesYoloClassifier, content: bytes, *, resize_oversize: bool
+) -> tuple[PredictionWithBox, bool]:
     try:
-        return pipeline.predict(content, include_face_box=True), False
+        prediction = pipeline.predict(content, include_face_box=True)
+        return cast("PredictionWithBox", prediction), False
     except OversizedImageError:
         if not resize_oversize:
             raise
@@ -38,7 +49,8 @@ def predict_validation_image(pipeline, content, *, resize_oversize):
         w, h = original.size
         if original.getexif().get(274, 1) in (5, 6, 7, 8):
             w, h = h, w
-    result = pipeline.predict(resize_oversize_jpeg(content), include_face_box=True)
+    prediction = pipeline.predict(resize_oversize_jpeg(content), include_face_box=True)
+    result = cast("PredictionWithBox", prediction)
     if box := result["face_box"]:
         size = result["image_size"]
         sx, sy = w / size["width"], h / size["height"]
@@ -47,7 +59,7 @@ def predict_validation_image(pipeline, content, *, resize_oversize):
     return result, True
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/goggles_yolo.yaml")
     parser.add_argument("--weights", help="Candidate classifier checkpoint; default uses the published weights")
@@ -70,7 +82,7 @@ def main():
         counts = {label: Counter(total=0, correct=0, abstained=0, rejected=0) for label in (*CLASSES, "unknown")}
         localization = Counter(total=0, correct=0)
         classification = Counter(total=0, correct=0)
-        reasons = Counter()
+        reasons: Counter[str] = Counter()
         resized = 0
         labels = {value: key for key, value in LABELS.items()} | {UNKNOWN: "unknown"}
         for row in read(data / "manifest.json")["splits"]["val"]:

@@ -9,14 +9,33 @@ import re
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from typing import Any, NotRequired, TypedDict, cast
 
 from src.common import IMAGE_SUFFIXES, SPLITS, dataset_config, dataset_fingerprint, project_path, sha256, utc_now, write_json
 
 
-def read_labels(path: Path, class_count: int) -> list[list[float]]:
+Labels = list[list[float]]
+Sample = tuple[Path, Labels]
+SplitSamples = dict[str, list[Sample]]
+CheckedSample = dict[str, str | list[int]]
+
+
+class ManifestRecord(TypedDict):
+    filename: str
+    group: int
+    class_ids: list[int]
+    sha256: str
+    label_sha256: NotRequired[str]
+
+
+class Manifest(TypedDict):
+    splits: dict[str, list[ManifestRecord]]
+
+
+def read_labels(path: Path, class_count: int) -> Labels:
     if isinstance(class_count, bool) or not isinstance(class_count, int) or class_count <= 0:
         raise ValueError("Class count must be a positive integer")
-    labels = []
+    labels: Labels = []
     for line_number, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
         if not line.strip():
             continue
@@ -45,7 +64,7 @@ def read_labels(path: Path, class_count: int) -> list[list[float]]:
     return labels
 
 
-def read_manifest(path: Path, class_count: int, errors: list[str]) -> dict | None:
+def read_manifest(path: Path, class_count: int, errors: list[str]) -> Manifest | None:
     """Return usable records while reporting malformed frozen metadata."""
     if not path.exists():
         if any((path.parent / "splits" / f"{split}.txt").exists() for split in SPLITS):
@@ -70,7 +89,7 @@ def read_manifest(path: Path, class_count: int, errors: list[str]) -> dict | Non
         if not isinstance(records, list):
             errors.append(f"Manifest {split} records must be a list")
             continue
-        seen = set()
+        seen: set[str] = set()
         for record in records:
             if not isinstance(record, dict):
                 errors.append(f"Invalid manifest record in {split}")
@@ -94,10 +113,17 @@ def read_manifest(path: Path, class_count: int, errors: list[str]) -> dict | Non
                 errors.append(f"Invalid manifest content hash: {split}/{filename}")
                 continue
             cleaned["splits"][split].append(record)
-    return cleaned
+    return cast(Manifest, cleaned)
 
 
-def _check_frozen_split(root, split, records, actual, seen_groups, errors):
+def _check_frozen_split(
+    root: Path,
+    split: str,
+    records: list[ManifestRecord],
+    actual: dict[str, CheckedSample],
+    seen_groups: dict[int, str],
+    errors: list[str],
+) -> None:
     filenames = [record["filename"] for record in records]
     if set(filenames) != actual.keys():
         errors.append(f"Files disagree with the frozen {split} manifest")
@@ -123,13 +149,19 @@ def _check_frozen_split(root, split, records, actual, seen_groups, errors):
         seen_groups[group] = split
 
 
-def validate(config: dict) -> tuple[dict, dict[str, list[tuple[Path, list]]]]:
+def validate(config: dict[str, Any]) -> tuple[dict[str, Any], SplitSamples]:
     from PIL import Image
-    report = {"checked_at": utc_now(), "classes": config["names"], "splits": {}, "errors": []}
-    seen_hashes, split_samples = {}, {}
+    report: dict[str, Any] = {
+        "checked_at": utc_now(),
+        "classes": config["names"],
+        "splits": {},
+        "errors": [],
+    }
+    seen_hashes: dict[str, str] = {}
+    split_samples: SplitSamples = {}
     manifest_path = Path(config["path"]) / "manifest.json"
     manifest = read_manifest(manifest_path, len(config["names"]), report["errors"])
-    seen_groups = {}
+    seen_groups: dict[int, str] = {}
     for split in SPLITS:
         image_dir, label_dir = Path(config[split]), Path(config["path"]) / "labels" / split
         if not image_dir.is_dir() or not label_dir.is_dir():
@@ -137,16 +169,20 @@ def validate(config: dict) -> tuple[dict, dict[str, list[tuple[Path, list]]]]:
             split_samples[split] = []
             continue
         images = sorted(p for p in image_dir.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES)
-        samples, counts, image_counts, empty = [], Counter(), Counter(), 0
+        samples: list[Sample] = []
+        counts: Counter[int] = Counter()
+        image_counts: Counter[int] = Counter()
+        empty = 0
         stems = [image.stem for image in images]
         if len(set(stems)) != len(stems):
             report["errors"].append(f"Duplicate image stems in {split}")
         orphaned = {p.stem for p in label_dir.glob("*.txt")} - set(stems)
         if orphaned:
             report["errors"].append(f"Orphan labels in {split}: {sorted(orphaned)}")
-        actual = {}
+        actual: dict[str, CheckedSample] = {}
         for image in images:
-            sample = actual[image.name] = {}
+            sample: CheckedSample = {}
+            actual[image.name] = sample
             try:
                 with Image.open(image) as opened:
                     opened.verify()
@@ -186,7 +222,9 @@ def validate(config: dict) -> tuple[dict, dict[str, list[tuple[Path, list]]]]:
     return report, split_samples
 
 
-def draw_sheets(samples: dict, names: dict, destination: Path, count: int, seed: int) -> None:
+def draw_sheets(
+    samples: SplitSamples, names: dict[int, str], destination: Path, count: int, seed: int
+) -> None:
     from PIL import Image, ImageDraw, ImageOps
     if count < 1:
         raise ValueError("Sample count must be positive")
@@ -196,7 +234,8 @@ def draw_sheets(samples: dict, names: dict, destination: Path, count: int, seed:
         rng = random.Random(seed)
         shuffled = list(items)
         rng.shuffle(shuffled)
-        selected, seen = [], set()
+        selected: list[Sample] = []
+        seen: set[Path] = set()
         # Include available classes before adding random samples.
         for category in names:
             for item in shuffled:
@@ -210,7 +249,7 @@ def draw_sheets(samples: dict, names: dict, destination: Path, count: int, seed:
             continue
         cell_width, cell_height, columns = 320, 260, 4
         sheet = Image.new("RGB", (columns * cell_width, math.ceil(len(selected) / columns) * cell_height), "white")
-        selected_names = []
+        selected_names: list[str] = []
         for index, (path, labels) in enumerate(selected):
             with Image.open(path) as image:
                 image = image.convert("RGB")

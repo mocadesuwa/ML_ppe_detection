@@ -8,7 +8,7 @@ from src.common import (
 )
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/goggles_yolo.yaml")
     parser.add_argument("--name", required=True, help="New experiment directory name")

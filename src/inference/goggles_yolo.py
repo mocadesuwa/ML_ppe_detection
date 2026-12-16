@@ -7,11 +7,18 @@ import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 from time import perf_counter
+from typing import TYPE_CHECKING, cast
 
 from src.common import local_caches, project_path, select_device, sha256
 from src.inference.goggles_geometry import crop_eye_region, locate_faces, square_pad_resize
 from src.inference.image_io import decode_image
 from src.inference.yolo_labels import CLASSIFIER_CONFIDENCE, LABELS, UNKNOWN, class_names
+
+if TYPE_CHECKING:
+    import cv2
+    from ultralytics import YOLO
+
+    from src.inference.goggles_types import Classification, ClassifierOutput, Decision, Frame, Prediction
 
 FACE_WEIGHTS = "weights/yolov8n-face.onnx"
 CLASSIFIER_WEIGHTS = "weights/goggles-yolo11n-cls-reverse-v1.pt"
@@ -22,7 +29,7 @@ CLASSIFIER_SHA = "2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb98436
 
 class GogglesYoloClassifier:
     def __init__(self, face_weights: Path, classifier_weights: Path, requested_device: str,
-                 *, reverse_weights: Path):
+                 *, reverse_weights: Path) -> None:
         for path in (face_weights, classifier_weights, reverse_weights):
             if not path.is_file():
                 raise ValueError(f"Expected an existing local YOLO weight file: {path}")
@@ -32,12 +39,12 @@ class GogglesYoloClassifier:
         self.classifier_digest = sha256(self.classifier_weights)
         self.requested_device = requested_device
         self.reverse_weights = reverse_weights
-        self.reverse_model = None
-        self.face = None
-        self.classifier = None
+        self.reverse_model: tuple[YOLO, int] | None = None
+        self.face: cv2.dnn.Net | None = None
+        self.classifier: YOLO | None = None
         self.device = "cpu"
 
-    def _load_classifier(self):
+    def _load_classifier(self) -> None:
         if self.classifier is not None:
             return
         local_caches()
@@ -54,9 +61,11 @@ class GogglesYoloClassifier:
             raise RuntimeError("YOLO classifier has unexpected goggles classes")
         self.classifier = classifier
 
-    def classify(self, patch):
+    def classify(self, patch: Frame) -> Classification:
         self._load_classifier()
-        result = self.classifier.predict(patch, device=self.device, verbose=False)[0]
+        classifier = cast("YOLO", self.classifier)
+        outputs = classifier.predict(patch, device=self.device, verbose=False)
+        result = cast("list[ClassifierOutput]", outputs)[0]
         names = class_names(result.names)
         probabilities = {LABELS[name]: float(result.probs.data[index]) for index, name in names.items()}
         if not all(math.isfinite(value) and 0 <= value <= 1 for value in probabilities.values()):
@@ -66,7 +75,7 @@ class GogglesYoloClassifier:
             return {"label": UNKNOWN, "reason": "yolo_low_confidence", "probabilities": probabilities}
         return {"label": label, "reason": "yolo_classified", "probabilities": probabilities}
 
-    def _load_face(self):
+    def _load_face(self) -> None:
         if self.face is not None:
             return
         import cv2
@@ -78,11 +87,14 @@ class GogglesYoloClassifier:
             raise RuntimeError("YOLO face weights changed before loading")
         self.face = cv2.dnn.readNetFromONNX(np.frombuffer(weights, np.uint8))
 
-    def _predict_frame(self, frame, *, include_face_box=False):
+    def _predict_frame(
+        self, frame: Frame, *, include_face_box: bool = False
+    ) -> tuple[Decision, str]:
         from src.inference.goggles_reverse import apply_reverse
         from src.inference.goggles_rotation import retry_frame
 
-        result, primary = retry_frame(frame, self.face, self.classify)
+        network = cast("cv2.dnn.Net", self.face)
+        result, primary = retry_frame(frame, network, self.classify)
         device = self.device if primary else "cpu"
         if primary and result["label"] in (LABELS["wearing"], UNKNOWN):
             result = apply_reverse(self, result, primary)
@@ -95,7 +107,7 @@ class GogglesYoloClassifier:
                 result["face_box"] = (round(left * sx), round(top * sy), round(right * sx), round(bottom * sy))
         return result, device
 
-    def predict(self, content: bytes, *, include_face_box: bool = False) -> dict:
+    def predict(self, content: bytes, *, include_face_box: bool = False) -> Prediction:
         image = decode_image(content)
         started = perf_counter()
         with redirect_stdout(sys.stderr):

@@ -17,7 +17,7 @@ class OversizedImageError(ImageInputError):
     """The image exceeds the decoded pixel limit."""
 
 
-def decode_image(content: bytes):
+def decode_image(content: bytes) -> Image.Image:
     if not content or len(content) > MAX_UPLOAD_BYTES:
         raise ImageInputError("请选择不超过8MB的静态图片。")
     try:

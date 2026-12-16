@@ -1,8 +1,12 @@
 """Shared training and development-validation helpers for two-stage YOLO."""
+from __future__ import annotations
+
 import csv
 import json
 import math
+from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 import cv2
 import numpy as np
@@ -16,18 +20,25 @@ from src.inference.goggles_geometry import (
     square_pad_resize,
 )
 
+if TYPE_CHECKING:
+    from torch import Tensor
+    from torch.nn import Module
+    from ultralytics.engine.trainer import BaseTrainer
+
+    from src.inference.goggles_types import ClassifierOutput, FaceBox, Frame
+
 CLASSES = ("wearing", "not_wearing")
 
 
-def read(path):
+def read(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def save(path, data):
+def save(path: Path, data: object) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def image(path):
+def image(path: Path) -> Frame:
     frame = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
     if frame is None:
         raise ValueError(f"Cannot decode {path.name}")
@@ -35,22 +46,22 @@ def image(path):
 
 
 class Face:
-    def __init__(self, weights):
+    def __init__(self, weights: Path) -> None:
         self.net = cv2.dnn.readNetFromONNX(np.frombuffer(weights.read_bytes(), np.uint8))
 
-    def boxes(self, frame):
+    def boxes(self, frame: Frame) -> list[tuple[FaceBox, float]]:
         detections, _ = scored_faces(frame, self.net, training=True)
         return detections
 
 
-def face_in_head(face, head):
+def face_in_head(face: FaceBox, head: Sequence[float]) -> bool:
     x1,y1,x2,y2 = face
     a,b,c,d = head
     area = max(0,min(x2,c)-max(x1,a))*max(0,min(y2,d)-max(y1,b))
     return area/max(1,(x2-x1)*(y2-y1)) >= .65 and a <= (x1+x2)/2 <= c and b <= (y1+y2)/2 <= d
 
 
-def crop(frame, box, *, face):
+def crop(frame: Frame, box: Sequence[float], *, face: bool) -> Frame:
     x1, y1, x2, y2 = map(int, box)
     if face:
         patch = eye_region_patch(frame, (x1, y1, x2, y2))
@@ -62,14 +73,16 @@ def crop(frame, box, *, face):
     return square_pad_resize(patch)
 
 
-def prepare(detector, *, source_dir, holdout_dir, crop_root):
+def prepare(
+    detector: Face, *, source_dir: Path, holdout_dir: Path, crop_root: Path
+) -> Path:
     source = read(source_dir / "manifest.json")["splits"]
     held = read(holdout_dir / "manifest.json")["rows"]
     assert not ({r["sha256"] for s in ("train","val") for r in source[s]} & {r["sha256"] for r in held})
     assert not ({r["group"] for r in source["train"]} & {r["group"] for r in source["val"]})
     data = crop_root / "crops"
-    rows = []
-    counts = {}
+    rows: list[dict[str, object]] = []
+    counts: dict[str, dict[str, int]] = {}
     for split in ("train", "val"):
         counts[split] = dict.fromkeys(CLASSES, 0)
         for label in CLASSES:
@@ -115,15 +128,26 @@ def prepare(detector, *, source_dir, holdout_dir, crop_root):
     return data
 
 
-def train(data, epochs, name, *, initial, output, device, batch=8, seed=42):
+def train(
+    data: str | Path,
+    epochs: int,
+    name: str,
+    *,
+    initial: str | Path,
+    output: Path,
+    device: str | int,
+    batch: int = 8,
+    seed: int = 42,
+) -> YOLO:
     model = YOLO(str(initial))
-    before = next(model.model.parameters()).detach().cpu().clone()
+    before = next(cast("Module", model.model).parameters()).detach().cpu().clone()
     model.train(
         data=str(data), epochs=epochs, batch=batch, imgsz=PATCH_SIZE, device=device,
         project=str(output), name=name, workers=0, seed=seed, patience=epochs,
         amp=False, plots=False, verbose=False, erasing=0.0, auto_augment=None,
     )
-    run = Path(model.trainer.save_dir)
+    trainer = cast("BaseTrainer", model.trainer)
+    run = Path(cast(Path, trainer.save_dir))
     with (run / "results.csv").open(encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     if len(rows) != epochs or not all(
@@ -132,12 +156,14 @@ def train(data, epochs, name, *, initial, output, device, batch=8, seed=42):
         raise ValueError("Missing epochs or non-finite training numbers")
     best = run / "weights/best.pt"
     checked = YOLO(str(best))
-    delta = float((next(checked.model.parameters()).detach().cpu() - before).abs().max())
+    reloaded = cast("Module", checked.model)
+    delta = float((next(reloaded.parameters()).detach().cpu() - before).abs().max())
     if delta <= 0:
         raise ValueError("Reloaded checkpoint did not update the first layer")
     blank = np.zeros((PATCH_SIZE, PATCH_SIZE, 3), np.uint8)
-    probs = checked.predict(blank, device=device, verbose=False)[0].probs
-    if probs is None or not np.isfinite(probs.data.cpu().numpy()).all():
+    outputs = checked.predict(blank, device=device, verbose=False)
+    probs = cast("list[ClassifierOutput]", outputs)[0].probs
+    if probs is None or not np.isfinite(cast("Tensor", probs.data).cpu().numpy()).all():
         raise ValueError("Best checkpoint could not perform finite classification")
     save(run / "verified.json", {
         "epochs": epochs,
