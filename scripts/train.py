@@ -1,12 +1,41 @@
 """Reproduce second-stage YOLO training from the reviewed v5 split."""
 import argparse
+import csv
 import json
+from pathlib import Path
 
 from scripts.local_config import DEFAULT_CONFIG, LOCAL_CONFIG, device_name, load_local, training_plan
 from src.common import (
     dataset_config, load_yaml, local_caches, project_path,
     require_review, run_directory, select_device, sha256, validate_run_name, write_json,
 )
+
+
+def print_training_summary(run: Path, crops: Path) -> None:
+    formal = run / "formal"
+    print(f"\n=== 正式训练完成 | {run.name} ===", flush=True)
+    try:
+        counts = json.loads((crops / "crop_counts.json").read_text(encoding="utf-8"))
+        with (formal / "results.csv").open(encoding="utf-8", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        final = rows[-1]
+        accuracy = "metrics/accuracy_top1"
+        peak = max(rows, key=lambda row: float(row[accuracy]))
+        print(f"正式训练：{len(rows)} 轮 | 耗时 {float(final['time']):.2f} 秒")
+        train_count = sum(counts["train"].values())
+        val_count = sum(counts["val"].values())
+        print(f"分类裁片：训练 {train_count} 张 | 验证 {val_count} 张")
+        print(
+            f"验证裁片 Top-1：末轮 {float(final[accuracy]):.2%} | "
+            f"最高 {float(peak[accuracy]):.2%}（第 {peak['epoch']} 轮首次达到）"
+        )
+        print(
+            f"末轮损失：训练 {float(final['train/loss']):.5f} | "
+            f"验证 {float(final['val/loss']):.5f}"
+        )
+    except (OSError, ValueError, KeyError, IndexError, TypeError, csv.Error) as error:
+        print(f"训练已完成，无法读取完整统计：{error}")
+    print(f"最佳权重：{formal / 'weights' / 'best.pt'}", flush=True)
 
 
 def main() -> None:
@@ -93,6 +122,8 @@ def main() -> None:
     except (Exception, KeyboardInterrupt) as error:
         write_json(run / "run.json", {**record, "status": "failed", "error": str(error)})
         raise
+
+    print_training_summary(run, crops)
 
 
 if __name__ == "__main__":

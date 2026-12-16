@@ -98,6 +98,29 @@ class LocalConfigTests(unittest.TestCase):
                 predict.main()
                 factory.return_value.predict.assert_called_once_with(b"other" if args else b"configured")
 
+    def test_training_summary_distinguishes_peak_and_final_accuracy(self) -> None:
+        run = self.root / "trial"
+        (run / "formal").mkdir(parents=True)
+        (run / "formal" / "results.csv").write_text(
+            "epoch,time,train/loss,metrics/accuracy_top1,val/loss\n"
+            "1,1.2,0.5,0.9,0.3\n"
+            "2,2.4,0.4,0.9,0.4\n"
+            "3,3.6,0.2,0.8,0.5\n",
+            encoding="utf-8",
+        )
+        (self.root / "crop_counts.json").write_text(
+            '{"train": {"wearing": 12, "not_wearing": 18}, "val": {"wearing": 10}}',
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            train.print_training_summary(run, self.root)
+        summary = output.getvalue()
+        self.assertIn("3 轮 | 耗时 3.60 秒", summary)
+        self.assertIn("训练 30 张 | 验证 10 张", summary)
+        self.assertIn("末轮 80.00% | 最高 90.00%（第 1 轮首次达到）", summary)
+        self.assertIn(str(run / "formal" / "weights" / "best.pt"), summary)
+
     def test_training_preflight_merges_values_without_creating_run(self) -> None:
         self.local.write_text("train: {name: debug, epochs: 5}\n", encoding="utf-8")
         output = io.StringIO()
