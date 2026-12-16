@@ -5,7 +5,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from scripts import local_config, predict, serve, train
 from src.common import project_path
@@ -97,6 +97,55 @@ class LocalConfigTests(unittest.TestCase):
                 factory.return_value.predict.return_value = {}
                 predict.main()
                 factory.return_value.predict.assert_called_once_with(b"other" if args else b"configured")
+
+    def test_predict_directory_reuses_pipeline_and_continues_after_bad_image(self) -> None:
+        self.local.write_text(f"predict:\n  image: {self.root.as_posix()}\n", encoding="utf-8")
+        for filename in ("d.webp", "c.png", "b.jpeg", "a.JPG", "skip.txt"):
+            (self.root / filename).write_bytes(filename.encode())
+        nested = self.root / "nested"
+        nested.mkdir()
+        (nested / "skip.jpg").write_bytes(b"nested")
+        output = io.StringIO()
+        with (
+            patch("sys.argv", ["predict"]),
+            patch.object(predict, "inference_pipeline") as factory,
+            contextlib.redirect_stdout(output),
+        ):
+            pipeline = factory.return_value
+            pipeline.predict.side_effect = [
+                {
+                    "label": "wearing_goggles",
+                    "reason": "yolo_classified",
+                    "probabilities": {"wearing_goggles": 0.96},
+                    "elapsed_ms": 12,
+                },
+                ValueError("bad image"),
+                {"label": "unable_to_determine", "reason": "no_reliable_face", "elapsed_ms": 9},
+                {"label": "not_wearing_goggles", "reason": "ordinary_eyewear_veto", "elapsed_ms": 15},
+            ]
+            self.assertEqual(predict.main(), 1)
+        factory.assert_called_once()
+        self.assertEqual(
+            pipeline.predict.call_args_list,
+            [call(b"a.JPG"), call(b"b.jpeg"), call(b"c.png"), call(b"d.webp")],
+        )
+        report = output.getvalue()
+        self.assertIn("[1/4] a.JPG | 已佩戴 | 96.00%", report)
+        self.assertIn("[4/4] d.webp | 未佩戴 | --", report)
+        self.assertIn("共 4 张 | 处理失败 1 张", report)
+        self.assertIn("已佩戴 1 张 | 未佩戴 1 张 | 无法判断 1 张", report)
+
+    def test_predict_empty_directory_reports_input_error(self) -> None:
+        errors = io.StringIO()
+        with (
+            patch("sys.argv", ["predict", "--image", str(self.root)]),
+            patch.object(predict, "inference_pipeline"),
+            contextlib.redirect_stderr(errors),
+            self.assertRaises(SystemExit) as error,
+        ):
+            predict.main()
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("目录中没有可用图片", errors.getvalue())
 
     def test_random_seed_is_resolved_once_per_plan_after_overrides(self) -> None:
         base = {"seed": "random"}

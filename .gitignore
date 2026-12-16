@@ -1,5 +1,6 @@
 .venv/
 /configs/local.yaml
+/input/
 .cache/
 /.archive/
 *.log

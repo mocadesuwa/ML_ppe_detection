@@ -19,7 +19,7 @@ train:
   # initial_weights: results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt
 
 predict:
-  image: input/test.jpg
+  image: input/
 
 val:
   resize_oversize: false

@@ -13,6 +13,7 @@ python -m scripts.predict                   # 读取 predict.image
 python -m scripts.serve                     # 启动网页、Node 服务与常驻推理进程
 python -m scripts.val                       # 开发集验证
 python -m scripts.predict --image photo.jpg --device cpu
+python -m scripts.predict --image input/
 python -m scripts.train --name trial_02 --epochs 10 --batch 4
 python -m scripts.val --no-resize-oversize  # 临时按原图上传限制验证
 ```
@@ -24,6 +25,14 @@ python -m scripts.val --no-resize-oversize  # 临时按原图上传限制验证
 - 自动编号只影响训练。验证、预测和网页服务仍按配置选择模型。要固定同一次实验，设置顶层 `experiment: trial_02`，它优先于 `train.name`。训练完成后推理会读取 `results/trial_02/formal/weights/best.pt`，缺失时直接报错。移除顶层 `experiment` 即可恢复自动编号。
 - 主分类权重按 `--weights`、`experiment`、`model.classifier`、发布权重的顺序选择。训练起点由 `train.initial_weights` 控制。反向排除权重即使改路径也必须匹配发布校验值。
 - `val.resize_oversize: true` 仅在开发验证时缩小超大 JPEG，原图保持不变。网页和单图预测仍按原上传限制处理。
+
+### 文件夹批量预测
+
+将 `predict.image` 设为 `input/`，在仓库根目录创建该文件夹，放入图片后运行 `python -m scripts.predict`。也可以直接指定其他文件夹，例如 `python -m scripts.predict --image "D:\待识别照片"`。根目录下的 `input/` 已加入 Git 忽略列表。
+
+程序按文件名排序，只处理当前目录中的 JPG、JPEG、PNG、BMP 和 WebP，复用同一条推理管线。每张图沿用单图上传限制，超限或损坏时报告失败并继续。无法判断与处理失败分开计数。无对应分类分数时显示 `--`。逐图耗时为模型报告的推理时间，平均耗时按全部尝试计算，包含读图等开销。汇总展示结果分布，不计算准确率。
+
+全部处理成功时退出码为 0，有图片失败时为 1，空目录或参数错误时为 2。指定单个文件仍输出 JSON。
 
 ### 拖图识别
 
@@ -49,7 +58,7 @@ server:
 | 训练预检（不带 `--start`） | `dataset/processed/head_detection_v5/`：`data.yaml`、`manifest.json`、`quality_review.json` 以及各划分的图片、标签；`dataset/processed/head_detection_v5_new_holdout/manifest.json`；人脸定位权重 `weights/yolov8n-face.onnx`；初始分类权重 `results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt`。 |
 | 正式训练（带 `--start`） | 同上，另需完整保留集和可用的 CUDA PyTorch。 |
 | 开发验证 | 经审核的 v5 数据和三份[推理权重](../README.md#快速开始)；指定 `--weights` 时只替换主分类权重。 |
-| 单图预测 | 三份[推理权重](../README.md#快速开始)和待识别原图，不需要训练数据。 |
+| 单图或批量预测 | 三份[推理权重](../README.md#快速开始)和待识别原图，不需要训练数据。 |
 
 第一条命令只检查前置条件，不训练、不生成裁片。验证示例使用刚训练出的主分类权重；要验证发布版，省略 `--weights`。
 
@@ -62,7 +71,7 @@ python -m scripts.predict photo.jpg --device cpu
 
 - **训练**先核对 v5 数据指纹与审核记录。加 `--start` 才会生成裁片，并在 CUDA 上按配置依次短跑和训练。使用新实验名称，裁片写入 `dataset/interim/eye_crops/<名称>/`，权重、指标和运行记录写入 `results/<名称>/`。
 - **验证**在 v5 的开发验证分区上使用与网页相同的推理链路（包括反向排除），分别输出定位、定位成功后判定、端到端的计数。定位匹配沿用原实验的头框包含规则。 原图超出上传限制会单列为拒收。可另加 --resize-oversize，仅在内存等比缩小超大 JPEG，结果与原图验收分开看。也可省略 `--weights` 查看当前发布版权重在同一分区上的表现。
-- **预测**接受一张原图，默认调用与网页相同的三份权重和推理代码。实验权重可通过 `--weights` 显式指定。
+- **预测**接受一张原图或一个图片文件夹，默认调用与网页相同的三份权重和推理代码。实验权重可通过 `--weights` 显式指定。
 
 本机统一原图库位于 `dataset/raw/unified_originals/`，通过 `manifest.json` 和 `index.csv` 核对来源、原图和已有标注。冻结的 v5 及历史保留集移到 `dataset/processed/`，原图路径通过 NTFS 硬链接指向 `dataset/raw/` 的同一文件，YOLO 数据格式、样本划分和指纹继续有效。请按只读数据使用这些路径。旧目录的本机兼容入口供历史实验复核。仓库仅发布代码和汇总报告。[实验版本与结果](../docs/reports/goggles_two_stage_benchmarks.md)
 
