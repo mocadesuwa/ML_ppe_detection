@@ -3,7 +3,9 @@ import io
 import json
 import struct
 import unittest
+from unittest.mock import Mock
 
+from src.backend.application import DemoApplication
 from src.backend.inference_worker import MAX_METADATA_BYTES, ProtocolError, read_request, serve
 from src.inference.image_io import MAX_UPLOAD_BYTES
 
@@ -54,6 +56,30 @@ def output_frames(content):
 
 
 class WorkerProtocolTests(unittest.TestCase):
+    def test_local_progress_keeps_images_out_of_logs_and_frames_readable(self) -> None:
+        application = Mock(spec=DemoApplication)
+        application.metadata.return_value = FakeApplication().metadata()
+        result = {
+            "label": "not_wearing_goggles",
+            "reason": "ordinary_eyewear_veto",
+            "device": "cpu",
+            "elapsed_ms": 42.5,
+        }
+        application.predict.side_effect = [ValueError("图片无法读取"), result]
+        source = io.BytesIO(frame("bad", image=b"bad") + frame("ok", image=b"private-content"))
+        sink = io.BytesIO()
+        logs: list[str] = []
+        code = serve(source, sink, application, logs.append, log_predictions=True)
+        self.assertEqual(code, 0)
+        frames = output_frames(sink.getvalue())
+        self.assertEqual(frames[1]["status"], 422)
+        self.assertEqual(frames[2]["body"], result)
+        self.assertIn("开始识别 | 图片 3 B", logs[0])
+        self.assertIn("图片无法读取", logs[1])
+        self.assertIn("未佩戴护目镜", logs[-1])
+        self.assertIn("42.5 ms", logs[-1])
+        self.assertNotIn("private-content", "".join(logs))
+
     def run_worker(self, payload):
         output = io.BytesIO()
         logs = []

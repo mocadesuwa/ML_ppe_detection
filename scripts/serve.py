@@ -2,8 +2,9 @@
 import argparse
 import subprocess
 import sys
+from time import strftime
 
-from scripts.local_config import device_name, load_local
+from scripts.local_config import LOCAL_CONFIG, device_name, load_local
 from src.common import ROOT
 
 
@@ -25,11 +26,19 @@ def main() -> int:
         if open_browser is None:
             open_browser = server.get("open_browser", True)
 
+        device = device_name(device)
+        config = ROOT / LOCAL_CONFIG
+        print(f"[{strftime('%H:%M:%S')}] 配置：{config if config.exists() else '内置默认值'}", flush=True)
+        print(
+            f"[{strftime('%H:%M:%S')}] 正在启动网页服务 | 设备 {device} | "
+            f"端口 {port or '自动分配'} | 自动打开浏览器：{'是' if open_browser else '否'}",
+            flush=True,
+        )
         command = [
             "node", "server/dist/src/main.js",
             "--local-config",
             "--python", sys.executable,
-            "--device", device_name(device),
+            "--device", device,
             "--port", str(port),
         ]
         if open_browser:
