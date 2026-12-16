@@ -132,12 +132,17 @@ class GogglesYoloClassifier:
         }
 
 
-def create_inference_pipeline(requested_device: str, *, classifier_weights: Path | None = None,
-                              face_weights: Path | None = None) -> GogglesYoloClassifier:
+def create_inference_pipeline(
+    requested_device: str,
+    *,
+    classifier_weights: Path | None = None,
+    face_weights: Path | None = None,
+    reverse_weights: Path | None = None,
+) -> GogglesYoloClassifier:
     """Load the shared release path; explicit candidate weights still use the veto."""
     from src.inference.goggles_reverse import REVERSE_SHA
 
-    reverse = project_path(REVERSE_WEIGHTS)
+    reverse = reverse_weights or project_path(REVERSE_WEIGHTS)
     if not reverse.is_file() or sha256(reverse) != REVERSE_SHA:
         raise ValueError(f"Missing or invalid reverse eyewear weights: {reverse}")
     model = GogglesYoloClassifier(

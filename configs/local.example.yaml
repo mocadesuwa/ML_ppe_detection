@@ -1,0 +1,28 @@
+# 复制为 configs/local.yaml。路径相对于项目根目录，未填写的训练参数沿用 goggles_yolo.yaml。
+device: cpu
+seed: 42
+
+# 同时指定训练名称和验证、预测使用的实验。未启用时使用下方 train.name 和发布权重。
+# experiment: debug_001
+
+train:
+  name: debug_001
+  device: "0"  # 第一块 CUDA 显卡
+  epochs: 20
+  smoke_epochs: 2
+  batch: 8
+  # initial_weights: results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt
+
+predict:
+  image: input/test.jpg
+
+val:
+  resize_oversize: false
+
+# data:
+#   train: dataset/processed/head_detection_v5
+#   holdout: dataset/processed/head_detection_v5_new_holdout
+# model:
+#   face: weights/yolov8n-face.onnx
+#   classifier: weights/goggles-yolo11n-cls-reverse-v1.pt
+#   reverse: weights/goggles-reverse-type.pt

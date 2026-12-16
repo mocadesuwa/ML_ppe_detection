@@ -1,0 +1,99 @@
+"""Personal YAML overrides shared by the training and inference commands."""
+from __future__ import annotations
+
+from typing import Any
+
+from src.common import load_yaml, normalize_device, project_path, validate_run_name
+from src.inference.goggles_yolo import (
+    CLASSIFIER_WEIGHTS,
+    FACE_WEIGHTS,
+    GogglesYoloClassifier,
+    create_inference_pipeline,
+)
+
+DEFAULT_CONFIG = "configs/goggles_yolo.yaml"
+LOCAL_CONFIG = "configs/local.yaml"
+SECTIONS = {
+    "data": {"train", "holdout"},
+    "model": {"face", "classifier", "reverse"},
+    "train": {"name", "device", "initial_weights", "epochs", "smoke_epochs", "batch"},
+    "predict": {"image"},
+    "val": {"resize_oversize"},
+}
+
+
+def load_local() -> dict[str, Any]:
+    path = project_path(LOCAL_CONFIG)
+    if not path.exists():
+        return {}
+    local = load_yaml(path)
+    for key in local:
+        if key not in SECTIONS and key not in ("device", "seed", "experiment"):
+            raise ValueError(f"Unknown local setting: {key}")
+    for section, fields in SECTIONS.items():
+        values = local.get(section, {})
+        if not isinstance(values, dict):
+            raise ValueError(f"{section} must be a YAML mapping")
+        for key, value in values.items():
+            if key not in fields:
+                raise ValueError(f"Unknown local setting: {section}.{key}")
+            if key in ("image", "train", "holdout", "initial_weights", "face", "classifier", "reverse"):
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError(f"{section}.{key} must be a non-empty path")
+    if "experiment" in local:
+        validate_run_name(local["experiment"])
+    if not isinstance(local.get("val", {}).get("resize_oversize", False), bool):
+        raise ValueError("val.resize_oversize must be true or false")
+    return local
+
+
+def device_name(value: object) -> str:
+    if isinstance(value, str) and value.startswith("cuda:") and value[5:].isdigit():
+        value = value[5:]
+    return normalize_device(value)
+
+
+def training_plan(
+    base: dict[str, Any], local: dict[str, Any], overrides: dict[str, Any]
+) -> dict[str, Any]:
+    plan = base.copy()
+    data = local.get("data", {})
+    model = local.get("model", {})
+    train = local.get("train", {})
+    if "train" in data:
+        plan["data"] = data["train"]
+    if "holdout" in data:
+        plan["holdout"] = data["holdout"]
+    if "face" in model:
+        plan["face_weights"] = model["face"]
+    for key in ("device", "seed"):
+        if key in local:
+            plan[key] = local[key]
+    plan.update(train)
+    if "experiment" in local:
+        plan["name"] = local["experiment"]
+    plan.update({key: value for key, value in overrides.items() if value is not None})
+    return plan
+
+
+def inference_pipeline(
+    local: dict[str, Any],
+    device: str | None,
+    weights: str | None,
+    face_weights: str = FACE_WEIGHTS,
+) -> GogglesYoloClassifier:
+    model = local.get("model", {})
+    face = project_path(model.get("face", face_weights))
+    if weights is None and "experiment" in local:
+        weights = f"results/{local['experiment']}/formal/weights/best.pt"
+    classifier = project_path(
+        weights if weights is not None else model.get("classifier", CLASSIFIER_WEIGHTS)
+    )
+    requested = device if device is not None else local.get("device", "cpu")
+    # Published paths must still go through the factory's release hash checks.
+    return create_inference_pipeline(
+        device_name(requested),
+        face_weights=face if face != project_path(FACE_WEIGHTS) else None,
+        classifier_weights=classifier if classifier != project_path(CLASSIFIER_WEIGHTS) else None,
+        reverse_weights=project_path(model["reverse"]) if "reverse" in model else None,
+    )

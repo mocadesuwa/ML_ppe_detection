@@ -8,10 +8,10 @@ import json
 from collections import Counter
 from typing import TYPE_CHECKING, cast
 
+from scripts.local_config import DEFAULT_CONFIG, inference_pipeline, load_local
 from src.common import dataset_config, load_yaml, project_path, require_review
-from src.inference.goggles_yolo import FACE_WEIGHTS, LABELS, UNKNOWN, create_inference_pipeline
 from src.inference.image_io import ImageInputError, OversizedImageError
-
+from src.inference.yolo_labels import LABELS, UNKNOWN
 
 if TYPE_CHECKING:
     from src.inference.goggles_types import PredictionWithBox
@@ -61,24 +61,25 @@ def predict_validation_image(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default="configs/goggles_yolo.yaml")
-    parser.add_argument("--weights", help="Candidate classifier checkpoint; default uses the published weights")
-    parser.add_argument("--device", default="cpu")
-    parser.add_argument("--resize-oversize", action="store_true", help="Evaluate an explicit in-memory resized variant of oversized JPEGs")
+    parser.add_argument("--config", help="Explicit training YAML, bypassing local.yaml")
+    parser.add_argument("--weights", help="Override the configured classifier checkpoint")
+    parser.add_argument("--device")
+    parser.add_argument(
+        "--resize-oversize", action=argparse.BooleanOptionalAction,
+        help="Evaluate an in-memory resized variant of oversized JPEGs",
+    )
     args = parser.parse_args()
 
     try:
-        config = load_yaml(project_path(args.config))
-        data = project_path(config["data"])
+        config = load_yaml(project_path(args.config or DEFAULT_CONFIG))
+        local = {} if args.config else load_local()
+        if args.resize_oversize is None:
+            args.resize_oversize = local.get("val", {}).get("resize_oversize", False)
+        data = project_path(local.get("data", {}).get("train", config["data"]))
         require_review(dataset_config(data / "data.yaml"))
         from scripts.goggles_training import CLASSES, face_in_head, read
 
-        face = project_path(config["face_weights"])
-        pipeline = create_inference_pipeline(
-            args.device,
-            classifier_weights=project_path(args.weights) if args.weights else None,
-            face_weights=face if face != project_path(FACE_WEIGHTS) else None,
-        )
+        pipeline = inference_pipeline(local, args.device, args.weights, config["face_weights"])
         counts = {label: Counter(total=0, correct=0, abstained=0, rejected=0) for label in (*CLASSES, "unknown")}
         localization = Counter(total=0, correct=0)
         classification = Counter(total=0, correct=0)
