@@ -136,11 +136,21 @@ class LocalConfigTests(unittest.TestCase):
         self.assertIn("末轮 80.00% | 最高 90.00%（第 1 轮首次达到）", summary)
         self.assertIn(str(run / "formal" / "weights" / "best.pt"), summary)
 
-    def test_training_preflight_merges_values_without_creating_run(self) -> None:
-        self.local.write_text("train: {name: debug, epochs: 5}\n", encoding="utf-8")
+    def test_auto_name_uses_highest_number_across_both_outputs(self) -> None:
+        results = self.root / "results"
+        crops = self.root / "crops"
+        self.assertEqual(train.next_run_name(results, crops), "debug_001")
+        (results / "debug_003").mkdir(parents=True)
+        (results / "debug_999_backup").mkdir()
+        (crops / "debug_009").mkdir(parents=True)
+        self.assertEqual(train.next_run_name(results, crops), "debug_010")
+        (results / "debug_999").mkdir()
+        self.assertEqual(train.next_run_name(results, crops), "debug_1000")
+
+    def _training_preflight(self, *args: str) -> dict:
         output = io.StringIO()
         with (
-            patch("sys.argv", ["train", "--epochs", "2"]),
+            patch("sys.argv", ["train", *args]),
             patch.object(train, "dataset_config", return_value={}),
             patch.object(train, "require_review"),
             patch.object(train, "sha256", return_value="digest"),
@@ -149,10 +159,25 @@ class LocalConfigTests(unittest.TestCase):
             contextlib.redirect_stdout(output),
         ):
             train.main()
-        record = json.loads(output.getvalue())
+        create_run.assert_not_called()
+        return json.loads(output.getvalue())
+
+    def test_training_preflight_merges_values_without_creating_run(self) -> None:
+        self.local.write_text("train: {name: debug, epochs: 5}\n", encoding="utf-8")
+        record = self._training_preflight("--epochs", "2")
         self.assertEqual(record["name"], "debug")
         self.assertEqual(record["epochs"], 2)
-        create_run.assert_not_called()
+
+    def test_auto_name_preflight_does_not_reserve_a_number(self) -> None:
+        self.local.write_text("train: {name: auto}\n", encoding="utf-8")
+        for _ in range(2):
+            record = self._training_preflight()
+            self.assertEqual(record["name"], "debug_001")
+            for key in ("results", "eye_crops"):
+                directory = Path(record[key])
+                self.assertEqual(directory.name, record["name"])
+                self.assertFalse(directory.exists())
+        self.assertEqual(self._training_preflight("--name", "manual")["name"], "manual")
 
     def _path(self, value: str) -> Path:
         if value == local_config.DEFAULT_CONFIG:

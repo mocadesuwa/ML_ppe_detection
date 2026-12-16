@@ -20,7 +20,8 @@ python -m scripts.val --no-resize-oversize  # 临时按原图上传限制验证
 - 命令行覆盖个人 YAML。训练其余参数继承正式配置。训练和验证显式传入 `--config configs/goggles_yolo.yaml` 时跳过个人文件。没有个人文件时仍可使用下方原有命令。
 - 默认 `seed: random`。每次调用训练命令生成一次种子，短跑和正式训练共用该值。实际种子显示在启动配置、训练结束摘要和 `results/<名称>/run.json` 中。单独预检后再启动会重新抽取；要沿用预检或历史实验的种子，可传 `--seed 42`（替换为实际数值），也可在 YAML 中填写固定整数。
 - `device` 供三个命令共用，`train.device` 可单独覆盖训练设备。训练需要 CUDA，首张显卡可写 `"0"` 或 `cuda:0`。单图预测和验证未指定设备时使用 CPU。
-- 默认用 `train.name` 命名新训练，预测和验证使用发布模型。要串联同一次实验，设置顶层 `experiment: trial_02`，它优先于 `train.name`。训练完成后，预测和验证都会读取 `results/trial_02/formal/weights/best.pt`，缺失时直接报错。再次训练请换新名称。命令行 `--name` 只影响当次训练。
+- 默认 `train.name: auto`。训练会检查 `results/` 和 `dataset/interim/eye_crops/`，从两处已有的最大编号往后排，如 `debug_001`、`debug_002`。预检只显示预计名称，不创建目录。正式启动时重新计算，实际名称写入 `run.json`。用 `--name trial_02` 可以为当次训练指定固定名称，已有目录不会被覆盖。
+- 自动编号只影响训练。验证、预测和网页服务仍按配置选择模型。要固定同一次实验，设置顶层 `experiment: trial_02`，它优先于 `train.name`。训练完成后推理会读取 `results/trial_02/formal/weights/best.pt`，缺失时直接报错。移除顶层 `experiment` 即可恢复自动编号。
 - 主分类权重按 `--weights`、`experiment`、`model.classifier`、发布权重的顺序选择。训练起点由 `train.initial_weights` 控制。反向排除权重即使改路径也必须匹配发布校验值。
 - `val.resize_oversize: true` 仅在开发验证时缩小超大 JPEG，原图保持不变。网页和单图预测仍按原上传限制处理。
 

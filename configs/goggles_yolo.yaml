@@ -1,3 +1,4 @@
+name: auto
 data: dataset/processed/head_detection_v5
 holdout: dataset/processed/head_detection_v5_new_holdout
 face_weights: weights/yolov8n-face.onnx

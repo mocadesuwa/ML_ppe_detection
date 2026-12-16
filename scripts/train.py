@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+import re
 from pathlib import Path
 
 from scripts.local_config import DEFAULT_CONFIG, LOCAL_CONFIG, device_name, load_local, training_plan
@@ -9,6 +10,17 @@ from src.common import (
     dataset_config, load_yaml, local_caches, project_path,
     require_review, run_directory, select_device, sha256, validate_run_name, write_json,
 )
+
+
+def next_run_name(result_root: Path, crop_root: Path) -> str:
+    """Include incomplete runs that left only one of the two output directories."""
+    highest = 0
+    for root in (result_root, crop_root):
+        for entry in root.glob("debug_*"):
+            match = re.fullmatch(r"debug_([0-9]+)", entry.name, re.IGNORECASE)
+            if match:
+                highest = max(highest, int(match.group(1)))
+    return f"debug_{highest + 1:03d}"
 
 
 def print_training_summary(run: Path, crops: Path, seed: int) -> None:
@@ -42,7 +54,7 @@ def print_training_summary(run: Path, crops: Path, seed: int) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", help="Explicit training YAML, bypassing local.yaml")
-    parser.add_argument("--name", help="New experiment directory name")
+    parser.add_argument("--name", help="Override the configured experiment name for this run")
     parser.add_argument("--device")
     parser.add_argument("--epochs", type=int)
     parser.add_argument("--smoke-epochs", type=int)
@@ -59,6 +71,10 @@ def main() -> None:
             for key in ("name", "device", "epochs", "smoke_epochs", "batch", "seed")
         }
         plan = training_plan(load_yaml(config_path), local, overrides)
+        result_root = project_path("results")
+        crop_root = project_path("dataset/interim/eye_crops")
+        if plan.get("name") == "auto" and args.name is None and "experiment" not in local:
+            plan["name"] = next_run_name(result_root, crop_root)
         name = plan.get("name")
         if name is None:
             raise ValueError("Specify --name or set train.name in configs/local.yaml")
@@ -89,8 +105,6 @@ def main() -> None:
         if device == "cpu":
             raise ValueError("This training recipe requires CUDA")
 
-        result_root = project_path("results")
-        crop_root = project_path("dataset/interim/eye_crops")
         run = result_root / name
         crops = crop_root / name
         for directory in (run, crops):

@@ -11,7 +11,7 @@ server:
   open_browser: true
 
 train:
-  name: debug_001
+  name: auto
   device: "0"  # 第一块 CUDA 显卡
   epochs: 20
   smoke_epochs: 2
