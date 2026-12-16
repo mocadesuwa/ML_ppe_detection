@@ -4,12 +4,13 @@ import csv
 import json
 import re
 from pathlib import Path
+from typing import Any, cast
 
 from scripts.local_config import DEFAULT_CONFIG, LOCAL_CONFIG, device_name, load_local, training_plan
 from src.common import (
-    dataset_config, load_yaml, local_caches, project_path,
-    require_review, run_directory, select_device, sha256, validate_run_name, write_json,
+    local_caches, project_path, run_directory, select_device, sha256, validate_run_name, write_json,
 )
+from src.common import dataset_config, load_yaml, require_review  # pyright: ignore[reportUnknownVariableType] (shared YAML helpers)
 
 
 def next_run_name(result_root: Path, crop_root: Path) -> str:
@@ -70,7 +71,8 @@ def main() -> None:
             key: getattr(args, key)
             for key in ("name", "device", "epochs", "smoke_epochs", "batch", "seed")
         }
-        plan = training_plan(load_yaml(config_path), local, overrides)
+        config = cast(dict[str, Any], load_yaml(config_path))
+        plan = training_plan(config, local, overrides)
         result_root = project_path("results")
         crop_root = project_path("dataset/interim/eye_crops")
         if plan.get("name") == "auto" and args.name is None and "experiment" not in local:
@@ -83,7 +85,7 @@ def main() -> None:
         holdout = project_path(plan["holdout"])
         face = project_path(plan["face_weights"])
         initial = project_path(plan["initial_weights"])
-        dataset = dataset_config(data / "data.yaml")
+        dataset = cast(dict[str, Any], dataset_config(data / "data.yaml"))
         require_review(dataset)
         expected = {
             key: sha256(path)

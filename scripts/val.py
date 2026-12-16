@@ -8,10 +8,12 @@ import json
 import sys
 from collections import Counter
 from time import perf_counter
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from scripts.local_config import DEFAULT_CONFIG, inference_pipeline, load_local
-from src.common import dataset_config, load_yaml, project_path, require_review
+from src.common import project_path
+# Legacy shared YAML helpers do not yet declare mapping key/value types.
+from src.common import dataset_config, load_yaml, require_review  # pyright: ignore[reportUnknownVariableType]
 from src.inference.image_io import ImageInputError, OversizedImageError
 from src.inference.yolo_labels import LABELS, UNKNOWN
 
@@ -119,13 +121,13 @@ def main() -> None:
     started = perf_counter()
 
     try:
-        config = load_yaml(project_path(args.config or DEFAULT_CONFIG))
+        config = cast(dict[str, Any], load_yaml(project_path(args.config or DEFAULT_CONFIG)))
         local = {} if args.config else load_local()
         if args.resize_oversize is None:
             args.resize_oversize = local.get("val", {}).get("resize_oversize", False)
         data = project_path(local.get("data", {}).get("train", config["data"]))
-        require_review(dataset_config(data / "data.yaml"))
-        from scripts.goggles_training import CLASSES, face_in_head, read
+        require_review(cast(dict[str, Any], dataset_config(data / "data.yaml")))
+        from scripts.goggles_training import CLASSES, ReviewedManifest, face_in_head, read
 
         pipeline = inference_pipeline(local, args.device, args.weights, config["face_weights"])
         counts = {label: Counter(total=0, correct=0, abstained=0, rejected=0) for label in (*CLASSES, "unknown")}
@@ -134,7 +136,8 @@ def main() -> None:
         reasons: Counter[str] = Counter()
         resized = 0
         labels = {value: key for key, value in LABELS.items()} | {UNKNOWN: "unknown"}
-        for row in read(data / "manifest.json")["splits"]["val"]:
+        manifest = cast(ReviewedManifest, read(data / "manifest.json"))
+        for row in manifest["splits"]["val"]:
             class_ids = row["class_ids"]
             if len(class_ids) > 1:
                 raise ValueError(f"Expected a single label for {row['filename']}")

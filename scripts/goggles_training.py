@@ -6,11 +6,11 @@ import json
 import math
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NotRequired, Protocol, TypedDict, cast
 
 import cv2
 import numpy as np
-from ultralytics import YOLO
+from ultralytics import YOLO  # pyright: ignore[reportPrivateImportUsage] (public lazy export)
 
 from src.common import sha256 as sha
 from src.inference.goggles_geometry import (
@@ -23,11 +23,37 @@ from src.inference.goggles_geometry import (
 if TYPE_CHECKING:
     from torch import Tensor
     from torch.nn import Module
+    from ultralytics.engine.results import Probs
     from ultralytics.engine.trainer import BaseTrainer
 
-    from src.inference.goggles_types import ClassifierOutput, FaceBox, Frame
+    from src.inference.goggles_types import FaceBox, Frame
 
 CLASSES = ("wearing", "not_wearing")
+
+class ReviewedRow(TypedDict):
+    class_ids: list[int]
+    filename: str
+    sha256: str
+    group: int
+    box_xyxy: NotRequired[list[int] | None]
+    subtype: NotRequired[str]
+
+
+class ReviewedManifest(TypedDict):
+    splits: dict[str, list[ReviewedRow]]
+
+
+if TYPE_CHECKING:
+    class CheckpointPrediction(Protocol):
+        probs: Probs | None
+
+
+    class TrainingModel(Protocol):
+        model: Module
+        trainer: BaseTrainer
+
+        def train(self, **kwargs: object) -> object: ...
+        def predict(self, frame: Frame, *, device: str | int, verbose: bool) -> list[CheckpointPrediction]: ...
 
 
 def read(path: Path) -> Any:
@@ -76,7 +102,7 @@ def crop(frame: Frame, box: Sequence[float], *, face: bool) -> Frame:
 def prepare(
     detector: Face, *, source_dir: Path, holdout_dir: Path, crop_root: Path
 ) -> Path:
-    source = read(source_dir / "manifest.json")["splits"]
+    source = cast(ReviewedManifest, read(source_dir / "manifest.json"))["splits"]
     held = read(holdout_dir / "manifest.json")["rows"]
     assert not ({r["sha256"] for s in ("train","val") for r in source[s]} & {r["sha256"] for r in held})
     assert not ({r["group"] for r in source["train"]} & {r["group"] for r in source["val"]})
@@ -139,15 +165,14 @@ def train(
     batch: int = 8,
     seed: int = 42,
 ) -> YOLO:
-    model = YOLO(str(initial))
-    before = next(cast("Module", model.model).parameters()).detach().cpu().clone()
+    model = cast("TrainingModel", YOLO(str(initial)))
+    before = next(model.model.parameters()).detach().cpu().clone()
     model.train(
         data=str(data), epochs=epochs, batch=batch, imgsz=PATCH_SIZE, device=device,
         project=str(output), name=name, workers=0, seed=seed, patience=epochs,
         amp=False, plots=False, verbose=False, erasing=0.0, auto_augment=None,
     )
-    trainer = cast("BaseTrainer", model.trainer)
-    run = Path(cast(Path, trainer.save_dir))
+    run = Path(model.trainer.save_dir)
     with (run / "results.csv").open(encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     if len(rows) != epochs or not all(
@@ -156,13 +181,13 @@ def train(
         raise ValueError("Missing epochs or non-finite training numbers")
     best = run / "weights/best.pt"
     checked = YOLO(str(best))
-    reloaded = cast("Module", checked.model)
+    checkpoint = cast("TrainingModel", checked)
+    reloaded = checkpoint.model
     delta = float((next(reloaded.parameters()).detach().cpu() - before).abs().max())
     if delta <= 0:
         raise ValueError("Reloaded checkpoint did not update the first layer")
     blank = np.zeros((PATCH_SIZE, PATCH_SIZE, 3), np.uint8)
-    outputs = checked.predict(blank, device=device, verbose=False)
-    probs = cast("list[ClassifierOutput]", outputs)[0].probs
+    probs = checkpoint.predict(blank, device=device, verbose=False)[0].probs
     if probs is None or not np.isfinite(cast("Tensor", probs.data).cpu().numpy()).all():
         raise ValueError("Best checkpoint could not perform finite classification")
     save(run / "verified.json", {

@@ -6,9 +6,10 @@ import json
 import os
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, cast
 
-from src.common import dataset_config, project_path, sha256, utc_now, write_json
+from src.common import project_path, sha256, utc_now, write_json
+from src.common import dataset_config  # pyright: ignore[reportUnknownVariableType] (shared YAML loader)
 from src.data.check_dataset import validate
 
 SOURCE = "dataset/processed/course300_20261216"
@@ -19,6 +20,14 @@ SPLITS = ("train", "val", "test")
 CLASS_IDS = {"wearing": 0, "not_wearing": 1}
 NAMES = {0: "wearing_goggles", 1: "not_wearing_goggles"}
 FULL_IMAGE_BOX = "0.50000000 0.50000000 1.00000000 1.00000000"
+
+
+class CourseSourceRow(TypedDict):
+    group: str
+    split: str
+    label: str
+    file: str
+    sha256: object
 
 
 def _read_json(path: Path) -> Any:
@@ -67,9 +76,10 @@ def convert(
     """Create a new reviewed dataset; existing output directories are never overwritten."""
     if output.exists() or holdout.exists():
         raise FileExistsError(f"Output already exists: {output if output.exists() else holdout}")
-    rows = _read_json(source / "manifest.json")
-    if not isinstance(rows, list) or not rows:
+    payload = _read_json(source / "manifest.json")
+    if not isinstance(payload, list) or not payload:
         raise ValueError("Source manifest must be a non-empty list")
+    rows = cast(list[CourseSourceRow], payload)
     v5_boxes = _v5_head_boxes(v5_manifest)
     group_ids = {group: index for index, group in enumerate(sorted({row["group"] for row in rows}))}
     split_groups: dict[str, set[int]] = {split: set() for split in SPLITS}
@@ -166,7 +176,7 @@ def convert(
         )
         (staging / "data.yaml").write_text(data_yaml, encoding="utf-8")
 
-        report, _ = validate(dataset_config(staging / "data.yaml"))
+        report, _ = validate(cast("dict[str, Any]", dataset_config(staging / "data.yaml")))
         if not report["ok"]:
             raise ValueError("Converted dataset failed validation: " + "; ".join(report["errors"]))
         write_json(staging / "quality_review.json", {

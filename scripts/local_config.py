@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import secrets
-from typing import Any
+from typing import Any, cast
 
-from src.common import load_yaml, normalize_device, project_path, validate_run_name
+from src.common import normalize_device, project_path, validate_run_name
+from src.common import load_yaml  # pyright: ignore[reportUnknownVariableType] (untyped YAML boundary)
 from src.inference.goggles_yolo import (
     CLASSIFIER_WEIGHTS,
     FACE_WEIGHTS,
@@ -28,7 +29,7 @@ def load_local() -> dict[str, Any]:
     path = project_path(LOCAL_CONFIG)
     if not path.exists():
         return {}
-    local = load_yaml(path)
+    local = cast(dict[str, Any], load_yaml(path))
     for key in local:
         if key not in SECTIONS and key not in ("device", "seed", "experiment"):
             raise ValueError(f"Unknown local setting: {key}")
@@ -36,7 +37,7 @@ def load_local() -> dict[str, Any]:
         values = local.get(section, {})
         if not isinstance(values, dict):
             raise ValueError(f"{section} must be a YAML mapping")
-        for key, value in values.items():
+        for key, value in cast(dict[str, Any], values).items():
             if key not in fields:
                 raise ValueError(f"Unknown local setting: {section}.{key}")
             if key in ("image", "train", "holdout", "initial_weights", "face", "classifier", "reverse"):
