@@ -98,6 +98,20 @@ class LocalConfigTests(unittest.TestCase):
                 predict.main()
                 factory.return_value.predict.assert_called_once_with(b"other" if args else b"configured")
 
+    def test_random_seed_is_resolved_once_per_plan_after_overrides(self) -> None:
+        base = {"seed": "random"}
+        with patch.object(local_config.secrets, "randbits", side_effect=[123, 456]) as draw:
+            first = local_config.training_plan(base, {}, {})
+            second = local_config.training_plan({"seed": 42}, {"seed": "random"}, {})
+            fixed = local_config.training_plan(base, {"seed": 42}, {})
+            explicit = local_config.training_plan(base, {}, {"seed": 0})
+        self.assertEqual(draw.call_count, 2)
+        self.assertEqual(first["seed"], 123)
+        self.assertEqual(second["seed"], 456)
+        self.assertEqual(fixed["seed"], 42)
+        self.assertEqual(explicit["seed"], 0)
+        self.assertEqual(base["seed"], "random")
+
     def test_training_summary_distinguishes_peak_and_final_accuracy(self) -> None:
         run = self.root / "trial"
         (run / "formal").mkdir(parents=True)
@@ -114,8 +128,9 @@ class LocalConfigTests(unittest.TestCase):
         )
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            train.print_training_summary(run, self.root)
+            train.print_training_summary(run, self.root, seed=123)
         summary = output.getvalue()
+        self.assertIn("随机种子：123", summary)
         self.assertIn("3 轮 | 耗时 3.60 秒", summary)
         self.assertIn("训练 30 张 | 验证 10 张", summary)
         self.assertIn("末轮 80.00% | 最高 90.00%（第 1 轮首次达到）", summary)

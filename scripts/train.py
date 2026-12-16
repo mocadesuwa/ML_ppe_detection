@@ -11,9 +11,10 @@ from src.common import (
 )
 
 
-def print_training_summary(run: Path, crops: Path) -> None:
+def print_training_summary(run: Path, crops: Path, seed: int) -> None:
     formal = run / "formal"
     print(f"\n=== 正式训练完成 | {run.name} ===", flush=True)
+    print(f"随机种子：{seed}")
     try:
         counts = json.loads((crops / "crop_counts.json").read_text(encoding="utf-8"))
         with (formal / "results.csv").open(encoding="utf-8", newline="") as handle:
@@ -46,7 +47,7 @@ def main() -> None:
     parser.add_argument("--epochs", type=int)
     parser.add_argument("--smoke-epochs", type=int)
     parser.add_argument("--batch", type=int)
-    parser.add_argument("--seed", type=int)
+    parser.add_argument("--seed", type=int, help="Override the YAML seed with a fixed integer")
     parser.add_argument("--start", action="store_true", help="Actually train after checking the plan")
     args = parser.parse_args()
 
@@ -123,7 +124,7 @@ def main() -> None:
         write_json(run / "run.json", {**record, "status": "failed", "error": str(error)})
         raise
 
-    print_training_summary(run, crops)
+    print_training_summary(run, crops, plan["seed"])
 
 
 if __name__ == "__main__":

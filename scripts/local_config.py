@@ -1,6 +1,7 @@
 """Personal YAML overrides shared by the training and inference commands."""
 from __future__ import annotations
 
+import secrets
 from typing import Any
 
 from src.common import load_yaml, normalize_device, project_path, validate_run_name
@@ -79,6 +80,9 @@ def training_plan(
     if "experiment" in local:
         plan["name"] = local["experiment"]
     plan.update({key: value for key, value in overrides.items() if value is not None})
+    # Resolve once so both stages and the saved run record share the same seed.
+    if plan.get("seed") == "random":
+        plan["seed"] = secrets.randbits(31)
     return plan
 
 

@@ -5,5 +5,5 @@ initial_weights: results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt
 smoke_epochs: 2
 epochs: 20
 batch: 8
-seed: 42
+seed: random
 device: "0"
