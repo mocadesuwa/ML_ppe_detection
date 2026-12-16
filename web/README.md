@@ -21,7 +21,7 @@ npm run watch   # 修改源码时持续编译
 - `dist/index.html`：初始显示居中的上传区，选图后显示预览和识别按钮。启动识别后展开结果，桌面并排显示照片与结果，窄屏改为上下排列。下方模型资料常驻展示人脸定位、佩戴判断和普通眼镜复核流程，训练曲线、模型评估和数据与规则可分别展开。
 - `dist/style.css`：页首参考 [Codex 产品页](https://openai.com/codex/) 的简短标题和操作入口，识别区延续 Penpot Hub / ApeWTF《Dashboard UI Starter Kit》的深色画板、细描边和薄荷绿重点。窄屏改用单列，并保留键盘焦点及减少动态效果支持。
 - `src/app.ts` → `dist/app.js`：拖放和选图预览、异步推理、重连、错误处理与 JSON 下载。页面直接调用双阶段 YOLO。回环地址显示本机文案，经代理访问时提示图片在服务器内存中处理。
-- `src/training.ts` → `dist/training.js`：根据 `dist/training-summary.json` 展示历史分类器的首轮、最佳轮和末轮验证指标。模型评估面板展示三人组 300 张数据集在 45 张测试整图上的基线与改进版配对实测：整图判对、定位、Macro F1、佩戴召回、误报、拒判指标表，以及两版混淆矩阵和两类 F1。数据与规则面板展示三种判定和 300 张数据集的训练 210 / 验证 45 / 测试 45 划分、来源分组说明。训练摘要中的 300 张数据尚未用于重新训练，测试集结果来自既有权重。详见[三人组数据与实测说明](../dataset/processed/course300_20261216/README.md)、[历史实验记录](../docs/reports/goggles_two_stage_benchmarks.md)和[生产发布记录](../docs/releases/production-2026-12-09.md)。
+- `src/training.ts` → `dist/training.js`：根据 `dist/training-summary.json` 展示分类器的首轮、最佳轮和末轮验证指标，以及历史三组和 course300 新训练实验的 50 轮曲线。模型评估面板展示三人组 300 张数据集在 45 张测试整图上的基线、改进版与新训练模型逐张实测：整图判对、定位、Macro F1、佩戴召回、误报、拒判指标表，以及三版混淆矩阵和两类 F1。数据与规则面板展示三种判定和 300 张数据集的训练 210 / 验证 45 / 测试 45 划分、来源分组说明。新训练实验使用训练集和验证集，测试集仅用于最终评估；线上推理仍使用当前发布权重。详见[三人组数据与实测说明](../dataset/processed/course300_20261216/README.md)、[历史实验记录](../docs/reports/goggles_two_stage_benchmarks.md)和[生产发布记录](../docs/releases/production-2026-12-09.md)。
 - `dist/favicon.svg`：与页首一致的护目镜标记；在 `server/src/http.ts` 的静态资源表中登记。
 
 ## 图标与状态

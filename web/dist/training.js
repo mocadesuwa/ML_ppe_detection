@@ -32,7 +32,7 @@
         element("best-label").textContent = `${loss ? "最低" : "最高"} · 第 ${best.epoch} 轮`;
         element("curve-caption").textContent = loss
             ? "上方摘要比较验证损失，数值越低越好。训练损失下降时，验证损失仍可能上升。"
-            : "Top-1 按最高分选类，每多判对 1 张约提高 4.17 个百分点。并列最高时标出首次达到的轮次。这里不计入整图定位、拒判和普通眼镜复核。";
+            : `Top-1 按最高分选类，每多判对 1 张约提高 ${(100 / rows.length).toFixed(2)} 个百分点。并列最高时标出首次达到的轮次。这里不计入整图定位、拒判和普通眼镜复核。`;
     }
     function drawCurve() {
         if (!summary || element("training").hidden) {
@@ -180,6 +180,7 @@
         const test = course.test;
         const baseline = renderScheme(test.baseline, element("baseline-matrix"));
         const improved = renderScheme(test.improved, element("improved-matrix"));
+        const retrained = renderScheme(test.retrained, element("retrained-matrix"));
         const detail = (metrics) => `准确率 ${percentage(metrics.correct / metrics.total)} · ` +
             `Macro F1 ${percentage(metrics.macroF1)} · ` +
             `佩戴召回 ${percentage(metrics.wearingRecall)}`;
@@ -187,13 +188,18 @@
         element("baseline-detail").textContent = detail(baseline);
         element("improved-correct").textContent = `${improved.correct}/${improved.total}`;
         element("improved-detail").textContent = detail(improved);
+        element("retrained-correct").textContent = `${retrained.correct}/${retrained.total}`;
+        element("retrained-detail").textContent = detail(retrained);
         element("baseline-macro-f1").textContent = percentage(baseline.macroF1);
         element("improved-macro-f1").textContent = percentage(improved.macroF1);
+        element("retrained-macro-f1").textContent = percentage(retrained.macroF1);
         element("class-f1").textContent =
             `各类 F1：${test.baseline.title} 佩戴 ${percentage(baseline.wearingF1)} · ` +
                 `未佩戴 ${percentage(baseline.notWearingF1)}；` +
                 `${test.improved.title} 佩戴 ${percentage(improved.wearingF1)} · ` +
-                `未佩戴 ${percentage(improved.notWearingF1)}。`;
+                `未佩戴 ${percentage(improved.notWearingF1)}；` +
+                `${test.retrained.title} 佩戴 ${percentage(retrained.wearingF1)} · ` +
+                `未佩戴 ${percentage(retrained.notWearingF1)}。`;
         const metricRows = [
             ["返回单脸框（定位）", (m) => `${m.located}/${m.total}（${percentage(m.locatedRate)}）`],
             ["定位后判对", (m) => `${m.correct}/${m.located}（${percentage(m.postLocated)}）`],
@@ -214,7 +220,9 @@
             baseCell.textContent = format(baseline);
             const improvedCell = document.createElement("td");
             improvedCell.textContent = format(improved);
-            row.append(name, baseCell, improvedCell);
+            const retrainedCell = document.createElement("td");
+            retrainedCell.textContent = format(retrained);
+            row.append(name, baseCell, improvedCell, retrainedCell);
             rows.append(row);
         }
         const splitNames = {
@@ -255,7 +263,8 @@
                 `各划分组名与文件 SHA-256 无交集。本机原库 ${course.sources.local_train} 张仅进入训练集；` +
                 `新增 Wikimedia Commons ${wikimediaTotal} 张（训练 ${course.sources.wikimedia_train}、` +
                 `验证 ${course.sources.wikimedia_val}、测试 ${course.sources.wikimedia_test}）。` +
-                `新增图片尚未用于模型训练，标签未经第二位标注者复核。`;
+                `新训练实验使用训练集和验证集（200 / 43 张眼周裁片），45 张测试集仍只用于最终评估；` +
+                `标签未经第二位标注者复核。`;
     }
     function renderSummary(data) {
         if (data.format_version !== 3) {

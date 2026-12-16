@@ -81,9 +81,16 @@ class TrainingSummaryTests(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / "web/dist/training-summary.json"
         summary = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(summary["format_version"], 3)
-        for run in summary["classifier_runs"]:
-            self.assertEqual([row["epoch"] for row in run["history"]], list(range(1, 21)))
+        runs = {run["id"]: run for run in summary["classifier_runs"]}
+        for run in runs.values():
+            self.assertEqual([row["epoch"] for row in run["history"]], list(range(1, len(run["history"]) + 1)))
             self.assertTrue(all(0 <= row["val_top1"] <= 1 for row in run["history"]))
+        for run_id in ("original", "merged", "synthetic"):
+            self.assertEqual(len(runs[run_id]["history"]), 20)
+        self.assertEqual(runs["course300"]["training_crops"], 200)
+        self.assertEqual(len(runs["course300"]["history"]), 50)
+        self.assertEqual(runs["course300"]["history"][22]["val_top1"], 0.97674)
+        self.assertEqual(runs["course300"]["history"][-1]["val_top1"], 0.97674)
 
         course = summary["course300"]
         self.assertEqual(course["total_images"], 300)
@@ -112,6 +119,11 @@ class TrainingSummaryTests(unittest.TestCase):
             "title": "改进版",
             "located": 45,
             "matrix": [[13, 6, 4], [2, 19, 1]],
+        })
+        self.assertEqual(test["retrained"], {
+            "title": "新训练模型",
+            "located": 45,
+            "matrix": [[20, 2, 1], [2, 19, 1]],
         })
 
 
