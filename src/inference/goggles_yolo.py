@@ -21,10 +21,10 @@ if TYPE_CHECKING:
     from src.inference.goggles_types import Classification, ClassifierOutput, Decision, Frame, Prediction
 
 FACE_WEIGHTS = "weights/yolov8n-face.onnx"
-CLASSIFIER_WEIGHTS = "weights/goggles-yolo11n-cls-reverse-v1.pt"
+CLASSIFIER_WEIGHTS = "weights/goggles-yolo11n-cls-course300.pt"
 REVERSE_WEIGHTS = "weights/goggles-reverse-type.pt"
 FACE_SHA = "fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046"
-CLASSIFIER_SHA = "2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645"
+CLASSIFIER_SHA = "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3"
 
 
 class GogglesYoloClassifier:

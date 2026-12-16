@@ -31,10 +31,10 @@
 | 文件名 | 用途 | SHA-256 |
 | --- | --- | --- |
 | `yolov8n-face.onnx` | 人脸定位 | `fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046` |
-| `goggles-yolo11n-cls-reverse-v1.pt` | 护目镜佩戴分类 | `2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645` |
+| `goggles-yolo11n-cls-course300.pt` | 护目镜佩戴分类 | `23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3` |
 | `goggles-reverse-type.pt` | 普通眼镜反向排除 | `18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626` |
 
-[生产发布包](docs/releases/production-2026-12-09.md)中的主分类权重名为 `goggles-yolo11n-cls.pt`。核对哈希后，按上表的本机文件名保存。可用 `Get-FileHash .\weights\* -Algorithm SHA256` 检查。
+[生产发布包](docs/releases/production-2026-12-16.md)中的主分类权重名为 `goggles-yolo11n-cls.pt`。核对哈希后，按上表的本机文件名保存。可用 `Get-FileHash .\weights\* -Algorithm SHA256` 检查。
 
 ### 2. 创建 Python 环境
 
@@ -230,7 +230,7 @@ PowerShell 先找到当前环境的 `python`。`-m` 告诉 Python 按模块名�
 | [server/](server/README.md) 与 [src/backend/](src/backend/) | Node HTTP 服务与常驻 Python 推理进程 |
 | `dataset/`、`weights/`、`results/` | 本机数据、权重和实验产物，不随源码分发 |
 
-[部署与接口](deploy/README.md) · [生产发布记录](docs/releases/production-2026-12-09.md) · [双阶段实验报告](docs/reports/goggles_two_stage_benchmarks.md) · [历史实验](docs/history/README.md) · [版本记录](CHANGELOG.md)
+[部署与接口](deploy/README.md) · [生产发布记录](docs/releases/production-2026-12-16.md) · [双阶段实验报告](docs/reports/goggles_two_stage_benchmarks.md) · [历史实验](docs/history/README.md) · [版本记录](CHANGELOG.md)
 
 ## 许可证与数据使用
 

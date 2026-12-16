@@ -29,5 +29,5 @@ val:
 #   holdout: dataset/processed/course300_20261216_holdout
 # model:
 #   face: weights/yolov8n-face.onnx
-#   classifier: weights/goggles-yolo11n-cls-reverse-v1.pt
+#   classifier: weights/goggles-yolo11n-cls-course300.pt
 #   reverse: weights/goggles-reverse-type.pt
