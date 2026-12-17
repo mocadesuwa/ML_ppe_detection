@@ -20,7 +20,7 @@ train:
 
 # 第一阶段：只训练人脸框；不覆盖第二阶段 train: 或推理 model.face。
 face_train:
-  name: face_smoke_v1
+  name: auto
   device: "0"
   epochs: 2
   # model: yolov8n.pt

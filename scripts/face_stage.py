@@ -5,6 +5,7 @@ import argparse
 import csv
 import json
 import math
+import re
 import shutil
 import tempfile
 from collections.abc import Collection
@@ -165,8 +166,17 @@ FACE_TRAIN_DEFAULTS = {
     "workers": 0,
     "epochs": 2,
     "project": "results/face_detection",
-    "name": "face_smoke_v1",
+    "name": "auto",
 }
+
+
+def next_face_run_name(project: Path) -> str:
+    highest = 0
+    for entry in project.glob("*"):
+        match = re.fullmatch(r"face_([0-9]+)", entry.name, re.IGNORECASE)
+        if match:
+            highest = max(highest, int(match[1]))
+    return f"face_{highest + 1:03d}"
 
 
 def run_face_training(
@@ -197,13 +207,13 @@ def run_face_training(
             raise FileNotFoundError(f"Initial face checkpoint not found: {model_path}")
         model = str(model_path)
     project = project_path(plan["project"])
-    name = plan["name"]
+    name = next_face_run_name(project) if plan["name"] == "auto" else plan["name"]
     validate_run_name(name)
     target = project / name
     if target.exists() or target.is_symlink():
         raise FileExistsError(f"Choose a new face experiment name: {target}")
     device = device_name(plan["device"])
-    plan.update(model=model, data=str(data), project=str(project), device=device)
+    plan.update(model=model, data=str(data), project=str(project), device=device, name=name)
     write_recipe(data.parent, source, save=False)
     print(json.dumps({"stage": "face", **plan, "results": str(target)}, ensure_ascii=False, indent=2), flush=True)
     if start:

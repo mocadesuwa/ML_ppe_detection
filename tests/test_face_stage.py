@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.face_stage import check_review, label_count, split_images, yolo_label
+from scripts.face_stage import check_review, label_count, next_face_run_name, split_images, yolo_label
 
 
 class FaceStageTests(unittest.TestCase):
@@ -46,6 +46,16 @@ class FaceStageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "overlap"):
                 split_images(root)
 
+
+    def test_face_auto_name_is_independent_and_never_reuses_an_old_number(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "face_runs"
+            self.assertEqual(next_face_run_name(project), "face_001")
+            project.mkdir()
+            for name in ("face_001", "FACE_009", "face_formal_v1", "debug_999"):
+                (project / name).mkdir()
+            (project / "face_010").touch()
+            self.assertEqual(next_face_run_name(project), "face_011")
 
     def test_unified_face_entry_requires_start_and_only_uses_face_overrides(self) -> None:
         import contextlib
