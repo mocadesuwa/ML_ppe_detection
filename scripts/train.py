@@ -1,4 +1,4 @@
-"""Reproduce second-stage YOLO training from the reviewed v5 split."""
+"""Train the face detector (stage one) or goggles classifier (stage two)."""
 import argparse
 import csv
 import json
@@ -54,7 +54,9 @@ def print_training_summary(run: Path, crops: Path, seed: int) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", help="Explicit training YAML, bypassing local.yaml")
+    parser.add_argument("--stage", choices=("face", "goggles"), default="goggles",
+                        help="face: stage one; goggles: stage two (default)")
+    parser.add_argument("--config", help="Explicit stage training YAML, bypassing local.yaml")
     parser.add_argument("--name", help="Override the configured experiment name for this run")
     parser.add_argument("--device")
     parser.add_argument("--epochs", type=int)
@@ -65,12 +67,20 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
-        config_path = project_path(args.config or DEFAULT_CONFIG)
         local = {} if args.config else load_local()
         overrides = {
             key: getattr(args, key)
-            for key in ("name", "device", "epochs", "smoke_epochs", "batch", "seed")
+            for key in ("name", "device", "epochs", "batch", "seed")
         }
+        if args.stage == "face":
+            from scripts.face_stage import FACE_TRAIN_CONFIG, run_face_training
+
+            if args.smoke_epochs is not None:
+                raise ValueError("Use --epochs for face detection; --smoke-epochs is for goggles")
+            run_face_training(project_path(args.config or FACE_TRAIN_CONFIG), local, overrides, start=args.start)
+            return
+        overrides["smoke_epochs"] = args.smoke_epochs
+        config_path = project_path(args.config or DEFAULT_CONFIG)
         config = cast(dict[str, Any], load_yaml(config_path))
         plan = training_plan(config, local, overrides)
         result_root = project_path("results")

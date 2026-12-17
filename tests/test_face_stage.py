@@ -45,3 +45,44 @@ class FaceStageTests(unittest.TestCase):
                 (folder / f"{split}.jpg").write_bytes(data)
             with self.assertRaisesRegex(ValueError, "overlap"):
                 split_images(root)
+
+
+    def test_unified_face_entry_requires_start_and_only_uses_face_overrides(self) -> None:
+        import contextlib
+        import io
+        import json
+        from unittest.mock import patch
+
+        from scripts import face_stage, train
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            defaults = face_stage.project_path(face_stage.FACE_TRAIN_CONFIG)
+            local = {
+                "train": {"epochs": 55}, "experiment": "not_face", "device": "cpu",
+                "face_train": {"project": str(output), "epochs": 7},
+            }
+            with (
+                patch.object(train, "load_local", return_value=local),
+                patch.object(face_stage, "write_recipe") as recipe,
+                patch.object(face_stage, "select_device", return_value=0) as device,
+                patch.object(face_stage, "local_caches"),
+                patch.object(face_stage, "fit_face_model") as fit,
+            ):
+                self.assertTrue(defaults.is_file())
+                argv = ["train", "--stage", "face", "--name", "face_unit", "--epochs", "3"]
+                with patch("sys.argv", argv), contextlib.redirect_stdout(io.StringIO()) as stdout:
+                    train.main()
+                plan = json.loads(stdout.getvalue())
+                self.assertEqual((plan["stage"], plan["name"], plan["epochs"], plan["device"]),
+                                 ("face", "face_unit", 3, "0"))
+                self.assertEqual(recipe.call_args.kwargs, {"save": False})
+                fit.assert_not_called()
+                device.assert_not_called()
+                self.assertFalse((output / "face_unit").exists())
+
+                with patch("sys.argv", [*argv, "--start"]), contextlib.redirect_stdout(io.StringIO()):
+                    train.main()
+                self.assertEqual(recipe.call_args.kwargs, {})
+                model, options = fit.call_args.args
+                self.assertEqual((model, options["epochs"], options["device"]), ("yolov8n.pt", 3, 0))

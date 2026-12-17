@@ -15,7 +15,10 @@ from src.inference.goggles_yolo import (
 
 DEFAULT_CONFIG = "configs/goggles_yolo.yaml"
 LOCAL_CONFIG = "configs/local.yaml"
+FACE_TRAIN_FIELDS = {"model", "data", "source", "imgsz", "batch", "device", "workers", "epochs",
+                     "project", "name", "seed"}
 SECTIONS = {
+    "face_train": FACE_TRAIN_FIELDS,
     "data": {"train", "holdout"},
     "model": {"face", "classifier", "reverse"},
     "train": {"name", "device", "initial_weights", "epochs", "smoke_epochs", "batch"},
@@ -40,7 +43,8 @@ def load_local() -> dict[str, Any]:
         for key, value in cast(dict[str, Any], values).items():
             if key not in fields:
                 raise ValueError(f"Unknown local setting: {section}.{key}")
-            if key in ("image", "train", "holdout", "initial_weights", "face", "classifier", "reverse"):
+            if (key in ("image", "train", "holdout", "initial_weights", "face", "classifier", "reverse")
+                    or (section == "face_train" and key in ("model", "data", "project", "source"))):
                 if not isinstance(value, str) or not value.strip():
                     raise ValueError(f"{section}.{key} must be a non-empty path")
     if "experiment" in local:

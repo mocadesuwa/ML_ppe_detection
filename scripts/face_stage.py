@@ -9,9 +9,13 @@ import shutil
 import tempfile
 from collections.abc import Collection
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
-from src.common import IMAGE_SUFFIXES, project_path, publish_path, sha256
+from scripts.local_config import FACE_TRAIN_FIELDS, device_name
+from src.common import (
+    IMAGE_SUFFIXES, local_caches, project_path, publish_path, select_device, sha256, validate_run_name,
+)
+from src.common import load_yaml  # pyright: ignore[reportUnknownVariableType] (untyped YAML boundary)
 from src.inference.goggles_geometry import detect_faces, eye_region_patch
 if TYPE_CHECKING:
     from src.inference.goggles_types import FaceBox, Frame
@@ -121,7 +125,7 @@ def check_review(root: Path, expected: Collection[tuple[str, str]]) -> None:
         raise ValueError(f"Manual review incomplete: {pending} pending, {len(expected) - len(seen)} absent")
 
 
-def write_recipe(root: Path, source: Path) -> Path:
+def write_recipe(root: Path, source: Path, *, save: bool = True) -> Path:
     import yaml
 
     expected = split_images(source)
@@ -138,7 +142,8 @@ def write_recipe(root: Path, source: Path) -> Path:
             raise ValueError(f"No positive face boxes in {split}")
     recipe = root / "data.yaml"
     content = {"path": root.as_posix(), "train": "images/train", "val": "images/val", "names": {0: "face"}}
-    recipe.write_text(yaml.safe_dump(content, sort_keys=False), encoding="utf-8")
+    if save:
+        recipe.write_text(yaml.safe_dump(content, sort_keys=False), encoding="utf-8")
     return recipe
 
 
@@ -149,6 +154,59 @@ def verify(weights: Path, image: Path) -> dict[str, object]:
     boxes, raw = detect_faces(frame, cv2.dnn.readNetFromONNX(str(weights)))
     return {"output_shape": raw.shape, "face_boxes": boxes,
             "nonempty_crops": sum(bool(eye_region_patch(frame, box).size) for box in boxes)}
+
+
+FACE_TRAIN_CONFIG = "configs/face_train.yaml"
+
+
+def run_face_training(
+    settings_path: Path, local: dict[str, Any], overrides: dict[str, Any], *, start: bool
+) -> None:
+    """Use approved whole-image labels, independently of classifier settings."""
+    settings = cast(dict[str, Any], load_yaml(settings_path))
+    if set(settings) - FACE_TRAIN_FIELDS:
+        raise ValueError(f"Unknown face training settings: {sorted(set(settings) - FACE_TRAIN_FIELDS)}")
+    plan = {**settings, **local.get("face_train", {}),
+            **{key: value for key, value in overrides.items() if value is not None}}
+    for key, minimum in {"imgsz": 1, "batch": 1, "epochs": 1, "workers": 0, "seed": 0}.items():
+        value = plan.get(key, 0 if key == "seed" else None)
+        if type(value) is not int or value < minimum:
+            raise ValueError(f"Invalid face_train.{key}: {value}")
+    if plan["imgsz"] != 640:
+        raise ValueError("The project face detector expects imgsz=640")
+    data = project_path(plan["data"])
+    if data.name != "data.yaml":
+        raise ValueError("face_train.data must point to the reviewed dataset's data.yaml")
+    source = project_path(plan.pop("source", SOURCE))
+    model = plan["model"]
+    if not isinstance(model, str) or Path(model).suffix.lower() != ".pt":
+        raise ValueError("face_train.model must be an initial .pt checkpoint, not the inference ONNX")
+    if model != "yolov8n.pt":
+        model_path = project_path(model)
+        if not model_path.is_file():
+            raise FileNotFoundError(f"Initial face checkpoint not found: {model_path}")
+        model = str(model_path)
+    project = project_path(plan["project"])
+    name = plan["name"]
+    validate_run_name(name)
+    target = project / name
+    if target.exists() or target.is_symlink():
+        raise FileExistsError(f"Choose a new face experiment name: {target}")
+    device = device_name(plan["device"])
+    plan.update(model=model, data=str(data), project=str(project), device=device)
+    write_recipe(data.parent, source, save=False)
+    print(json.dumps({"stage": "face", **plan, "results": str(target)}, ensure_ascii=False, indent=2), flush=True)
+    if start:
+        plan["device"] = select_device(device)
+        write_recipe(data.parent, source)
+        local_caches()
+        fit_face_model(model, {key: value for key, value in plan.items() if key != "model"})
+
+
+def fit_face_model(model: str, options: dict[str, Any]) -> None:
+    from ultralytics import YOLO  # pyright: ignore[reportPrivateImportUsage] (public lazy export)
+
+    YOLO(model, task="detect").train(**options, exist_ok=False)
 
 
 def main() -> None:
