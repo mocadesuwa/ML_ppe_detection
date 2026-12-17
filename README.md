@@ -178,7 +178,18 @@ results/debug_001/
     └── weights/best.pt      可用于整图验证的分类权重
 ```
 
-### 开发集验证
+### 第一阶段人脸检测验证
+
+在 `configs/local.yaml` 的 `face_val.weights` 指定正式训练的 `best.pt`，或者在命令上加 `--weights`。
+
+```powershell
+python -m scripts.val --stage face
+python -m scripts.val --stage face --start
+```
+
+不加 `--start` 只检查路径和审核记录，不创建结果目录；加了才对已审核的 `val` 原图跑人脸检测。输出的 P、R、mAP50、mAP50–95 和图表保存在 `results/face_validation/`。不会训练、跑独立测试集或替换推理权重。配置优先级：命令行 > `face_val` > 对应的 `face_train` 字段 > 默认值。详见[第一阶段工作流](docs/face_stage_training.md)。
+
+### 双阶段验证
 
 ```powershell
 python -m scripts.val

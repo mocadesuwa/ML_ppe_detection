@@ -28,6 +28,11 @@ face_train:
   # data: dataset/processed/face_detect_v1/data.yaml
   # batch: 4
 
+# 第一阶段验证；不写 data、device、batch 等参数时沿用 face_train。
+face_val:
+  name: auto
+  # weights: results/face_detection/face_001/formal/weights/best.pt
+
 predict:
   image: input/ #可以在项目根目录下自建一个input文件夹
 

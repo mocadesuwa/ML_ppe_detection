@@ -17,7 +17,9 @@ DEFAULT_CONFIG = "configs/goggles_yolo.yaml"
 LOCAL_CONFIG = "configs/local.yaml"
 FACE_TRAIN_FIELDS = {"model", "data", "source", "imgsz", "batch", "device", "workers", "epochs",
                      "project", "name", "seed", "smoke_epochs"}
+FACE_VAL_FIELDS = {"weights", "data", "source", "imgsz", "batch", "device", "workers", "project", "name"}
 SECTIONS = {
+    "face_val": FACE_VAL_FIELDS,
     "face_train": FACE_TRAIN_FIELDS,
     "data": {"train", "holdout"},
     "model": {"face", "classifier", "reverse"},
@@ -44,7 +46,8 @@ def load_local() -> dict[str, Any]:
             if key not in fields:
                 raise ValueError(f"Unknown local setting: {section}.{key}")
             if (key in ("image", "train", "holdout", "initial_weights", "face", "classifier", "reverse")
-                    or (section == "face_train" and key in ("model", "data", "project", "source"))):
+                    or (section == "face_train" and key in ("model", "data", "project", "source"))
+                    or (section == "face_val" and key in ("weights", "data", "source", "project"))):
                 if not isinstance(value, str) or not value.strip():
                     raise ValueError(f"{section}.{key} must be a non-empty path")
     if "experiment" in local:

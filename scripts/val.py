@@ -1,4 +1,4 @@
-"""Validate two-stage goggles decisions on the reviewed development split."""
+"""Validate the stage-one face detector or the two-stage goggles pipeline."""
 from __future__ import annotations
 
 import argparse
@@ -110,14 +110,35 @@ def print_validation_summary(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", help="Explicit training YAML, bypassing local.yaml")
-    parser.add_argument("--weights", help="Override the configured classifier checkpoint")
+    parser.add_argument("--stage", choices=("face", "goggles"), default="goggles")
+    parser.add_argument("--config", help="Explicit stage YAML, bypassing local.yaml")
+    parser.add_argument("--weights", help="Override the checkpoint for the selected stage")
+    parser.add_argument("--name", help="Override the stage-one validation output name")
+    parser.add_argument("--batch", type=int, help="Override the stage-one validation batch size")
+    parser.add_argument("--start", action="store_true", help="Run stage-one validation rather than preview it")
     parser.add_argument("--device")
     parser.add_argument(
         "--resize-oversize", action=argparse.BooleanOptionalAction,
         help="Evaluate an in-memory resized variant of oversized JPEGs",
     )
     args = parser.parse_args()
+    if args.stage == "face":
+        if args.resize_oversize is not None:
+            parser.error("--resize-oversize only applies to goggles validation")
+        from scripts.face_validation import run_face_validation
+
+        try:
+            run_face_validation(
+                project_path(args.config) if args.config else None,
+                {} if args.config else load_local(),
+                {key: getattr(args, key) for key in ("weights", "device", "name", "batch")},
+                start=args.start,
+            )
+        except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+            parser.error(str(error))
+        return
+    if args.name is not None or args.batch is not None or args.start:
+        parser.error("--name, --batch and --start only apply to --stage face")
     started = perf_counter()
 
     try:

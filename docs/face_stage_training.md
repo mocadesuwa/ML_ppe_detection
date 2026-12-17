@@ -32,7 +32,19 @@ python -m scripts.train --stage face --start
 python -m scripts.train --stage face --name face_formal_v1 --epochs 30 --start
 ```
 
-## 3. 导出并验收
+## 3. 独立验证第一阶段
+
+在本地 `face_val.weights` 填写要验证的 `.pt`，或用 `--weights` 覆盖。`face_val` 可配置 `data`、`source`、`device`、`imgsz`、`batch`、`workers`（未写则沿用 `face_train`），也支持单独设置 `project` 和 `name`。
+
+```powershell
+python -m scripts.val --stage face
+python -m scripts.val --stage face --start
+python -m scripts.val --stage face --weights results/face_detection/face_formal_v1/formal/weights/best.pt --start
+```
+
+第一条只打印计划。正式验证只评估已审核的 `val`，不跑独立测试集、不修改权重或线上配置。`results/face_validation/face_XXX/metrics.json` 记录权重哈希、验证图数和 P、R、mAP50、mAP50–95；同目录还有检测混淆矩阵和曲线。这里的指标只评价人脸框，不代表护目镜分类效果。
+
+## 4. 导出并验收
 
 统一到短跑、正式两段前创建的旧实验仍使用原来的 `<实验名>/weights/` 路径。
 
