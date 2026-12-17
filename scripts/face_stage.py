@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from scripts.local_config import FACE_TRAIN_FIELDS, device_name
 from src.common import (
-    IMAGE_SUFFIXES, local_caches, project_path, publish_path, select_device, sha256, validate_run_name,
+    IMAGE_SUFFIXES, local_caches, project_path, publish_path, run_directory, select_device, sha256, validate_run_name,
 )
 from src.common import load_yaml  # pyright: ignore[reportUnknownVariableType] (untyped YAML boundary)
 from src.inference.goggles_geometry import detect_faces, eye_region_patch
@@ -164,7 +164,8 @@ FACE_TRAIN_DEFAULTS = {
     "batch": 4,
     "device": 0,
     "workers": 0,
-    "epochs": 2,
+    "epochs": 20,
+    "smoke_epochs": 2,
     "project": "results/face_detection",
     "name": "auto",
 }
@@ -188,7 +189,7 @@ def run_face_training(
         raise ValueError(f"Unknown face training settings: {sorted(set(settings) - FACE_TRAIN_FIELDS)}")
     plan = {**FACE_TRAIN_DEFAULTS, **settings, **local.get("face_train", {}),
             **{key: value for key, value in overrides.items() if value is not None}}
-    for key, minimum in {"imgsz": 1, "batch": 1, "epochs": 1, "workers": 0, "seed": 0}.items():
+    for key, minimum in {"imgsz": 1, "batch": 1, "epochs": 1, "smoke_epochs": 1, "workers": 0, "seed": 0}.items():
         value = plan.get(key, 0 if key == "seed" else None)
         if type(value) is not int or value < minimum:
             raise ValueError(f"Invalid face_train.{key}: {value}")
@@ -215,12 +216,19 @@ def run_face_training(
     device = device_name(plan["device"])
     plan.update(model=model, data=str(data), project=str(project), device=device, name=name)
     write_recipe(data.parent, source, save=False)
-    print(json.dumps({"stage": "face", **plan, "results": str(target)}, ensure_ascii=False, indent=2), flush=True)
+    print(json.dumps({"stage": "face", **plan, "results": str(target),
+                      "smoke_results": str(target / "smoke"), "formal_results": str(target / "formal")},
+                     ensure_ascii=False, indent=2), flush=True)
     if start:
         plan["device"] = select_device(device)
         write_recipe(data.parent, source)
         local_caches()
-        fit_face_model(model, {key: value for key, value in plan.items() if key != "model"})
+        run_directory(project, name)
+        options = {key: value for key, value in plan.items()
+                   if key not in ("model", "project", "name", "epochs", "smoke_epochs")}
+        # Instantiate the same initial model twice, never resume formal from smoke.
+        fit_face_model(model, {**options, "project": str(target), "name": "smoke", "epochs": plan["smoke_epochs"]})
+        fit_face_model(model, {**options, "project": str(target), "name": "formal", "epochs": plan["epochs"]})
 
 
 def fit_face_model(model: str, options: dict[str, Any]) -> None:

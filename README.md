@@ -144,7 +144,7 @@ val:
 
 ### 单独训练第一阶段（人脸定位）
 
-第一阶段和第二阶段是独立任务。要训练人脸框，请走[第一阶段训练流程](docs/face_stage_training.md)：整图预标 → 人工审核 → 单类检测训练 → ONNX 验收。默认短跑 2 轮，本机参数在 `local.yaml` 的 `face_train:` 中覆盖。用 `python -m scripts.train --stage face` 预检，追加 `--start` 才启动。省略 `--stage`（或指定 `--stage goggles`）仍只训练眼周分类器。
+第一阶段和第二阶段是独立任务。要训练人脸框，请走[第一阶段训练流程](docs/face_stage_training.md)：整图预标 → 人工审核 → 单类检测训练 → ONNX 验收。默认短跑 2 轮，成功后从初始权重另跑正式训练 20 轮。本机参数在 `local.yaml` 的 `face_train:` 中覆盖。用 `python -m scripts.train --stage face` 预检，追加 `--start` 才启动。省略 `--stage`（或指定 `--stage goggles`）仍只训练眼周分类器。
 
 ### 启动训练
 

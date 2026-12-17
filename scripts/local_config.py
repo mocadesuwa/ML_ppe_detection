@@ -16,7 +16,7 @@ from src.inference.goggles_yolo import (
 DEFAULT_CONFIG = "configs/goggles_yolo.yaml"
 LOCAL_CONFIG = "configs/local.yaml"
 FACE_TRAIN_FIELDS = {"model", "data", "source", "imgsz", "batch", "device", "workers", "epochs",
-                     "project", "name", "seed"}
+                     "project", "name", "seed", "smoke_epochs"}
 SECTIONS = {
     "face_train": FACE_TRAIN_FIELDS,
     "data": {"train", "holdout"},

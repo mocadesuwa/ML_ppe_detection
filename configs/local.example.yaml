@@ -22,7 +22,8 @@ train:
 face_train:
   name: auto
   device: "0"
-  epochs: 2
+  epochs: 20
+  smoke_epochs: 2
   # model: yolov8n.pt
   # data: dataset/processed/face_detect_v1/data.yaml
   # batch: 4

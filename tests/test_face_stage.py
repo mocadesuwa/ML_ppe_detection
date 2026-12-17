@@ -95,3 +95,22 @@ class FaceStageTests(unittest.TestCase):
                 self.assertEqual(recipe.call_args.kwargs, {})
                 model, options = fit.call_args.args
                 self.assertEqual((model, options["epochs"], options["device"]), ("yolov8n.pt", 3, 0))
+                self.assertEqual(fit.call_count, 2)
+                smoke, formal = [call.args for call in fit.call_args_list]
+                self.assertEqual((smoke[0], formal[0]), ("yolov8n.pt", "yolov8n.pt"))
+                self.assertEqual((smoke[1]["name"], smoke[1]["epochs"]), ("smoke", 2))
+                self.assertEqual((formal[1]["name"], formal[1]["epochs"]), ("formal", 3))
+                self.assertEqual(smoke[1]["project"], formal[1]["project"])
+                self.assertNotIn("smoke_epochs", smoke[1])
+
+                fit.reset_mock()
+                fit.side_effect = RuntimeError("smoke failed")
+                with (
+                    patch("sys.argv", [*argv, "--name", "face_failure", "--start"]),
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(SystemExit),
+                ):
+                    train.main()
+                fit.assert_called_once()
+                self.assertEqual(fit.call_args.args[1]["name"], "smoke")
