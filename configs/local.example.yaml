@@ -1,5 +1,6 @@
 # 复制为 configs/local.yaml。路径相对于项目根目录，未填写的训练参数沿用 goggles_yolo.yaml。
 device: cpu
+# 两阶段训练默认共用；也可填写一个固定非负整数。
 seed: random
 
 # 同时指定训练名称和验证、预测使用的实验。未启用时使用下方 train.name 和发布权重。

@@ -63,16 +63,17 @@ class FaceStageTests(unittest.TestCase):
         import json
         from unittest.mock import patch
 
-        from scripts import face_stage, train
+        from scripts import face_stage, local_config, train
 
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)
             local = {
-                "train": {"epochs": 55}, "experiment": "not_face", "device": "cpu",
+                "train": {"epochs": 55}, "experiment": "not_face", "device": "cpu", "seed": "random",
                 "face_train": {"project": str(output), "epochs": 7},
             }
             with (
                 patch.object(train, "load_local", return_value=local),
+                patch.object(local_config.secrets, "randbits", side_effect=[123, 456, 789]) as draw,
                 patch.object(face_stage, "write_recipe") as recipe,
                 patch.object(face_stage, "select_device", return_value=0) as device,
                 patch.object(face_stage, "local_caches"),
@@ -84,7 +85,12 @@ class FaceStageTests(unittest.TestCase):
                 plan = json.loads(stdout.getvalue())
                 self.assertEqual((plan["stage"], plan["name"], plan["epochs"], plan["device"]),
                                  ("face", "face_unit", 3, "0"))
-                self.assertEqual((plan["model"], plan["batch"], plan["imgsz"]), ("yolov8n.pt", 4, 640))
+                self.assertEqual((plan["model"], plan["batch"], plan["imgsz"], plan["seed"]), ("yolov8n.pt", 4, 640, 123))
+                draw.assert_called_once_with(31)
+                with patch("sys.argv", [*argv, "--seed", "42"]), contextlib.redirect_stdout(io.StringIO()) as fixed:
+                    train.main()
+                self.assertEqual(json.loads(fixed.getvalue())["seed"], 42)
+                draw.assert_called_once_with(31)
                 self.assertEqual(recipe.call_args.kwargs, {"save": False})
                 fit.assert_not_called()
                 device.assert_not_called()
@@ -101,6 +107,8 @@ class FaceStageTests(unittest.TestCase):
                 self.assertEqual((smoke[1]["name"], smoke[1]["epochs"]), ("smoke", 2))
                 self.assertEqual((formal[1]["name"], formal[1]["epochs"]), ("formal", 3))
                 self.assertEqual(smoke[1]["project"], formal[1]["project"])
+                self.assertEqual((smoke[1]["seed"], formal[1]["seed"]), (456, 456))
+                self.assertEqual(draw.call_count, 2)
                 self.assertNotIn("smoke_epochs", smoke[1])
 
                 fit.reset_mock()

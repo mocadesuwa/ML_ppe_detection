@@ -68,6 +68,15 @@ def device_name(value: object) -> str:
     return normalize_device(value)
 
 
+def resolve_training_seed(value: object) -> int:
+    """Resolve a fixed or random seed once for one training invocation."""
+    if isinstance(value, str) and value == "random":
+        return secrets.randbits(31)
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ValueError(f"Invalid seed: {value}; expected a non-negative integer or random")
+    return value
+
+
 def training_plan(
     base: dict[str, Any], local: dict[str, Any], overrides: dict[str, Any]
 ) -> dict[str, Any]:
@@ -88,9 +97,8 @@ def training_plan(
     if "experiment" in local:
         plan["name"] = local["experiment"]
     plan.update({key: value for key, value in overrides.items() if value is not None})
-    # Resolve once so both stages and the saved run record share the same seed.
-    if plan.get("seed") == "random":
-        plan["seed"] = secrets.randbits(31)
+    if "seed" in plan:
+        plan["seed"] = resolve_training_seed(plan["seed"])
     return plan
 
 

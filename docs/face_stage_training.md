@@ -32,6 +32,8 @@ python -m scripts.train --stage face --start
 python -m scripts.train --stage face --name face_formal_v1 --epochs 30 --start
 ```
 
+第一阶段默认读取 `configs/local.yaml` 顶层的 `seed`，与第二阶段统一。允许非负整数或 `random`；需要第一阶段单独设置时，`face_train.seed` 可覆盖顶层，`--seed` 优先级最高。`random` 每次调用取一个值，同一次正式训练命令的 `smoke` 和 `formal` 共用。分别启动两个阶段时，若要求种子也相同，请把顶层改成固定整数。
+
 ## 3. 独立验证第一阶段
 
 在本地 `face_val.weights` 填写要验证的 `.pt`，或用 `--weights` 覆盖。`face_val` 可配置 `data`、`source`、`device`、`imgsz`、`batch`、`workers`（未写则沿用 `face_train`），也支持单独设置 `project` 和 `name`。

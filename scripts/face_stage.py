@@ -8,11 +8,11 @@ import math
 import re
 import shutil
 import tempfile
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack, cast
 
-from scripts.local_config import FACE_TRAIN_FIELDS, device_name
+from scripts.local_config import FACE_TRAIN_FIELDS, device_name, resolve_training_seed
 from src.common import (
     IMAGE_SUFFIXES, local_caches, project_path, publish_path, run_directory, select_device, sha256, validate_run_name,
 )
@@ -25,7 +25,7 @@ SOURCE = "dataset/processed/course300_20261216_yolo"
 DATASET = "dataset/processed/face_detect_v1"
 BASELINE = "weights/yolov8n-face.onnx"
 SPLITS = ("train", "val")
-FIELDS = ("split", "image", "suggested_faces", "review")
+FIELDS: tuple[str, ...] = ("split", "image", "suggested_faces", "review")
 
 
 def images(folder: Path) -> list[Path]:
@@ -157,7 +157,7 @@ def verify(weights: Path, image: Path) -> dict[str, object]:
             "nonempty_crops": sum(bool(eye_region_patch(frame, box).size) for box in boxes)}
 
 
-FACE_TRAIN_DEFAULTS = {
+FACE_TRAIN_DEFAULTS: dict[str, str | int] = {
     "model": "yolov8n.pt",
     "data": f"{DATASET}/data.yaml",
     "imgsz": 640,
@@ -180,61 +180,108 @@ def next_face_run_name(project: Path) -> str:
     return f"face_{highest + 1:03d}"
 
 
+class FaceTrainingOptions(TypedDict):
+    data: str
+    imgsz: int
+    batch: int
+    device: str | int
+    workers: int
+    seed: int
+    project: str
+    name: str
+    epochs: int
+
+
+class FaceTrainer(Protocol):
+    def train(self, *, exist_ok: bool, **options: Unpack[FaceTrainingOptions]) -> object: ...
+
+
+def training_text(plan: Mapping[str, object], key: str) -> str:
+    value = plan[key]
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"face_train.{key} must be a non-empty string")
+    return value
+
+
+def training_int(plan: Mapping[str, object], key: str, minimum: int) -> int:
+    value = plan[key]
+    if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
+        raise ValueError(f"Invalid face_train.{key}: {value}")
+    return value
+
+
 def run_face_training(
-    settings_path: Path | None, local: dict[str, Any], overrides: dict[str, Any], *, start: bool
+    settings_path: Path | None, local: Mapping[str, object], overrides: Mapping[str, object], *, start: bool
 ) -> None:
     """Use approved whole-image labels, independently of classifier settings."""
-    settings = cast(dict[str, Any], load_yaml(settings_path)) if settings_path is not None else {}
-    if set(settings) - FACE_TRAIN_FIELDS:
-        raise ValueError(f"Unknown face training settings: {sorted(set(settings) - FACE_TRAIN_FIELDS)}")
-    plan = {**FACE_TRAIN_DEFAULTS, **settings, **local.get("face_train", {}),
-            **{key: value for key, value in overrides.items() if value is not None}}
-    for key, minimum in {"imgsz": 1, "batch": 1, "epochs": 1, "smoke_epochs": 1, "workers": 0, "seed": 0}.items():
-        value = plan.get(key, 0 if key == "seed" else None)
-        if type(value) is not int or value < minimum:
-            raise ValueError(f"Invalid face_train.{key}: {value}")
-    if plan["imgsz"] != 640:
+    settings = cast(dict[str, object], load_yaml(settings_path)) if settings_path is not None else {}
+    if unknown := set(settings) - FACE_TRAIN_FIELDS:
+        raise ValueError(f"Unknown face training settings: {sorted(unknown)}")
+    section = local.get("face_train", {})
+    if not isinstance(section, dict):
+        raise ValueError("face_train must be a YAML mapping")
+    plan: dict[str, object] = {
+        **FACE_TRAIN_DEFAULTS, "seed": local.get("seed", 0), "source": SOURCE, **settings,
+        **cast(Mapping[str, object], section),
+        **{key: value for key, value in overrides.items() if value is not None},
+    }
+    # Smoke and formal both use this resolved value, not two independent draws.
+    seed = resolve_training_seed(plan["seed"])
+    imgsz = training_int(plan, "imgsz", 1)
+    batch = training_int(plan, "batch", 1)
+    epochs = training_int(plan, "epochs", 1)
+    smoke_epochs = training_int(plan, "smoke_epochs", 1)
+    workers = training_int(plan, "workers", 0)
+    if imgsz != 640:
         raise ValueError("The project face detector expects imgsz=640")
-    data = project_path(plan["data"])
+    data = project_path(training_text(plan, "data"))
     if data.name != "data.yaml":
         raise ValueError("face_train.data must point to the reviewed dataset's data.yaml")
-    source = project_path(plan.pop("source", SOURCE))
-    model = plan["model"]
-    if not isinstance(model, str) or Path(model).suffix.lower() != ".pt":
+    source = project_path(training_text(plan, "source"))
+    model = training_text(plan, "model")
+    if Path(model).suffix.lower() != ".pt":
         raise ValueError("face_train.model must be an initial .pt checkpoint, not the inference ONNX")
     if model != "yolov8n.pt":
         model_path = project_path(model)
         if not model_path.is_file():
             raise FileNotFoundError(f"Initial face checkpoint not found: {model_path}")
         model = str(model_path)
-    project = project_path(plan["project"])
-    name = next_face_run_name(project) if plan["name"] == "auto" else plan["name"]
+    project = project_path(training_text(plan, "project"))
+    name = training_text(plan, "name")
+    if name == "auto":
+        name = next_face_run_name(project)
     validate_run_name(name)
     target = project / name
     if target.exists() or target.is_symlink():
         raise FileExistsError(f"Choose a new face experiment name: {target}")
     device = device_name(plan["device"])
-    plan.update(model=model, data=str(data), project=str(project), device=device, name=name)
     write_recipe(data.parent, source, save=False)
-    print(json.dumps({"stage": "face", **plan, "results": str(target),
-                      "smoke_results": str(target / "smoke"), "formal_results": str(target / "formal")},
-                     ensure_ascii=False, indent=2), flush=True)
+    record: dict[str, object] = {
+        "stage": "face", "seed": seed, "data": str(data), "model": model,
+        "imgsz": imgsz, "batch": batch, "workers": workers, "device": device,
+        "project": str(project), "name": name, "epochs": epochs, "smoke_epochs": smoke_epochs,
+        "results": str(target), "smoke_results": str(target / "smoke"), "formal_results": str(target / "formal"),
+    }
+    print(json.dumps(record, ensure_ascii=False, indent=2), flush=True)
     if start:
-        plan["device"] = select_device(device)
+        selected = select_device(device)
         write_recipe(data.parent, source)
         local_caches()
         run_directory(project, name)
-        options = {key: value for key, value in plan.items()
-                   if key not in ("model", "project", "name", "epochs", "smoke_epochs")}
         # Instantiate the same initial model twice, never resume formal from smoke.
-        fit_face_model(model, {**options, "project": str(target), "name": "smoke", "epochs": plan["smoke_epochs"]})
-        fit_face_model(model, {**options, "project": str(target), "name": "formal", "epochs": plan["epochs"]})
+        for stage, count in (("smoke", smoke_epochs), ("formal", epochs)):
+            options: FaceTrainingOptions = {
+                "data": str(data), "imgsz": imgsz, "batch": batch, "workers": workers,
+                "device": selected, "seed": seed, "project": str(target), "name": stage, "epochs": count,
+            }
+            fit_face_model(model, options)
 
 
-def fit_face_model(model: str, options: dict[str, Any]) -> None:
+def fit_face_model(model: str, options: FaceTrainingOptions) -> None:
     from ultralytics import YOLO  # pyright: ignore[reportPrivateImportUsage] (public lazy export)
 
-    YOLO(model, task="detect").train(**options, exist_ok=False)
+    detector = cast(FaceTrainer, YOLO(model, task="detect"))
+    detector.train(**options, exist_ok=False)
 
 
 def main() -> None:
