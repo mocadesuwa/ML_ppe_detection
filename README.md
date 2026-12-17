@@ -26,13 +26,15 @@
 
 [下载项目 ZIP](https://github.com/mocadesuwa/ML_ppe_detection/archive/refs/heads/main.zip) 并解压，或克隆仓库。打开能同时看到 `README.md`、`scripts/`、`src/` 和 `configs/` 的文件夹。在资源管理器地址栏输入 `powershell` 并回车，后面的命令都在这里执行。
 
-**源码不包含模型权重和训练数据。** 只做识别时，向维护者取得下列三份发布权重，放入项目根目录的 `weights/`。旧版 `v2_control` 无法用于当前推理流程。
+**源码不包含模型权重和训练数据。** 只做识别时，将下列三个文件放入项目根目录的 `weights/`。旧版 `v2_control` 无法用于当前推理流程。
 
 | 文件名 | 用途 | SHA-256 |
 | --- | --- | --- |
-| `yolov8n-face.onnx` | 人脸定位 | `fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046` |
+| [`yolov8n-face.onnx`](https://huggingface.co/deepghs/yolo-face/resolve/f021c3c2ca45fff1a575b5925c3a9d3ef1eb4a43/yolov8n-face/model.onnx) | 人脸定位（下载后按表中名称保存） | `fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046` |
 | `goggles-yolo11n-cls-course300.pt` | 护目镜佩戴分类 | `23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3` |
 | `goggles-reverse-type.pt` | 普通眼镜反向排除 | `18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626` |
+
+两份本项目分类权重尚未公开发布。请联系维护者获取可分发的版本，不要使用旧 Release 的权重替代。
 
 [生产发布包](docs/releases/production-2026-12-16.md)中的主分类权重名为 `goggles-yolo11n-cls.pt`。核对哈希后，按上表的本机文件名保存。可用 `Get-FileHash .\weights\* -Algorithm SHA256` 检查。
 
