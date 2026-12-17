@@ -156,17 +156,27 @@ def verify(weights: Path, image: Path) -> dict[str, object]:
             "nonempty_crops": sum(bool(eye_region_patch(frame, box).size) for box in boxes)}
 
 
-FACE_TRAIN_CONFIG = "configs/face_train.yaml"
+FACE_TRAIN_DEFAULTS = {
+    "model": "yolov8n.pt",
+    "data": f"{DATASET}/data.yaml",
+    "imgsz": 640,
+    "batch": 4,
+    "device": 0,
+    "workers": 0,
+    "epochs": 2,
+    "project": "results/face_detection",
+    "name": "face_smoke_v1",
+}
 
 
 def run_face_training(
-    settings_path: Path, local: dict[str, Any], overrides: dict[str, Any], *, start: bool
+    settings_path: Path | None, local: dict[str, Any], overrides: dict[str, Any], *, start: bool
 ) -> None:
     """Use approved whole-image labels, independently of classifier settings."""
-    settings = cast(dict[str, Any], load_yaml(settings_path))
+    settings = cast(dict[str, Any], load_yaml(settings_path)) if settings_path is not None else {}
     if set(settings) - FACE_TRAIN_FIELDS:
         raise ValueError(f"Unknown face training settings: {sorted(set(settings) - FACE_TRAIN_FIELDS)}")
-    plan = {**settings, **local.get("face_train", {}),
+    plan = {**FACE_TRAIN_DEFAULTS, **settings, **local.get("face_train", {}),
             **{key: value for key, value in overrides.items() if value is not None}}
     for key, minimum in {"imgsz": 1, "batch": 1, "epochs": 1, "workers": 0, "seed": 0}.items():
         value = plan.get(key, 0 if key == "seed" else None)

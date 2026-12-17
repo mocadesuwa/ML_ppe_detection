@@ -57,7 +57,6 @@ class FaceStageTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)
-            defaults = face_stage.project_path(face_stage.FACE_TRAIN_CONFIG)
             local = {
                 "train": {"epochs": 55}, "experiment": "not_face", "device": "cpu",
                 "face_train": {"project": str(output), "epochs": 7},
@@ -69,13 +68,13 @@ class FaceStageTests(unittest.TestCase):
                 patch.object(face_stage, "local_caches"),
                 patch.object(face_stage, "fit_face_model") as fit,
             ):
-                self.assertTrue(defaults.is_file())
                 argv = ["train", "--stage", "face", "--name", "face_unit", "--epochs", "3"]
                 with patch("sys.argv", argv), contextlib.redirect_stdout(io.StringIO()) as stdout:
                     train.main()
                 plan = json.loads(stdout.getvalue())
                 self.assertEqual((plan["stage"], plan["name"], plan["epochs"], plan["device"]),
                                  ("face", "face_unit", 3, "0"))
+                self.assertEqual((plan["model"], plan["batch"], plan["imgsz"]), ("yolov8n.pt", 4, 640))
                 self.assertEqual(recipe.call_args.kwargs, {"save": False})
                 fit.assert_not_called()
                 device.assert_not_called()

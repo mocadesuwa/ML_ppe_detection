@@ -2,7 +2,7 @@
 
 在仓库根目录使用项目 Python 环境运行。训练参数集中在 [goggles_yolo.yaml](goggles_yolo.yaml)，其中的路径相对于仓库根目录。
 
-训练第一阶段人脸框时，使用[独立的人脸检测流程](../docs/face_stage_training.md)用 `python -m scripts.train --stage face` 预检，追加 `--start` 才启动。[face_train.yaml](face_train.yaml) 提供默认值，只读取 `local.yaml` 的 `face_train:` 作为本机覆盖。本机 `model.face` 只负责选用已导出的兼容 ONNX，不会启动检测训练。
+训练第一阶段人脸框时，按[第一阶段训练说明](../docs/face_stage_training.md)准备标签后，用 `python -m scripts.train --stage face` 预检，追加 `--start` 才启动。本机参数只需填在 `local.yaml` 的 `face_train:` 中，未填写则使用内置默认值。本机 `model.face` 只负责选用已导出的兼容 ONNX，不会启动检测训练。
 
 ## 个人终端配置
 

@@ -73,11 +73,11 @@ def main() -> None:
             for key in ("name", "device", "epochs", "batch", "seed")
         }
         if args.stage == "face":
-            from scripts.face_stage import FACE_TRAIN_CONFIG, run_face_training
+            from scripts.face_stage import run_face_training
 
             if args.smoke_epochs is not None:
                 raise ValueError("Use --epochs for face detection; --smoke-epochs is for goggles")
-            run_face_training(project_path(args.config or FACE_TRAIN_CONFIG), local, overrides, start=args.start)
+            run_face_training(project_path(args.config) if args.config else None, local, overrides, start=args.start)
             return
         overrides["smoke_epochs"] = args.smoke_epochs
         config_path = project_path(args.config or DEFAULT_CONFIG)

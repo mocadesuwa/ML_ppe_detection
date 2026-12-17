@@ -22,7 +22,7 @@ python -m scripts.face_stage check
 
 ## 2. 手动启动单类检测训练
 
-[face_train.yaml](../configs/face_train.yaml) 提供默认值，可在 `configs/local.yaml` 的 `face_train:` 下覆盖；现有 `train:`、顶层 `experiment` 和推理的 `model.face` 都不影响第一阶段。训练前会重新核验审核记录；不加 `--start` 仅打印计划。
+默认实验名为 `face_smoke_v1`，运行 2 轮，可在 `configs/local.yaml` 的 `face_train:` 下覆盖；现有 `train:`、顶层 `experiment` 和推理的 `model.face` 都不影响第一阶段。训练前会重新核验审核记录；不加 `--start` 仅打印计划。
 
 `yolov8n.pt` 是通用检测初始权重；也可指定兼容且可训练的同架构人脸 `.pt`。现用的 `.onnx` 只用于预标与推理，不作为常规训练起点。命令会在 CUDA 上真正开始训练，先用 2 轮检查走通，再以新名称做正式训练（例如 30 轮）。`workers=0` 适合先在本项目 Windows 环境确认流程。
 
