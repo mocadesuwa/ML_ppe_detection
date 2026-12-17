@@ -142,6 +142,10 @@ val:
 
 ## 训练与验证
 
+### 单独训练第一阶段（人脸定位）
+
+第一阶段和第二阶段是独立任务。要训练人脸框，请走[第一阶段训练流程](docs/face_stage_training.md)：整图预标 → 人工审核 → 单类检测训练 → ONNX 验收。下面的 `scripts.train` 仍只训练眼周分类器，人脸定位权重不会更新。
+
 ### 启动训练
 
 训练默认使用已审核的 course300 派生数据集 `dataset/processed/course300_20261216_yolo`、对应保留集清单、人脸定位权重和初始分类权重。它来自冻结的整图分类数据集 `dataset/processed/course300_20261216`，转换命令为 `python -m scripts.convert_course300`；源数据、来源和限制见[配置说明](configs/README.md#原有命令与数据要求)与[数据来源](docs/data_sources/README.md)。已有三份推理权重仍不足以复现训练。

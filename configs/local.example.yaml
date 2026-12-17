@@ -19,7 +19,7 @@ train:
   # initial_weights: results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt
 
 predict:
-  image: input/
+  image: input/ #可以在项目根目录下自建一个input文件夹
 
 val:
   resize_oversize: false

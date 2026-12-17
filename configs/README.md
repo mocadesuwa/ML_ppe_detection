@@ -2,6 +2,8 @@
 
 在仓库根目录使用项目 Python 环境运行。训练参数集中在 [goggles_yolo.yaml](goggles_yolo.yaml)，其中的路径相对于仓库根目录。
 
+训练第一阶段人脸框时，使用[独立的人脸检测流程](../docs/face_stage_training.md)生成数据 YAML，再运行 YOLO Detect。本机 `model.face` 只负责选用已导出的兼容 ONNX，不会启动检测训练。
+
 ## 个人终端配置
 
 首次使用可将 [local.example.yaml](local.example.yaml) 复制为 `configs/local.yaml`（Git 忽略），把 `predict.image` 改成自己的图片路径。已有个人文件时直接编辑。YAML 中的相对路径从仓库根目录计算，Windows 路径可用正斜杠。

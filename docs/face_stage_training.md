@@ -1,0 +1,43 @@
+# 第一阶段：单独训练人脸定位器
+
+这里只训练 `face` 的边界框，不分类护目镜。原有 `python -m scripts.train` 仍只训练第二阶段；它把第一阶段当成固定裁图工具。下面命令从仓库根目录、在已准备好的项目虚拟环境运行。
+
+## 1. 生成本地候选标注
+
+需要原有 course300 派生数据和 `weights/yolov8n-face.onnx`：
+
+```powershell
+python -m scripts.face_stage prepare
+```
+
+只复制原图 train / val，保留原来的划分。只读取 test 的哈希用于查重，不复制到训练目录。结果在 `dataset/processed/face_detect_v1/`，不会覆盖已有目录。可用 `--dataset dataset/processed/face_detect_v2` 另开一版；后续 `check` 使用同一路径。
+
+`labels/train/`、`labels/val/` 里的框是**预标，不是真值**。逐张打开整图和对应标签：修掉误框、补漏框。戴不戴护目镜都标 `face`；背面确实没有可见脸，标签可以为空。每行是 `0 中心X 中心Y 宽 高`，坐标按原图宽、高归一化。审完一张，把 `review.csv` 对应的 `review` 从 `pending` 改成 `approved`，不要批量批准未看过的样本。
+
+```powershell
+python -m scripts.face_stage check
+```
+
+检查审核状态、原图和划分是否改变、标签范围是否有效。通过后才生成供检测训练使用的 `dataset/processed/face_detect_v1/data.yaml`。每次更改标签后，先重跑 `check` 再训练。
+
+## 2. 手动启动单类检测训练
+
+`yolov8n.pt` 是通用检测初始权重；也可指定兼容且可训练的同架构人脸 `.pt`。现用的 `.onnx` 只用于预标与推理，不作为常规训练起点。命令会在 CUDA 上真正开始训练，先用 2 轮检查走通，再以新名称做正式训练（例如 30 轮）。`workers=0` 适合先在本项目 Windows 环境确认流程。
+
+```powershell
+yolo detect train model=yolov8n.pt data=dataset/processed/face_detect_v1/data.yaml imgsz=640 batch=4 device=0 workers=0 epochs=2 project=results/face_detection name=smoke_v1
+yolo detect train model=yolov8n.pt data=dataset/processed/face_detect_v1/data.yaml imgsz=640 batch=4 device=0 workers=0 epochs=30 project=results/face_detection name=formal_v1
+```
+
+## 3. 导出并验收
+
+先看验证集的漏框、误框和框的位置，而不是看护目镜分类准确率。导出固定输入、无内置 NMS 的 ONNX，用真实单人开发样本走项目现有 OpenCV 预处理和解码路径：
+
+```powershell
+yolo export model=results/face_detection/formal_v1/weights/best.pt format=onnx imgsz=640 batch=1 dynamic=False nms=False
+python -m scripts.face_stage verify-onnx --model results/face_detection/formal_v1/weights/best.onnx --image input/photo.jpg
+```
+
+把 `input/photo.jpg` 换成真实图片路径。期望原始输出为 `[1, 5, 8400]`；维度正确仅表示通过接口检查。固定第二阶段权重和判据，在同一批开发原图上比较旧、新模型的漏框、误框和眼周裁切质量，确定版本后才跑独立保留集。验收通过才手工把本机 `configs/local.yaml` 的 `model.face` 改到新 ONNX；不会自动修改运行配置、输出权重或线上版本。
+
+标注、图片、训练权重和 `local.yaml` 均为本机文件，不随 Git 提交。
