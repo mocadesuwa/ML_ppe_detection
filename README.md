@@ -144,7 +144,7 @@ val:
 
 ### 单独训练第一阶段（人脸定位）
 
-第一阶段和第二阶段是独立任务。要训练人脸框，请走[第一阶段训练流程](docs/face_stage_training.md)：整图预标 → 人工审核 → 单类检测训练 → ONNX 验收。下面的 `scripts.train` 仍只训练眼周分类器，人脸定位权重不会更新。
+第一阶段和第二阶段是独立任务。要训练人脸框，请走[第一阶段训练流程](docs/face_stage_training.md)：整图预标 → 人工审核 → 单类检测训练 → ONNX 验收。训练参数见 [face_train.yaml](configs/face_train.yaml)，审核通过后用 `yolo detect train cfg=configs/face_train.yaml` 开始短跑。下面的 `scripts.train` 仍只训练眼周分类器，人脸定位权重不会更新。
 
 ### 启动训练
 

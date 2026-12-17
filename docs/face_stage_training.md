@@ -22,11 +22,13 @@ python -m scripts.face_stage check
 
 ## 2. 手动启动单类检测训练
 
+[face_train.yaml](../configs/face_train.yaml) 管训练参数，第一条命令默认短跑 2 轮；第二条只覆盖轮数和实验名。若用其他数据版本，改其中的 data 路径或显式传入 data=。
+
 `yolov8n.pt` 是通用检测初始权重；也可指定兼容且可训练的同架构人脸 `.pt`。现用的 `.onnx` 只用于预标与推理，不作为常规训练起点。命令会在 CUDA 上真正开始训练，先用 2 轮检查走通，再以新名称做正式训练（例如 30 轮）。`workers=0` 适合先在本项目 Windows 环境确认流程。
 
 ```powershell
-yolo detect train model=yolov8n.pt data=dataset/processed/face_detect_v1/data.yaml imgsz=640 batch=4 device=0 workers=0 epochs=2 project=results/face_detection name=smoke_v1
-yolo detect train model=yolov8n.pt data=dataset/processed/face_detect_v1/data.yaml imgsz=640 batch=4 device=0 workers=0 epochs=30 project=results/face_detection name=formal_v1
+yolo detect train cfg=configs/face_train.yaml
+yolo detect train cfg=configs/face_train.yaml epochs=30 name=formal_v1
 ```
 
 ## 3. 导出并验收
