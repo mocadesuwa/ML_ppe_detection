@@ -22,29 +22,29 @@ python -m scripts.face_stage check
 
 ## 2. 手动启动单类检测训练
 
-默认 `name: auto`，在第一阶段输出目录自动续号（`face_001`、`face_002` 等），短跑 `smoke_epochs: 2` 成功后，再从同一初始权重跑正式训练 `epochs: 20`，可在 `configs/local.yaml` 的 `face_train:` 下覆盖；现有 `train:`、顶层 `experiment` 和推理的 `model.face` 都不影响第一阶段。训练前会重新核验审核记录；不加 `--start` 仅打印计划。
+不再自动编号：必须用 `--name` 或在 `configs/local.yaml` 的 `face_train.name` 指定固定实验名（`name: auto` 已停用，会报错退出；历史 `face_001` 等目录仍可读取和命名）；短跑 `smoke_epochs: 2` 成功后，再从同一初始权重跑正式训练 `epochs: 20`，其余参数也可在 `configs/local.yaml` 的 `face_train:` 下覆盖；现有 `train:`、顶层 `experiment` 和推理的 `model.face` 都不影响第一阶段。训练前会重新核验审核记录；不加 `--start` 仅打印计划，不创建目录。
 
 `yolov8n.pt` 是通用检测初始权重；也可指定兼容且可训练的同架构人脸 `.pt`。现用的 `.onnx` 只用于预标与推理，不作为常规训练起点。命令会在 CUDA 上真正开始训练，短跑和正式训练分别写入同一个实验目录下的 `smoke/` 和 `formal/`；短跑异常时不会开始正式训练。`workers=0` 适合先在本项目 Windows 环境确认流程。
 
 ```powershell
-python -m scripts.train --stage face
-python -m scripts.train --stage face --start
-python -m scripts.train --stage face --name face_formal_v1 --epochs 30 --start
+python -m scripts.train --stage face --name face_formal_v1
+python -m scripts.train --stage face --name face_formal_v1 --start
+python -m scripts.train --stage face --name face_formal_v2 --epochs 30 --start
 ```
 
 第一阶段默认读取 `configs/local.yaml` 顶层的 `seed`，与第二阶段统一。允许非负整数或 `random`；需要第一阶段单独设置时，`face_train.seed` 可覆盖顶层，`--seed` 优先级最高。`random` 每次调用取一个值，同一次正式训练命令的 `smoke` 和 `formal` 共用。分别启动两个阶段时，若要求种子也相同，请把顶层改成固定整数。
 
 ## 3. 独立验证第一阶段
 
-在本地 `face_val.weights` 填写要验证的 `.pt`，或用 `--weights` 覆盖。`face_val` 可配置 `data`、`source`、`device`、`imgsz`、`batch`、`workers`（未写则沿用 `face_train`），也支持单独设置 `project` 和 `name`。
+在本地 `face_val.weights` 填写要验证的 `.pt`，或用 `--weights` 覆盖。`face_val` 可配置 `data`、`source`、`device`、`imgsz`、`batch`、`workers`（未写则沿用 `face_train`），也支持单独设置 `project` 和 `name`。验证同样不再自动编号：必须用 `--name` 或设置固定的 `face_val.name`（`auto` 会报错）。
 
 ```powershell
-python -m scripts.val --stage face
-python -m scripts.val --stage face --start
-python -m scripts.val --stage face --weights results/face_detection/face_formal_v1/formal/weights/best.pt --start
+python -m scripts.val --stage face --name face_val_v1
+python -m scripts.val --stage face --name face_val_v1 --start
+python -m scripts.val --stage face --name face_val_v1 --weights results/face_detection/face_formal_v1/formal/weights/best.pt --start
 ```
 
-第一条只打印计划。正式验证只评估已审核的 `val`，不跑独立测试集、不修改权重或线上配置。`results/face_validation/face_XXX/metrics.json` 记录权重哈希、验证图数和 P、R、mAP50、mAP50–95；同目录还有检测混淆矩阵和曲线。这里的指标只评价人脸框，不代表护目镜分类效果。
+第一条只打印计划，不创建目录。正式验证只评估已审核的 `val`，不跑独立测试集、不修改权重或线上配置。`results/face_validation/<实验名>/metrics.json` 记录权重哈希、验证图数和 P、R、mAP50、mAP50–95；同目录还有检测混淆矩阵和曲线。这里的指标只评价人脸框，不代表护目镜分类效果。
 
 ## 4. 导出并验收
 

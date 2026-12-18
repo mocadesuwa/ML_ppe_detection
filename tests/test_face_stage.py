@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.face_stage import check_review, label_count, next_face_run_name, split_images, yolo_label
+from scripts.face_stage import check_review, label_count, split_images, yolo_label
 
 
 class FaceStageTests(unittest.TestCase):
@@ -47,15 +47,59 @@ class FaceStageTests(unittest.TestCase):
                 split_images(root)
 
 
-    def test_face_auto_name_is_independent_and_never_reuses_an_old_number(self) -> None:
+    def test_face_training_requires_explicit_fixed_name(self) -> None:
+        import contextlib
+        import io
+        import json
+        from unittest.mock import patch
+
+        from scripts import face_stage, train
+
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp) / "face_runs"
-            self.assertEqual(next_face_run_name(project), "face_001")
-            project.mkdir()
-            for name in ("face_001", "FACE_009", "face_formal_v1", "debug_999"):
-                (project / name).mkdir()
-            (project / "face_010").touch()
-            self.assertEqual(next_face_run_name(project), "face_011")
+            with (
+                patch.object(face_stage, "write_recipe"),
+                patch.object(face_stage, "local_caches"),
+                patch.object(face_stage, "fit_face_model") as fit,
+            ):
+                cases = (
+                    ({"face_train": {"project": str(project)}}, "Specify --name or set a fixed face_train.name"),
+                    (
+                        {"face_train": {"project": str(project), "name": "auto"}},
+                        "Automatic face numbering is disabled",
+                    ),
+                )
+                for local, needle in cases:
+                    errors = io.StringIO()
+                    with (
+                        patch.object(train, "load_local", return_value=local),
+                        patch("sys.argv", ["train", "--stage", "face"]),
+                        contextlib.redirect_stderr(errors),
+                        self.assertRaises(SystemExit),
+                    ):
+                        train.main()
+                    self.assertIn(needle, errors.getvalue())
+                    self.assertFalse(project.exists())
+                fixed = {"face_train": {"project": str(project), "name": "face_formal_v1"}}
+                with (
+                    patch.object(train, "load_local", return_value=fixed),
+                    patch("sys.argv", ["train", "--stage", "face"]),
+                    contextlib.redirect_stdout(io.StringIO()) as stdout,
+                ):
+                    train.main()
+                self.assertEqual(json.loads(stdout.getvalue())["name"], "face_formal_v1")
+                self.assertFalse(project.exists())
+                errors = io.StringIO()
+                with (
+                    patch.object(train, "load_local", return_value=fixed),
+                    patch("sys.argv", ["train", "--stage", "face", "--name", "../bad"]),
+                    contextlib.redirect_stderr(errors),
+                    self.assertRaises(SystemExit),
+                ):
+                    train.main()
+                self.assertIn("letters, digits, underscores and hyphens", errors.getvalue())
+                self.assertFalse(project.exists())
+                fit.assert_not_called()
 
     def test_unified_face_entry_requires_start_and_only_uses_face_overrides(self) -> None:
         import contextlib

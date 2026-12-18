@@ -185,16 +185,12 @@ class LocalConfigTests(unittest.TestCase):
         self.assertIn("末轮 80.00% | 最高 90.00%（第 1 轮首次达到）", summary)
         self.assertIn(str(run / "formal" / "weights" / "best.pt"), summary)
 
-    def test_auto_name_uses_highest_number_across_both_outputs(self) -> None:
-        results = self.root / "results"
-        crops = self.root / "crops"
-        self.assertEqual(train.next_run_name(results, crops), "debug_001")
-        (results / "debug_003").mkdir(parents=True)
-        (results / "debug_999_backup").mkdir()
-        (crops / "debug_009").mkdir(parents=True)
-        self.assertEqual(train.next_run_name(results, crops), "debug_010")
-        (results / "debug_999").mkdir()
-        self.assertEqual(train.next_run_name(results, crops), "debug_1000")
+    def test_explicit_run_name_preflight_does_not_create_directories(self) -> None:
+        self.local.write_text("train: {name: course1000_e01_cls_20261220}\n", encoding="utf-8")
+        record = self._training_preflight()
+        self.assertEqual(record["name"], "course1000_e01_cls_20261220")
+        for key in ("results", "eye_crops"):
+            self.assertFalse(Path(record[key]).exists())
 
     def _training_preflight(self, *args: str) -> dict:
         output = io.StringIO()
@@ -211,22 +207,57 @@ class LocalConfigTests(unittest.TestCase):
         create_run.assert_not_called()
         return json.loads(output.getvalue())
 
+    def _training_preflight_error(self, *args: str) -> str:
+        errors = io.StringIO()
+        with (
+            patch("sys.argv", ["train", *args]),
+            patch.object(train, "dataset_config", return_value={}),
+            patch.object(train, "require_review"),
+            patch.object(train, "sha256", return_value="digest"),
+            patch.object(train, "run_directory") as create_run,
+            patch.object(train, "project_path", side_effect=self._path),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(errors),
+        ):
+            with self.assertRaises(SystemExit) as error:
+                train.main()
+        create_run.assert_not_called()
+        self.assertEqual(error.exception.code, 2)
+        return errors.getvalue()
+
     def test_training_preflight_merges_values_without_creating_run(self) -> None:
         self.local.write_text("train: {name: debug, epochs: 5}\n", encoding="utf-8")
         record = self._training_preflight("--epochs", "2")
         self.assertEqual(record["name"], "debug")
         self.assertEqual(record["epochs"], 2)
 
-    def test_auto_name_preflight_does_not_reserve_a_number(self) -> None:
+    def test_auto_name_is_rejected_and_cli_name_overrides(self) -> None:
         self.local.write_text("train: {name: auto}\n", encoding="utf-8")
-        for _ in range(2):
-            record = self._training_preflight()
-            self.assertEqual(record["name"], "debug_001")
-            for key in ("results", "eye_crops"):
-                directory = Path(record[key])
-                self.assertEqual(directory.name, record["name"])
-                self.assertFalse(directory.exists())
+        self.assertIn("Automatic debug numbering is disabled", self._training_preflight_error())
         self.assertEqual(self._training_preflight("--name", "manual")["name"], "manual")
+        for key in ("results", "dataset/interim/eye_crops"):
+            self.assertFalse((self.root / key).exists())
+
+    def test_missing_name_is_rejected(self) -> None:
+        self.assertIn("Specify --name or set a fixed train.name", self._training_preflight_error())
+        for key in ("results", "dataset/interim/eye_crops"):
+            self.assertFalse((self.root / key).exists())
+
+    def test_invalid_run_names_are_rejected(self) -> None:
+        for name, message in (
+            ("../escape", "letters, digits, underscores and hyphens"),
+            ("bad name", "letters, digits, underscores and hyphens"),
+            ("", "letters, digits, underscores and hyphens"),
+            ("CON", "Windows reserved device name"),
+        ):
+            with self.subTest(name=name):
+                self.assertIn(message, self._training_preflight_error("--name", name))
+
+    def test_existing_historical_debug_directory_is_not_overwritten(self) -> None:
+        self.local.write_text("train: {name: debug_001}\n", encoding="utf-8")
+        self.assertEqual(self._training_preflight()["name"], "debug_001")
+        (self.root / "results" / "debug_001").mkdir(parents=True)
+        self.assertIn("Choose a new experiment name", self._training_preflight_error())
 
     def _path(self, value: str) -> Path:
         if value == local_config.DEFAULT_CONFIG:

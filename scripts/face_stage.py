@@ -5,7 +5,6 @@ import argparse
 import csv
 import json
 import math
-import re
 import shutil
 import tempfile
 from collections.abc import Collection, Mapping
@@ -157,7 +156,7 @@ def verify(weights: Path, image: Path) -> dict[str, object]:
             "nonempty_crops": sum(bool(eye_region_patch(frame, box).size) for box in boxes)}
 
 
-FACE_TRAIN_DEFAULTS: dict[str, str | int] = {
+FACE_TRAIN_DEFAULTS: dict[str, object] = {
     "model": "yolov8n.pt",
     "data": f"{DATASET}/data.yaml",
     "imgsz": 640,
@@ -167,17 +166,8 @@ FACE_TRAIN_DEFAULTS: dict[str, str | int] = {
     "epochs": 20,
     "smoke_epochs": 2,
     "project": "results/face_detection",
-    "name": "auto",
+    "name": None,
 }
-
-
-def next_face_run_name(project: Path) -> str:
-    highest = 0
-    for entry in project.glob("*"):
-        match = re.fullmatch(r"face_([0-9]+)", entry.name, re.IGNORECASE)
-        if match:
-            highest = max(highest, int(match[1]))
-    return f"face_{highest + 1:03d}"
 
 
 class FaceTrainingOptions(TypedDict):
@@ -247,9 +237,14 @@ def run_face_training(
             raise FileNotFoundError(f"Initial face checkpoint not found: {model_path}")
         model = str(model_path)
     project = project_path(training_text(plan, "project"))
-    name = training_text(plan, "name")
+    name = plan.get("name")
+    if name is None:
+        raise ValueError("Specify --name or set a fixed face_train.name in configs/local.yaml")
     if name == "auto":
-        name = next_face_run_name(project)
+        raise ValueError(
+            "Automatic face numbering is disabled; pass --name <experiment> "
+            "or set face_train.name to a fixed name (for example face_formal_v1)"
+        )
     validate_run_name(name)
     target = project / name
     if target.exists() or target.is_symlink():

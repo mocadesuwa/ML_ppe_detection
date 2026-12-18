@@ -2,7 +2,6 @@
 import argparse
 import csv
 import json
-import re
 from pathlib import Path
 from typing import Any, cast
 
@@ -11,17 +10,6 @@ from src.common import (
     local_caches, project_path, run_directory, select_device, sha256, validate_run_name, write_json,
 )
 from src.common import dataset_config, load_yaml, require_review  # pyright: ignore[reportUnknownVariableType] (shared YAML helpers)
-
-
-def next_run_name(result_root: Path, crop_root: Path) -> str:
-    """Include incomplete runs that left only one of the two output directories."""
-    highest = 0
-    for root in (result_root, crop_root):
-        for entry in root.glob("debug_*"):
-            match = re.fullmatch(r"debug_([0-9]+)", entry.name, re.IGNORECASE)
-            if match:
-                highest = max(highest, int(match.group(1)))
-    return f"debug_{highest + 1:03d}"
 
 
 def print_training_summary(run: Path, crops: Path, seed: int) -> None:
@@ -82,11 +70,14 @@ def main() -> None:
         plan = training_plan(config, local, overrides)
         result_root = project_path("results")
         crop_root = project_path("dataset/interim/eye_crops")
-        if plan.get("name") == "auto" and args.name is None and "experiment" not in local:
-            plan["name"] = next_run_name(result_root, crop_root)
         name = plan.get("name")
         if name is None:
-            raise ValueError("Specify --name or set train.name in configs/local.yaml")
+            raise ValueError("Specify --name or set a fixed train.name in configs/local.yaml")
+        if name == "auto":
+            raise ValueError(
+                "Automatic debug numbering is disabled; pass --name <experiment> "
+                "or set train.name to a fixed name (for example course1000_e01_cls_20261220)"
+            )
         validate_run_name(name)
         data = project_path(plan["data"])
         holdout = project_path(plan["holdout"])

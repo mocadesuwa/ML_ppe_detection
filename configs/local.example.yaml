@@ -4,7 +4,7 @@ device: cpu
 seed: random
 
 # 同时指定训练名称和验证、预测使用的实验。未启用时使用下方 train.name 和发布权重。
-# experiment: debug_001
+# experiment: course1000_e01_cls_20261220
 
 server:
   port: 8765
@@ -12,7 +12,7 @@ server:
   open_browser: true
 
 train:
-  name: auto
+  name: null  # 必填固定实验名，例如 course1000_e01_cls_20261220；auto 自动编号已停用
   device: "0"  # 第一块 CUDA 显卡
   epochs: 20
   smoke_epochs: 2
@@ -21,7 +21,7 @@ train:
 
 # 第一阶段：只训练人脸框；不覆盖第二阶段 train: 或推理 model.face。
 face_train:
-  name: auto
+  name: null  # 必填固定实验名，例如 face_formal_v1；auto 自动编号已停用
   device: "0"
   epochs: 20
   smoke_epochs: 2
@@ -31,7 +31,7 @@ face_train:
 
 # 第一阶段验证；不写 data、device、batch 等参数时沿用 face_train。
 face_val:
-  name: auto
+  name: null  # 必填固定验证名，例如 face_val_v1；auto 自动编号已停用
   # weights: results/face_detection/face_001/formal/weights/best.pt
 
 predict:

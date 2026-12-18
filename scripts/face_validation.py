@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Protocol, cast
 
-from scripts.face_stage import FACE_TRAIN_DEFAULTS, SOURCE, images, next_face_run_name, write_recipe
+from scripts.face_stage import FACE_TRAIN_DEFAULTS, SOURCE, images, write_recipe
 from scripts.local_config import FACE_VAL_FIELDS, device_name
 from src.common import config_path, local_caches, project_path, run_directory, select_device
 from src.common import sha256, validate_run_name, write_json
@@ -80,7 +80,7 @@ def run_face_validation(
     inherited_keys = ("data", "imgsz", "device", "batch", "workers")
     train: dict[str, object] = {**FACE_TRAIN_DEFAULTS, "source": SOURCE, **section(local, "face_train")}
     plan: dict[str, object] = {**{key: train[key] for key in (*inherited_keys, "source")},
-            "project": "results/face_validation", "name": "auto",
+            "project": "results/face_validation", "name": None,
             **settings, **section(local, "face_val"),
             **{key: value for key, value in overrides.items() if value is not None}}
     if not plan.get("weights"):
@@ -106,9 +106,14 @@ def run_face_validation(
         raise ValueError("The face dataset data.yaml points outside its reviewed directory")
     write_recipe(data.parent, source, save=False)
     project = project_path(text_setting(plan, "project"))
-    name = text_setting(plan, "name")
+    name = plan.get("name")
+    if name is None:
+        raise ValueError("Specify --name or set a fixed face_val.name in configs/local.yaml")
     if name == "auto":
-        name = next_face_run_name(project)
+        raise ValueError(
+            "Automatic face numbering is disabled; pass --name <experiment> "
+            "or set face_val.name to a fixed name (for example face_val_v1)"
+        )
     validate_run_name(name)
     target = project / name
     if target.exists() or target.is_symlink():
