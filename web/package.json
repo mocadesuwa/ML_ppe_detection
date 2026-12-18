@@ -5,6 +5,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test test/*.test.js",
     "watch": "tsc -p tsconfig.json --watch --preserveWatchOutput"
   },
   "devDependencies": {

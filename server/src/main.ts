@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { Server } from "node:http";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
-import { createDemoServer } from "./http";
+import { createDemoServer, DemoServer } from "./http";
 import { InferenceWorker } from "./inference-worker";
 
 interface Options {
@@ -153,7 +153,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  let server: Server | null = null;
+  let server: DemoServer | null = null;
   let stopping = false;
   let worker: InferenceWorker;
   const stop = async (code: number): Promise<void> => {
@@ -170,6 +170,7 @@ async function main(): Promise<void> {
       await closed;
     }
     await worker.close();
+    await server?.videoTasks?.shutdown();
     process.exitCode = code;
   };
 
@@ -209,6 +210,7 @@ async function main(): Promise<void> {
       application: worker,
       staticRoot: join(ROOT, "web", "dist"),
       serverPreview: options.serverPreview,
+      video: worker,
       log,
     });
     await listen(server, options.port);
