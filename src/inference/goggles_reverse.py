@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, cast
 
 from src.common import local_caches, sha256
 from src.inference.goggles_geometry import PATCH_SIZE, expanded_crop, square_pad_resize
-from src.inference.yolo_labels import NOT_WEARING, class_names
+from src.inference.yolo_labels import NOT_WEARING, WEARING, class_names
 
 if TYPE_CHECKING:
     from ultralytics import YOLO
@@ -49,6 +49,15 @@ def apply_reverse(
     outputs = model.predict(patches, imgsz=PATCH_SIZE, device="cpu", verbose=False)
     results = cast("list[ClassifierOutput]", outputs)
     scores = [float(out.probs.data[index]) for out in results]
-    if has_reverse_evidence(scores):
-        return {"label": NOT_WEARING, "reason": "ordinary_eyewear_veto"}
-    return result
+    if not has_reverse_evidence(scores):
+        return result
+    probabilities = result.get("probabilities")
+    # A very strong protective-goggles verdict is not overridden by the auxiliary
+    # ordinary-eyewear model; it protects hard true-wearing samples.
+    if (
+        result["label"] == WEARING
+        and probabilities is not None
+        and probabilities.get(WEARING, 0.0) >= 0.995
+    ):
+        return result
+    return {"label": NOT_WEARING, "reason": "ordinary_eyewear_veto"}

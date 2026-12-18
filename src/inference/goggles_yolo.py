@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, cast
 from src.common import local_caches, project_path, select_device, sha256
 from src.inference.goggles_geometry import crop_eye_region, locate_faces, square_pad_resize
 from src.inference.image_io import decode_image
-from src.inference.yolo_labels import CLASSIFIER_CONFIDENCE, LABELS, UNKNOWN, class_names
+from src.inference.yolo_labels import CLASSIFIER_CONFIDENCE, LABELS, UNKNOWN, WEARING_CONFIDENCE, class_names
 
 if TYPE_CHECKING:
     import cv2
@@ -71,7 +71,8 @@ class GogglesYoloClassifier:
         if not all(math.isfinite(value) and 0 <= value <= 1 for value in probabilities.values()):
             raise RuntimeError("YOLO classifier returned invalid scores")
         label = LABELS[names[result.probs.top1]]
-        if probabilities[label] < CLASSIFIER_CONFIDENCE:
+        threshold = WEARING_CONFIDENCE if label == LABELS["wearing"] else CLASSIFIER_CONFIDENCE
+        if probabilities[label] < threshold:
             return {"label": UNKNOWN, "reason": "yolo_low_confidence", "probabilities": probabilities}
         return {"label": label, "reason": "yolo_classified", "probabilities": probabilities}
 
@@ -96,7 +97,11 @@ class GogglesYoloClassifier:
         network = cast("cv2.dnn.Net", self.face)
         result, primary = retry_frame(frame, network, self.classify)
         device = self.device if primary else "cpu"
-        if primary and result["label"] in (LABELS["wearing"], UNKNOWN):
+        if (
+            primary
+            and result["label"] in (LABELS["wearing"], UNKNOWN)
+            and result.get("reason", "yolo_classified") in ("yolo_classified", "yolo_low_confidence")
+        ):
             result = apply_reverse(self, result, primary)
         if include_face_box:
             result["face_box"] = None

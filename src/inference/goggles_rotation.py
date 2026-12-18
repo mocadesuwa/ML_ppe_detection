@@ -18,7 +18,8 @@ from src.inference.goggles_geometry import (
     square_pad_resize as square,
 )
 from src.inference.goggles_types import FaceBox
-from src.inference.yolo_labels import CLASSIFIER_CONFIDENCE, NOT_WEARING, UNKNOWN, WEARING
+from src.inference.goggles_validity import NON_REAL_PERSON, assess_face
+from src.inference.yolo_labels import NOT_WEARING, UNKNOWN, WEARING, WEARING_CONFIDENCE
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -242,6 +243,7 @@ def retry_frame(
         return {"label": UNKNOWN, "reason": "multiple_faces"}, None
 
     oriented: list[tuple[Frame, FaceBox]] = []
+    retried = False
     if faces:
         box = faces[0]
     else:
@@ -254,11 +256,19 @@ def retry_frame(
             faces, raw = detect_faces(frame, network)
             if faces:
                 return {"label": UNKNOWN, "reason": "no_reliable_face"}, None
+        retried = True
         box, conflict = soft_focus_result(frame, proposals(frame, raw), network)
         if not box and not conflict:
             box, oriented = rotation(frame, network)
         if not box:
             return {"label": UNKNOWN, "reason": "no_reliable_face"}, None
+
+    validity_reason = assess_face(frame, box, retried=retried)
+    if validity_reason is not None:
+        rejection: Decision = {"label": UNKNOWN, "reason": validity_reason}
+        if validity_reason == NON_REAL_PERSON:
+            return rejection, None
+        return rejection, (frame, box, crop_eye_region(frame, box))
 
     patch = crop_eye_region(frame, box)
     decision: Classification = classify(patch)
@@ -269,7 +279,7 @@ def retry_frame(
             for trial in (crop_eye_region(aligned, aligned_box), narrow):
                 scores.append(classify(trial)["probabilities"][WEARING])
         wear = min(scores)
-        if wear >= CLASSIFIER_CONFIDENCE:
+        if wear >= WEARING_CONFIDENCE:
             decision = {
                 "label": WEARING,
                 "reason": "yolo_classified",

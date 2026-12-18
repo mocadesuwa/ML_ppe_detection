@@ -39,7 +39,8 @@ class GogglesYoloTests(unittest.TestCase):
         self.model.classifier = Mock()
         self.model.device = "cuda:0"  # Eager gate results still report CPU.
         image = io.BytesIO()
-        Image.new("RGB", (320, 160), (3, 7, 11)).save(image, format="PNG")
+        # Neutral flat frame passes the real validity gates; no gate monkeypatch is needed.
+        Image.new("RGB", (320, 160), (128, 128, 128)).save(image, format="PNG")
         self.image = image.getvalue()
 
     def set_reverse_scores(self, *scores):
@@ -129,15 +130,33 @@ class GogglesYoloTests(unittest.TestCase):
         self.assertEqual(result["weights_sha256"], hashlib.sha256(b"test classifier").hexdigest())
         args, kwargs = self.model.classifier.predict.call_args
         self.assertEqual(args[0].shape, (224, 224, 3))
-        np.testing.assert_array_equal(args[0][112, 112], [11, 7, 3])
+        np.testing.assert_array_equal(args[0][112, 112], [128, 128, 128])
         self.assertEqual(kwargs, {"device": "cuda:0", "verbose": False})
 
-    def test_low_confidence_and_invalid_scores_keep_their_distinct_behavior(self):
+    def test_class_specific_thresholds_and_invalid_scores_keep_distinct_behavior(self):
         self.prediction[0, :, 0] = [320, 320, 160, 120, .95]
+        self.set_scores(.30, .70)
+        decided = self.model.predict(self.image)
+        self.assertEqual((decided["label"], decided["reason"]), ("wearing_goggles", "yolo_classified"))
         self.set_scores(.31, .69)
+        uncertain_wearing = self.model.predict(self.image)
+        self.assertEqual(
+            (uncertain_wearing["label"], uncertain_wearing["reason"]),
+            (yolo.UNKNOWN, "yolo_low_confidence"),
+        )
+        self.assertEqual(
+            uncertain_wearing["probabilities"], {"not_wearing_goggles": .31, "wearing_goggles": .69}
+        )
+        self.set_scores(.51, .49, top1=0)
+        decided_negative = self.model.predict(self.image)
+        self.assertEqual(
+            (decided_negative["label"], decided_negative["reason"]),
+            ("not_wearing_goggles", "yolo_classified"),
+        )
+        self.set_scores(.45, .45)
         result = self.model.predict(self.image)
         self.assertEqual((result["label"], result["reason"]), (yolo.UNKNOWN, "yolo_low_confidence"))
-        self.assertEqual(result["probabilities"], {"not_wearing_goggles": .31, "wearing_goggles": .69})
+        self.assertEqual(result["probabilities"], {"not_wearing_goggles": .45, "wearing_goggles": .45})
         self.set_scores(float("nan"), .69)
         with self.assertRaisesRegex(RuntimeError, 'YOLO classifier returned invalid scores'):
             self.model.predict(self.image)
@@ -199,8 +218,8 @@ class GogglesRotationFastPathTests(unittest.TestCase):
         np.testing.assert_array_equal(actual, expected)
 
     def test_rotated_confirmation_uses_all_four_scores_and_only_one_primary_crop(self):
-        image = np.zeros((100, 100, 3), np.uint8)
-        box = (30, 30, 70, 70)
+        image = np.zeros((300, 300, 3), np.uint8)
+        box = (50, 50, 250, 250)
         aligned = [(image, box), (image, box)]
         for last, expected in [(0.69, rotation.UNKNOWN), (0.70, rotation.WEARING)]:
             initial = {"label": rotation.UNKNOWN, "reason": "yolo_low_confidence"}
@@ -292,3 +311,21 @@ class GogglesReverseTests(unittest.TestCase):
                 outcome, _ = owner._predict_frame(frame)
                 self.assertEqual(apply.call_count, int(should_veto))
                 self.assertEqual(outcome, negative if should_veto else {"label": label})
+
+    def test_gate_rejection_is_not_reinterpreted_by_reverse(self):
+        from src.inference import goggles_reverse
+
+        owner = object.__new__(yolo.GogglesYoloClassifier)
+        owner.reverse_weights = Path("fake.pt")
+        owner.device = "cpu"
+        owner.face = Mock()
+        owner.classify = Mock()
+        frame = np.zeros((48, 48, 3), np.uint8)
+        primary = (frame, (4, 3, 39, 36), frame)
+        gated = {"label": yolo.UNKNOWN, "reason": "eye_occluded"}
+        with patch.object(rotation, "retry_frame", return_value=(gated, primary)), patch.object(
+            goggles_reverse, "apply_reverse"
+        ) as apply:
+            outcome, _ = owner._predict_frame(frame)
+        apply.assert_not_called()
+        self.assertEqual(outcome, gated)
