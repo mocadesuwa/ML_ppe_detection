@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { Server } from "node:http";
+import { availableParallelism } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import { createDemoServer, DemoServer } from "./http";
@@ -13,6 +14,7 @@ interface Options {
   serverPreview: boolean;
   openBrowser: boolean;
   localConfig: boolean;
+  predictTimeoutMs?: number;
 }
 
 const ROOT = resolve(dirname(__filename), "..", "..", "..");
@@ -35,6 +37,8 @@ function usage(): string {
     "  --server-preview       预览模式（默认即 CPU；保留该开关兼容旧命令）",
     "  --open-browser         就绪后打开本机页面",
     "  --local-config         让推理进程使用个人配置中的模型和实验",
+    "  --predict-timeout-ms <ms> 单次推理等待上限（毫秒，正整数，默认 30000）",
+    "  环境变量 GOGGLES_CV_THREADS 覆盖 OpenCV 推理线程（未设置或空串时默认 min(20, CPU 逻辑核数)）",
     "  --help                 显示本帮助",
   ].join("\n");
 }
@@ -46,6 +50,7 @@ function parseArgs(argv: string[]): Options | null {
   let serverPreview = false;
   let openBrowser = false;
   let localConfig = false;
+  let predictTimeoutMs: number | undefined;
 
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
@@ -88,6 +93,15 @@ function parseArgs(argv: string[]): Options | null {
       case "--local-config":
         localConfig = true;
         break;
+      case "--predict-timeout-ms": {
+        const raw = value();
+        const parsed = /^[0-9]+$/.test(raw) ? Number(raw) : Number.NaN;
+        if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > 2_147_483_647) {
+          throw new Error("--predict-timeout-ms 需为正整数（毫秒），且不超过 2147483647。");
+        }
+        predictTimeoutMs = parsed;
+        break;
+      }
       case "--help":
       case "-h":
         return null;
@@ -112,6 +126,7 @@ function parseArgs(argv: string[]): Options | null {
     serverPreview,
     openBrowser,
     localConfig,
+    predictTimeoutMs,
   };
 }
 
@@ -175,6 +190,19 @@ async function main(): Promise<void> {
     process.exitCode = code;
   };
 
+  const workerEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    PYTHONIOENCODING: "utf-8",
+  };
+  const explicitCvThreads = process.env.GOGGLES_CV_THREADS;
+  if (explicitCvThreads === undefined || explicitCvThreads === "") {
+    const defaultCvThreads = String(Math.min(20, availableParallelism()));
+    workerEnv.GOGGLES_CV_THREADS = defaultCvThreads;
+    log(`OpenCV 推理线程：${defaultCvThreads}（默认 min(20, CPU 逻辑核数)）；可用 GOGGLES_CV_THREADS 覆盖。`);
+  } else {
+    log(`OpenCV 推理线程：${explicitCvThreads}（来自 GOGGLES_CV_THREADS）。`);
+  }
+
   worker = new InferenceWorker({
     command: options.python,
     args: [
@@ -183,12 +211,12 @@ async function main(): Promise<void> {
       ...(options.localConfig ? ["--local-config"] : []),
     ],
     cwd: ROOT,
-    env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+    env: workerEnv,
+    predictTimeoutMs: options.predictTimeoutMs,
     log,
     onUnexpectedExit: (detail) => {
       if (!stopping) {
-        log(`推理进程意外退出（${detail}），本机服务将停止。`);
-        void stop(1);
+        log(`推理进程意外退出（${detail}），正在自动恢复；本机服务保持运行。`);
       }
     },
   });

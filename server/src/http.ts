@@ -299,7 +299,8 @@ async function handlePost(
   try {
     maxUploadBytes = options.application.metadata().max_upload_bytes;
   } catch (error) {
-    rejectJson(request, response, 500, { error: (error as Error).message });
+    const status = error instanceof ApplicationError ? error.status : 500;
+    rejectJson(request, response, status, { error: (error as Error).message });
     return;
   }
   const rawLength = request.headers["content-length"];

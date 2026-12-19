@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { IncomingHttpHeaders, request, Server } from "node:http";
 import { AddressInfo, connect as connectSocket } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,6 +20,7 @@ import {
   DemoApplication,
 } from "../src/application";
 import { createDemoServer, ImageQueueOptions } from "../src/http";
+import { InferenceWorker } from "../src/inference-worker";
 import {
   ModelsMetadata,
   PredictionResult,
@@ -1123,6 +1131,369 @@ test("GET /api/models omits removed video capabilities and keeps image fields un
     }]);
     assert.equal(metadata.max_upload_bytes, MAX_UPLOAD_BYTES);
     assert.equal(metadata.server_preview, false);
+  } finally {
+    await running.close();
+  }
+});
+
+const HTTP_FAKE_WORKER = String.raw`
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const spawnLog = path.join(__dirname, "spawns.log");
+const receivedLog = path.join(__dirname, "received.log");
+function frame(value) {
+  const content = Buffer.from(JSON.stringify(value), "utf8");
+  const prefix = Buffer.alloc(4);
+  prefix.writeUInt32BE(content.length, 0);
+  return Buffer.concat([prefix, content]);
+}
+function send(value) { process.stdout.write(frame(value)); }
+const spawnIndex = fs.existsSync(spawnLog)
+  ? fs.readFileSync(spawnLog, "utf8").split("\n").filter(Boolean).length + 1
+  : 1;
+fs.appendFileSync(spawnLog, Date.now() + " " + process.pid + " " + spawnIndex + "\n");
+const metadata = {
+  models: [{
+    id: "yolo_two_stage", name: "双阶段 YOLO", run_name: "fixture",
+    note: "http-fake-worker-" + spawnIndex, device: "cpu", status: "loaded"
+  }],
+  max_upload_bytes: 8388608
+};
+send({ type: "ready", metadata });
+console.error("http fake worker ready " + spawnIndex);
+let pending = Buffer.alloc(0);
+process.stdin.on("data", (chunk) => {
+  pending = Buffer.concat([pending, chunk]);
+  for (;;) {
+    if (pending.length < 4) return;
+    const length = pending.readUInt32BE(0);
+    if (pending.length < 4 + length) return;
+    const header = JSON.parse(pending.subarray(4, 4 + length).toString("utf8"));
+    if (header.op === "metadata") {
+      pending = pending.subarray(4 + length);
+      send({ type: "metadata_result", id: header.id, status: 200, metadata });
+      continue;
+    }
+    const total = 4 + length + header.meta_len + header.image_len;
+    if (pending.length < total) return;
+    const image = pending.subarray(4 + length + header.meta_len, total);
+    pending = pending.subarray(total);
+    const text = image.toString("utf8");
+    fs.appendFileSync(receivedLog, spawnIndex + "\t" + text + "\n");
+    if (text === "CRASH") {
+      process.exit(7);
+    }
+    if (text.startsWith("CRASH_DELAY:")) {
+      setTimeout(() => process.exit(7), Number(text.slice(12)) || 0);
+      continue;
+    }
+    if (text === "HANG") {
+      continue;
+    }
+    const delayMatch = /^DELAY:(\d+)/.exec(text);
+    const responseDelay = delayMatch ? Number(delayMatch[1]) : 0;
+    setTimeout(() => {
+      send({
+        type: "result", id: header.id, status: 200,
+        body: {
+          model_id: header.model, label: "wearing_goggles",
+          image_size: { width: 40, height: 50 }, elapsed_ms: 1, device: "cpu",
+          source_sha256: crypto.createHash("sha256").update(image).digest("hex")
+        }
+      });
+    }, responseDelay);
+  }
+});
+process.stdin.on("end", () => process.exit(0));
+`;
+
+function readLogLines(file: string): string[] {
+  if (!existsSync(file)) {
+    return [];
+  }
+  return readFileSync(file, "utf8").split(/\r?\n/).filter((line) => line.length > 0);
+}
+
+interface WorkerServerOptions {
+  predictTimeoutMs?: number;
+  maxRestarts?: number;
+  restartBackoffMs?: number;
+  stableResetMs?: number;
+  handshakeTimeoutMs?: number;
+  imageQueue?: ImageQueueOptions;
+}
+
+interface RunningWorkerServer extends RunningServer {
+  worker: InferenceWorker;
+  directory: string;
+  logs: string[];
+}
+
+async function startWorkerServer(options: WorkerServerOptions = {}): Promise<RunningWorkerServer> {
+  const directory = mkdtempSync(join(tmpdir(), "goggles-http-worker-"));
+  const script = join(directory, "http-fake-worker.js");
+  writeFileSync(script, HTTP_FAKE_WORKER, "utf8");
+  const logs: string[] = [];
+  const worker = new InferenceWorker({
+    command: process.execPath,
+    args: [script],
+    cwd: directory,
+    handshakeTimeoutMs: options.handshakeTimeoutMs ?? 3_000,
+    predictTimeoutMs: options.predictTimeoutMs,
+    maxRestarts: options.maxRestarts,
+    restartBackoffMs: options.restartBackoffMs,
+    stableResetMs: options.stableResetMs,
+    log: (message) => logs.push(message),
+  });
+  try {
+    await worker.ready();
+    const running = await startServer(worker, false, STATIC_ROOT, options.imageQueue);
+    return {
+      server: running.server,
+      port: running.port,
+      worker,
+      directory,
+      logs,
+      close: async () => {
+        try {
+          await running.close();
+        } finally {
+          await worker.close();
+          rmSync(directory, { recursive: true, force: true });
+        }
+      },
+    };
+  } catch (error) {
+    await worker.close().catch(() => undefined);
+    rmSync(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function waitForModelsReady(port: number, timeoutMs = 5_000): Promise<Record<string, unknown>> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const response = await requestServer(port, "GET", "/api/models");
+    if (response.status === 200) {
+      return json(response);
+    }
+    await delay(20);
+  }
+  assert.fail("models endpoint did not recover in time");
+}
+
+test("predict timeout returns 504 JSON, releases admission/queue and recovers without replay", async () => {
+  const running = await startWorkerServer({
+    predictTimeoutMs: 80,
+    maxRestarts: 3,
+    restartBackoffMs: 20,
+    handshakeTimeoutMs: 3_000,
+    stableResetMs: 10_000,
+    imageQueue: { maxAdmitted: 2, maxBufferedBytes: 40 },
+  });
+  try {
+    for (const cycle of [1, 2]) {
+      const hanging = requestServer(
+        running.port,
+        "POST",
+        "/api/predict",
+        Buffer.from("HANG"),
+        { "X-Queue-Id": `hang-${cycle}` },
+      );
+      await waitForPosition(running.port, `hang-${cycle}`, 0);
+      const queuedPromise = cycle === 1
+        ? requestServer(running.port, "POST", "/api/predict", Buffer.from("queued-only"), {
+          "X-Queue-Id": "queued-1",
+        })
+        : null;
+      if (queuedPromise) {
+        await waitForPosition(running.port, "queued-1", 1);
+      }
+      const timedOut = await hanging;
+      assert.equal(timedOut.status, 504);
+      assert.equal(timedOut.headers["content-type"], "application/json; charset=utf-8");
+      assert.deepEqual(json(timedOut), {
+        error: "识别超时（超过 80 毫秒），请稍后重新识别。",
+      });
+      if (queuedPromise) {
+        const queued = await queuedPromise;
+        assert.equal(queued.status, 503);
+        assert.equal(queued.headers["content-type"], "application/json; charset=utf-8");
+        const queuedError = json(queued);
+        assert.equal(queuedError.error, "识别服务正在恢复，请稍后重试。");
+      }
+
+      const metadata = await waitForModelsReady(running.port);
+      assert.equal(metadata.server_preview, false);
+      assert.equal((metadata.models as Array<{ id: string }>)[0].id, "yolo_two_stage");
+
+      const firstProbe = Buffer.from(`DELAY:60-probe-${cycle}-a`);
+      const secondProbe = Buffer.from(`DELAY:60-probe-${cycle}-b`);
+      const [first, second] = await Promise.all([
+        requestServer(running.port, "POST", "/api/predict", firstProbe, {
+          "X-Queue-Id": `probe-${cycle}-a`,
+        }),
+        requestServer(running.port, "POST", "/api/predict", secondProbe, {
+          "X-Queue-Id": `probe-${cycle}-b`,
+        }),
+      ]);
+      for (const [response, payload] of [
+        [first, firstProbe],
+        [second, secondProbe],
+      ] as const) {
+        assert.equal(response.status, 200, response.body.toString("utf8"));
+        const result = json(response);
+        assert.equal(result.model_id, "yolo_two_stage");
+        assert.equal(result.label, "wearing_goggles");
+        assert.equal(
+          result.source_sha256,
+          createHash("sha256").update(payload).digest("hex"),
+        );
+      }
+    }
+    await delay(50);
+    assert.equal(readLogLines(join(running.directory, "spawns.log")).length, 3);
+    const received = readLogLines(join(running.directory, "received.log"));
+    assert.equal(received.filter((line) => line.endsWith("\tHANG")).length, 2);
+    assert.equal(received.filter((line) => line.endsWith("\tqueued-only")).length, 0);
+    for (const cycle of [1, 2]) {
+      for (const suffix of ["a", "b"]) {
+        const payload = `DELAY:60-probe-${cycle}-${suffix}`;
+        assert.equal(
+          received.filter((line) => line.endsWith(`\t${payload}`)).length,
+          1,
+          payload,
+        );
+      }
+    }
+    assert.ok(running.logs.some((line) => line.includes("restart scheduled in 20ms")));
+    assert.ok(running.logs.some((line) => line.includes("restarted worker ready")));
+  } finally {
+    await running.close();
+  }
+});
+
+test("unexpected worker exit keeps HTTP alive, fails in-flight and queued requests, then recovers", async () => {
+  const running = await startWorkerServer({
+    predictTimeoutMs: 2_000,
+    maxRestarts: 2,
+    restartBackoffMs: 500,
+    handshakeTimeoutMs: 3_000,
+    stableResetMs: 10_000,
+    imageQueue: { maxAdmitted: 2 },
+  });
+  try {
+    const crashing = requestServer(
+      running.port,
+      "POST",
+      "/api/predict",
+      Buffer.from("CRASH_DELAY:80"),
+      { "X-Queue-Id": "crash-1" },
+    );
+    await waitForPosition(running.port, "crash-1", 0);
+    const queuedPromise = requestServer(
+      running.port,
+      "POST",
+      "/api/predict",
+      Buffer.from("queued-during-crash"),
+      { "X-Queue-Id": "queued-crash-1" },
+    );
+    await waitForPosition(running.port, "queued-crash-1", 1);
+
+    const crashResponse = await crashing;
+    assert.equal(crashResponse.status, 503);
+    assert.equal(crashResponse.headers["content-type"], "application/json; charset=utf-8");
+    assert.deepEqual(json(crashResponse), {
+      error: "识别进程意外退出，正在恢复，请稍后重试。",
+    });
+    const queuedResponse = await queuedPromise;
+    assert.equal(queuedResponse.status, 503);
+    assert.equal(queuedResponse.headers["content-type"], "application/json; charset=utf-8");
+    assert.deepEqual(json(queuedResponse), {
+      error: "识别服务正在恢复，请稍后重试。",
+    });
+
+    const recoveringModels = await requestServer(running.port, "GET", "/api/models");
+    assert.equal(recoveringModels.status, 500);
+    assert.equal(recoveringModels.headers["content-type"], "application/json; charset=utf-8");
+    assert.deepEqual(json(recoveringModels), {
+      error: "识别服务正在恢复，请稍后重试。",
+    });
+
+    const models = await waitForModelsReady(running.port);
+    assert.equal((models.models as Array<{ id: string }>)[0].id, "yolo_two_stage");
+
+    const probePayload = Buffer.from("probe-after-exit");
+    const probe = await requestServer(running.port, "POST", "/api/predict", probePayload, {
+      "X-Queue-Id": "probe-after-exit",
+    });
+    assert.equal(probe.status, 200);
+    const result = json(probe);
+    assert.equal(result.model_id, "yolo_two_stage");
+    assert.equal(result.label, "wearing_goggles");
+    assert.equal(
+      result.source_sha256,
+      createHash("sha256").update(probePayload).digest("hex"),
+    );
+
+    await delay(50);
+    assert.equal(readLogLines(join(running.directory, "spawns.log")).length, 2);
+    const received = readLogLines(join(running.directory, "received.log"));
+    assert.equal(received.filter((line) => line.endsWith("\tCRASH_DELAY:80")).length, 1);
+    assert.equal(received.filter((line) => line.endsWith("\tqueued-during-crash")).length, 0);
+    assert.equal(received.filter((line) => line.endsWith("\tprobe-after-exit")).length, 1);
+    assert.ok(running.logs.some((line) => line.includes("exited unexpectedly")));
+  } finally {
+    await running.close();
+  }
+});
+
+test("HTTP stays fail-closed with stable JSON errors after restart budget is exhausted", async () => {
+  const running = await startWorkerServer({
+    predictTimeoutMs: 2_000,
+    maxRestarts: 0,
+    restartBackoffMs: 20,
+    handshakeTimeoutMs: 3_000,
+    stableResetMs: 10_000,
+  });
+  try {
+    const crash = await requestServer(
+      running.port,
+      "POST",
+      "/api/predict",
+      Buffer.from("CRASH"),
+      { "X-Queue-Id": "crash-zero" },
+    );
+    assert.equal(crash.status, 503);
+    assert.equal(crash.headers["content-type"], "application/json; charset=utf-8");
+    assert.deepEqual(json(crash), {
+      error: "识别进程意外退出，正在恢复，请稍后重试。",
+    });
+
+    const models = await requestServer(running.port, "GET", "/api/models");
+    assert.equal(models.status, 500);
+    assert.equal(models.headers["content-type"], "application/json; charset=utf-8");
+    assert.deepEqual(json(models), {
+      error: "识别服务恢复失败，请重启本机服务。",
+    });
+
+    const predict = await requestServer(
+      running.port,
+      "POST",
+      "/api/predict",
+      Buffer.from("after-fail-closed"),
+    );
+    assert.equal(predict.status, 503);
+    assert.equal(predict.headers["content-type"], "application/json; charset=utf-8");
+    assert.deepEqual(json(predict), {
+      error: "识别服务恢复失败，请重启本机服务。",
+    });
+
+    assert.equal((await requestServer(running.port, "GET", "/api/models")).status, 500);
+    await delay(80);
+    assert.equal(readLogLines(join(running.directory, "spawns.log")).length, 1);
+    assert.ok(running.logs.some((line) => line.includes("entering fail-closed mode")));
   } finally {
     await running.close();
   }
