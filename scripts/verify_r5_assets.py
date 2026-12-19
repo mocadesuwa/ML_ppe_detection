@@ -2,7 +2,9 @@
 
 Checks:
 1. Released/rollback production weights exist and match fixed SHA-256 values in
-   the production release records.
+   the production release records. ``weights/manifest.json`` exists, has a valid
+   schema v1 shape, its standard/legacy release names and rollback entry agree
+   with the fixed published SHA-256 values, and the files match.
 2. The formal dataset root follows the new physical layout: only README.md and
    the allowed business directories, directory depth <= 3, no reparse points,
    no empty directories and no legacy/agent trees.
@@ -201,6 +203,23 @@ RELEASED_WEIGHTS: tuple[dict[str, str], ...] = (
     },
 )
 
+WEIGHTS_MANIFEST_REL = "weights/manifest.json"
+WEIGHTS_MANIFEST_SCHEMA_VERSION = 1
+MANIFEST_CANONICAL_WEIGHTS = (
+    "weights/face.onnx",
+    "weights/goggles.pt",
+    "weights/reverse.pt",
+)
+MANIFEST_LEGACY_ALIASES = {
+    "weights/yolov8n-face.onnx": "weights/face.onnx",
+    "weights/goggles-yolo11n-cls-course300.pt": "weights/goggles.pt",
+    "weights/goggles-reverse-type.pt": "weights/reverse.pt",
+}
+MANIFEST_LEGACY_BY_CANONICAL = {
+    canonical: legacy for legacy, canonical in MANIFEST_LEGACY_ALIASES.items()
+}
+MANIFEST_ROLLBACK_PATH = "weights/goggles-yolo11n-cls-reverse-v1.pt"
+
 PATH_MAP_REL = "dataset/path_map.v1.json"
 
 M4_CANDIDATE = {
@@ -219,7 +238,13 @@ PROTECTED_IGNORE_DIRS = (
     "docs/change_logs",
 )
 REQUIRED_IGNORE_NEGATIONS = ("weights/.gitkeep", "results/.gitkeep")
-ALLOWED_TRACKED_PROTECTED = {"weights/.gitkeep", "results/.gitkeep", "docs/data_sources/README.md"}
+ALLOWED_TRACKED_PROTECTED = {
+    "weights/.gitkeep",
+    "weights/manifest.json",
+    "weights/README.md",
+    "results/.gitkeep",
+    "docs/data_sources/README.md",
+}
 PROTECTED_TRACKED_PREFIXES = {
     "dataset/": "dataset",
     "weights/": "weights",
@@ -326,6 +351,281 @@ def _select_indices(total: int, limit: int | None) -> list[int]:
 # ---------------------------------------------------------------------------
 
 
+def _check_weights_manifest(
+    root: Path,
+    expected_by_canonical: dict[str, str],
+    expected_rollback: str | None,
+) -> tuple[list[str], dict[str, Any]]:
+    """Read-only validation of weights/manifest.json and standard/legacy files."""
+    manifest_issues: list[str] = []
+    manifest_path = root / WEIGHTS_MANIFEST_REL
+    report: dict[str, Any] = {
+        "path": WEIGHTS_MANIFEST_REL,
+        "exists": manifest_path.is_file(),
+        "sha256": sha256_file(manifest_path) if manifest_path.is_file() else None,
+        "schema_version": None,
+        "ok": False,
+        "production": [],
+        "legacy": [],
+        "rollback": None,
+        "issues": manifest_issues,
+    }
+    if not manifest_path.is_file():
+        manifest_issues.append(f"weights_manifest_missing: {WEIGHTS_MANIFEST_REL}")
+    payload: Any = None
+    if manifest_path.is_file():
+        try:
+            payload = _read_json(manifest_path)
+        except (OSError, ValueError) as error:
+            manifest_issues.append(f"weights_manifest_invalid_json: {error}")
+    if payload is not None and not isinstance(payload, dict):
+        manifest_issues.append("weights_manifest_root_not_object")
+        payload = None
+
+    entries_by_path: dict[str, dict[str, Any]] = {}
+    if isinstance(payload, dict):
+        schema_version = payload.get("schema_version")
+        report["schema_version"] = schema_version
+        if type(schema_version) is not int or schema_version != WEIGHTS_MANIFEST_SCHEMA_VERSION:
+            manifest_issues.append(f"weights_manifest_schema_invalid: {schema_version!r}")
+        for key in ("release", "weights", "rollback", "candidates", "initialization", "compatibility"):
+            if key not in payload:
+                manifest_issues.append(f"weights_manifest_schema_invalid: missing {key}")
+        release = payload.get("release")
+        if not isinstance(release, dict):
+            manifest_issues.append("weights_manifest_release_invalid: expected object")
+        else:
+            for field in ("id", "label", "status", "published", "model_name", "architecture", "training_dataset", "notes"):
+                if field not in release:
+                    manifest_issues.append(f"weights_manifest_release_invalid: missing {field}")
+            dataset = release.get("training_dataset")
+            if not isinstance(dataset, dict):
+                manifest_issues.append("weights_manifest_release_invalid: training_dataset must be object")
+            else:
+                for field in ("id", "label"):
+                    value = dataset.get(field)
+                    if not isinstance(value, str) or not value.strip():
+                        manifest_issues.append(f"weights_manifest_release_invalid: training_dataset.{field}")
+        if not isinstance(payload.get("candidates"), list):
+            manifest_issues.append("weights_manifest_schema_invalid: candidates must be list")
+        if not isinstance(payload.get("initialization"), (list, dict)):
+            manifest_issues.append("weights_manifest_schema_invalid: initialization must be list or object")
+        if not isinstance(payload.get("compatibility"), (str, list, dict)):
+            manifest_issues.append("weights_manifest_schema_invalid: compatibility must be string/list/object")
+
+        weights = payload.get("weights")
+        if not isinstance(weights, list) or len(weights) != 3:
+            manifest_issues.append("weights_manifest_production_invalid: weights must contain exactly 3 entries")
+            weights = weights if isinstance(weights, list) else []
+        for index, entry in enumerate(weights):
+            label = f"weights[{index}]"
+            if not isinstance(entry, dict):
+                manifest_issues.append(f"weights_manifest_production_invalid: {label} must be object")
+                continue
+            path = entry.get("path")
+            if not isinstance(path, str) or path not in MANIFEST_CANONICAL_WEIGHTS:
+                manifest_issues.append(f"weights_manifest_production_invalid: {label}.path={path!r}")
+                continue
+            if path in entries_by_path:
+                manifest_issues.append(f"weights_manifest_production_invalid: duplicate path {path}")
+                continue
+            entries_by_path[path] = entry
+            role = entry.get("role")
+            if role != "production":
+                manifest_issues.append(f"weights_manifest_production_invalid[{path}]: role={role!r}")
+            component = entry.get("component")
+            if not isinstance(component, str) or not component.strip():
+                manifest_issues.append(f"weights_manifest_production_invalid[{path}]: component")
+            digest = entry.get("sha256")
+            if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
+                manifest_issues.append(f"weights_manifest_production_invalid[{path}]: sha256")
+            bytes_value = entry.get("bytes")
+            if not isinstance(bytes_value, int) or isinstance(bytes_value, bool) or bytes_value < 0:
+                manifest_issues.append(f"weights_manifest_production_invalid[{path}]: bytes")
+            legacy_paths = entry.get("legacy_paths", [])
+            if not isinstance(legacy_paths, list):
+                manifest_issues.append(f"weights_manifest_legacy_invalid[{path}]: legacy_paths must be list")
+            else:
+                for legacy in legacy_paths:
+                    if (
+                        not isinstance(legacy, str)
+                        or not legacy.startswith("weights/")
+                        or not _safe_rel_path(legacy)
+                    ):
+                        manifest_issues.append(f"weights_manifest_legacy_invalid[{path}]: {legacy!r}")
+                        continue
+                    canonical = MANIFEST_LEGACY_ALIASES.get(legacy)
+                    if canonical is not None and canonical != path:
+                        manifest_issues.append(
+                            f"weights_manifest_legacy_invalid[{path}]: {legacy} aliases {canonical}"
+                        )
+                    legacy_file = root / legacy
+                    if legacy not in MANIFEST_LEGACY_ALIASES:
+                        if not legacy_file.is_file():
+                            manifest_issues.append(f"weights_manifest_legacy_invalid[{path}]: missing file {legacy}")
+                        elif isinstance(digest, str) and SHA256_RE.fullmatch(digest) and sha256_file(legacy_file) != digest:
+                            manifest_issues.append(
+                                f"weights_manifest_legacy_invalid[{path}]: SHA mismatch {legacy}"
+                            )
+
+    for canonical in MANIFEST_CANONICAL_WEIGHTS:
+        expected_sha = expected_by_canonical.get(canonical)
+        if expected_sha is None:
+            manifest_issues.append(f"weights_manifest_expected_sha_missing: {canonical}")
+        entry = entries_by_path.get(canonical)
+        manifest_sha = entry.get("sha256") if isinstance(entry, dict) else None
+        manifest_bytes = entry.get("bytes") if isinstance(entry, dict) else None
+        if isinstance(payload, dict) and entry is None:
+            manifest_issues.append(f"weights_manifest_production_missing: {canonical}")
+        if entry is not None and expected_sha is not None and manifest_sha != expected_sha:
+            manifest_issues.append(
+                f"weights_manifest_sha_mismatch[{canonical}]: manifest={manifest_sha} expected={expected_sha}"
+            )
+        standard_path = root / canonical
+        standard_exists = standard_path.is_file()
+        standard_actual = sha256_file(standard_path) if standard_exists else None
+        standard_bytes = standard_path.stat().st_size if standard_exists else None
+        standard_matches = bool(standard_exists and expected_sha is not None and standard_actual == expected_sha)
+        if not standard_exists:
+            manifest_issues.append(f"manifest_standard_weight_missing: {canonical}")
+        elif expected_sha is not None and standard_actual != expected_sha:
+            manifest_issues.append(
+                f"manifest_standard_weight_sha_mismatch: {canonical} actual={standard_actual} expected={expected_sha}"
+            )
+        if (
+            standard_exists
+            and isinstance(manifest_bytes, int)
+            and not isinstance(manifest_bytes, bool)
+            and standard_bytes != manifest_bytes
+        ):
+            manifest_issues.append(
+                f"manifest_standard_weight_bytes_mismatch: {canonical} actual={standard_bytes} manifest={manifest_bytes}"
+            )
+        if entry is not None and isinstance(manifest_sha, str) and SHA256_RE.fullmatch(manifest_sha) and standard_exists and standard_actual != manifest_sha:
+            manifest_issues.append(
+                f"manifest_standard_weight_sha_mismatch: {canonical} actual={standard_actual} manifest={manifest_sha}"
+            )
+        report["production"].append(
+            {
+                "path": canonical,
+                "component": entry.get("component") if isinstance(entry, dict) else None,
+                "manifest_sha256": manifest_sha,
+                "expected_sha256": expected_sha,
+                "actual_sha256": standard_actual,
+                "exists": standard_exists,
+                "matches_expected": standard_matches,
+                "bytes": standard_bytes,
+            }
+        )
+        legacy = MANIFEST_LEGACY_BY_CANONICAL[canonical]
+        legacy_path = root / legacy
+        legacy_exists = legacy_path.is_file()
+        legacy_actual = sha256_file(legacy_path) if legacy_exists else None
+        legacy_matches = bool(legacy_exists and expected_sha is not None and legacy_actual == expected_sha)
+        if not legacy_exists:
+            manifest_issues.append(f"manifest_legacy_weight_missing: {legacy}")
+        elif expected_sha is not None and legacy_actual != expected_sha:
+            manifest_issues.append(
+                f"manifest_legacy_weight_sha_mismatch: {legacy} actual={legacy_actual} expected={expected_sha}"
+            )
+        report["legacy"].append(
+            {
+                "path": legacy,
+                "canonical": canonical,
+                "expected_sha256": expected_sha,
+                "actual_sha256": legacy_actual,
+                "exists": legacy_exists,
+                "matches_expected": legacy_matches,
+                "matches_standard": bool(legacy_exists and standard_exists and legacy_actual == standard_actual),
+            }
+        )
+
+    rollback_report: dict[str, Any] = {
+        "path": MANIFEST_ROLLBACK_PATH,
+        "expected_sha256": expected_rollback,
+        "manifest_sha256": None,
+        "actual_sha256": None,
+        "exists": (root / MANIFEST_ROLLBACK_PATH).is_file(),
+        "matches_expected": False,
+    }
+    if expected_rollback is None and isinstance(payload, dict):
+        manifest_issues.append(f"weights_manifest_expected_sha_missing: {MANIFEST_ROLLBACK_PATH}")
+    if isinstance(payload, dict):
+        rollback_obj = payload.get("rollback")
+        if isinstance(rollback_obj, dict):
+            rollback_entries: list[Any] = [rollback_obj]
+        elif isinstance(rollback_obj, list):
+            rollback_entries = rollback_obj
+        else:
+            rollback_entries = []
+            manifest_issues.append("weights_manifest_rollback_invalid: expected object or list")
+        if not rollback_entries:
+            manifest_issues.append("weights_manifest_rollback_missing")
+        matched_rollback: dict[str, Any] | None = None
+        for index, item in enumerate(rollback_entries):
+            label = f"rollback[{index}]"
+            if not isinstance(item, dict):
+                manifest_issues.append(f"weights_manifest_rollback_invalid: {label} must be object")
+                continue
+            path = item.get("path")
+            if not isinstance(path, str) or not path.startswith("weights/") or not _safe_rel_path(path):
+                manifest_issues.append(f"weights_manifest_rollback_invalid: {label}.path={path!r}")
+                continue
+            digest = item.get("sha256")
+            if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
+                manifest_issues.append(f"weights_manifest_rollback_invalid: {label}.sha256")
+                continue
+            bytes_value = item.get("bytes")
+            if not isinstance(bytes_value, int) or isinstance(bytes_value, bool) or bytes_value < 0:
+                manifest_issues.append(f"weights_manifest_rollback_invalid: {label}.bytes")
+            if path == MANIFEST_ROLLBACK_PATH and matched_rollback is None:
+                matched_rollback = item
+            elif path != MANIFEST_ROLLBACK_PATH:
+                rollback_file = root / path
+                if not rollback_file.is_file() or sha256_file(rollback_file) != digest:
+                    manifest_issues.append(f"weights_manifest_rollback_invalid: file mismatch {path}")
+        if matched_rollback is None:
+            if rollback_entries:
+                manifest_issues.append(f"weights_manifest_rollback_missing: {MANIFEST_ROLLBACK_PATH}")
+        else:
+            manifest_sha = matched_rollback.get("sha256")
+            rollback_report["manifest_sha256"] = manifest_sha
+            if expected_rollback is not None and manifest_sha != expected_rollback:
+                manifest_issues.append(
+                    f"weights_manifest_rollback_sha_mismatch: manifest={manifest_sha} expected={expected_rollback}"
+                )
+            rollback_path = root / MANIFEST_ROLLBACK_PATH
+            exists = rollback_path.is_file()
+            actual = sha256_file(rollback_path) if exists else None
+            rollback_report["exists"] = exists
+            rollback_report["actual_sha256"] = actual
+            matches = bool(exists and expected_rollback is not None and actual == expected_rollback and manifest_sha == expected_rollback)
+            rollback_report["matches_expected"] = matches
+            if not exists:
+                manifest_issues.append(f"weights_manifest_rollback_missing_file: {MANIFEST_ROLLBACK_PATH}")
+            elif expected_rollback is not None and actual != expected_rollback:
+                manifest_issues.append(
+                    f"weights_manifest_rollback_sha_mismatch: {MANIFEST_ROLLBACK_PATH} actual={actual} expected={expected_rollback}"
+                )
+            manifest_bytes = matched_rollback.get("bytes")
+            if (
+                exists
+                and isinstance(manifest_bytes, int)
+                and not isinstance(manifest_bytes, bool)
+                and rollback_path.stat().st_size != manifest_bytes
+            ):
+                manifest_issues.append(
+                    f"weights_manifest_rollback_bytes_mismatch: {MANIFEST_ROLLBACK_PATH} actual={rollback_path.stat().st_size} manifest={manifest_bytes}"
+                )
+    elif expected_rollback is not None or not manifest_path.is_file():
+        rollback_path = root / MANIFEST_ROLLBACK_PATH
+        rollback_report["exists"] = rollback_path.is_file()
+        rollback_report["actual_sha256"] = sha256_file(rollback_path) if rollback_path.is_file() else None
+    report["rollback"] = rollback_report
+    report["ok"] = not manifest_issues
+    return manifest_issues, report
+
+
 def check_release_weights(
     root: Path,
     *,
@@ -359,6 +659,19 @@ def check_release_weights(
                 "release_record": spec.get("release_record"),
             }
         )
+    expected_by_path = {spec["path"]: spec["sha256"] for spec in expected}
+    expected_by_canonical: dict[str, str] = {}
+    for path, sha in expected_by_path.items():
+        if path in MANIFEST_CANONICAL_WEIGHTS:
+            expected_by_canonical[path] = sha
+        elif path in MANIFEST_LEGACY_ALIASES:
+            expected_by_canonical[MANIFEST_LEGACY_ALIASES[path]] = sha
+    manifest_issues, manifest_report = _check_weights_manifest(
+        root,
+        expected_by_canonical,
+        expected_by_path.get(MANIFEST_ROLLBACK_PATH),
+    )
+    issues.extend(manifest_issues)
     documents: list[dict[str, Any]] = []
     if check_release_docs:
         by_doc: dict[str, list[dict[str, str]]] = {}
@@ -389,7 +702,11 @@ def check_release_weights(
                     "missing_hashes": missing,
                 }
             )
-    return _result(issues, warnings, {"weights": weights, "release_documents": documents})
+    return _result(
+        issues,
+        warnings,
+        {"weights": weights, "release_documents": documents, "manifest": manifest_report},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2706,6 +3023,25 @@ def render_markdown_report(manifest: dict[str, Any]) -> str:
         for doc in docs:
             missing = doc.get("missing_hashes") or []
             lines.append(f"- `{doc['path']}`：{'PASS' if doc.get('exists') and not missing else 'FAIL'}")
+    manifest_details = checks["release_weights"]["details"].get("manifest") or {}
+    if manifest_details:
+        lines += [
+            "",
+            f"- `weights/manifest.json`：存在={manifest_details.get('exists')}，"
+            f"schema={manifest_details.get('schema_version')}，"
+            f"校验={'PASS' if manifest_details.get('ok') else 'FAIL'}",
+        ]
+        for item in manifest_details.get("production", []):
+            result = "PASS" if item.get("matches_expected") else "FAIL"
+            lines.append(
+                f"  - 标准名 `{item.get('path')}`：{result}（实际 `{item.get('actual_sha256')}`）"
+            )
+        for item in manifest_details.get("legacy", []):
+            result = "PASS" if item.get("matches_expected") and item.get("matches_standard") else "FAIL"
+            lines.append(f"  - 兼容旧名 `{item.get('path')}` → `{item.get('canonical')}`：{result}")
+        rollback = manifest_details.get("rollback") or {}
+        result = "PASS" if rollback.get("matches_expected") else "FAIL"
+        lines.append(f"  - 回滚条目 `{rollback.get('path')}`：{result}")
 
     layout = inventory.get("new_layout", {})
     metadata = inventory.get("new_metadata", {})

@@ -6,7 +6,13 @@ import unittest
 from unittest.mock import Mock
 
 from src.backend.application import DemoApplication
-from src.backend.inference_worker import MAX_METADATA_BYTES, ProtocolError, read_request, serve
+from src.backend.inference_worker import (
+    MAX_METADATA_BYTES,
+    MetadataRequest,
+    ProtocolError,
+    read_request,
+    serve,
+)
 from src.inference.image_io import MAX_UPLOAD_BYTES
 
 
@@ -53,6 +59,15 @@ def output_frames(content):
         values.append(json.loads(content[position:position + length].decode("utf-8")))
         position += length
     return values
+
+
+def control_request(header):
+    content = json.dumps(header).encode("utf-8")
+    return struct.pack(">I", len(content)) + content
+
+
+def metadata_request(request_id="m1"):
+    return control_request({"op": "metadata", "id": request_id})
 
 
 class WorkerProtocolTests(unittest.TestCase):
@@ -152,6 +167,155 @@ class WorkerProtocolTests(unittest.TestCase):
                 code, _, logs, _ = self.run_worker(payload)
                 self.assertEqual(code, 2)
                 self.assertTrue(logs)
+
+    def test_metadata_request_returns_metadata_result_frame(self):
+        code, frames, logs, application = self.run_worker(metadata_request("meta-1"))
+        self.assertEqual(code, 0)
+        self.assertEqual(logs, [])
+        self.assertEqual(frames, [
+            {"type": "ready", "metadata": FakeApplication().metadata()},
+            {
+                "type": "metadata_result", "id": "meta-1", "status": 200,
+                "metadata": FakeApplication().metadata(),
+            },
+        ])
+        self.assertEqual(application.calls, [])
+
+    def test_consecutive_metadata_and_predict_requests_correlate_ids(self):
+        payload = b"".join((
+            metadata_request("meta-1"),
+            frame("predict-1", image=b"payload"),
+            metadata_request("meta-2"),
+            frame("predict-2", image=b"x"),
+        ))
+        code, frames, logs, application = self.run_worker(payload)
+        self.assertEqual(code, 0)
+        self.assertEqual(logs, [])
+        self.assertEqual(
+            [(item["type"], item["id"]) for item in frames[1:]],
+            [
+                ("metadata_result", "meta-1"),
+                ("result", "predict-1"),
+                ("metadata_result", "meta-2"),
+                ("result", "predict-2"),
+            ],
+        )
+        self.assertTrue(all(item["type"] != "metadata_result" or item["status"] == 200 for item in frames[1:]))
+        self.assertEqual(application.calls, [
+            ("yolo_two_stage", b"payload"),
+            ("yolo_two_stage", b"x"),
+        ])
+
+    def test_metadata_operation_reports_dynamic_runtime_state(self):
+        class DynamicYolo:
+            states = (
+                {
+                    "model_version": "unregistered", "training_dataset": "unregistered",
+                    "device": "cpu", "status": "standby",
+                },
+                {
+                    "model_version": "course300-20261216", "training_dataset": "course300_20261216",
+                    "device": "cuda:0", "status": "loaded",
+                },
+                {
+                    "model_version": "course300-20261216", "training_dataset": "course300_20261216",
+                    "device": "cuda:0", "status": "error",
+                },
+            )
+
+            def __init__(self):
+                self.calls = 0
+
+            def runtime_info(self):
+                state = self.states[min(self.calls, len(self.states) - 1)]
+                self.calls += 1
+                return dict(state)
+
+            def predict(self, content):
+                return {"label": "unable_to_determine", "reason": "no_reliable_face"}
+
+        output = io.BytesIO()
+        logs = []
+        code = serve(
+            io.BytesIO(metadata_request("m1") + metadata_request("m2")),
+            output, DemoApplication(DynamicYolo()), logs.append,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(logs, [])
+        frames = output_frames(output.getvalue())
+        self.assertEqual([item["type"] for item in frames],
+                         ["ready", "metadata_result", "metadata_result"])
+        models = [frames[0]["metadata"]["models"][0]] + [
+            item["metadata"]["models"][0] for item in frames[1:]
+        ]
+        self.assertEqual([model["status"] for model in models], ["standby", "loaded", "error"])
+        self.assertEqual([model["version"] for model in models],
+                         ["unregistered", "course300-20261216", "course300-20261216"])
+        self.assertEqual([model["training_dataset"] for model in models],
+                         ["unregistered", "course300_20261216", "course300_20261216"])
+        self.assertEqual([model["device"] for model in models], ["cpu", "cuda:0", "cuda:0"])
+
+    def test_metadata_request_with_invalid_id_fails_closed(self):
+        cases = (
+            control_request({"op": "metadata"}),
+            metadata_request(""),
+            metadata_request(123),
+            metadata_request(None),
+            metadata_request(["id"]),
+            metadata_request("x" * 129),
+        )
+        for payload in cases:
+            with self.subTest(payload=payload[:32]):
+                code, frames, logs, _ = self.run_worker(payload)
+                self.assertEqual(code, 2)
+                self.assertEqual(len(frames), 1)
+                self.assertEqual(frames[0]["type"], "ready")
+                self.assertTrue(logs)
+
+    def test_metadata_failure_returns_safe_error_frame_and_keeps_stream_alive(self):
+        class FailingMetadata(FakeApplication):
+            def __init__(self):
+                super().__init__()
+                self.metadata_calls = 0
+
+            def metadata(self):
+                self.metadata_calls += 1
+                if self.metadata_calls == 2:
+                    raise RuntimeError(r"metadata failure at C:\secret\weights\goggles.pt")
+                return super().metadata()
+
+        application = FailingMetadata()
+        payload = b"".join((
+            metadata_request("meta-fail"),
+            frame("predict-ok", image=b"x"),
+            metadata_request("meta-ok"),
+        ))
+        output = io.BytesIO()
+        logs = []
+        code = serve(io.BytesIO(payload), output, application, logs.append)
+        self.assertEqual(code, 0)
+        frames = output_frames(output.getvalue())
+        self.assertEqual([item["type"] for item in frames],
+                         ["ready", "error", "result", "metadata_result"])
+        self.assertEqual(frames[1], {
+            "type": "error", "id": "meta-fail", "status": 500,
+            "error": "识别服务元数据读取失败。",
+        })
+        self.assertNotIn("secret", json.dumps(frames, ensure_ascii=False))
+        self.assertEqual(frames[2]["id"], "predict-ok")
+        self.assertEqual(frames[3]["id"], "meta-ok")
+        self.assertEqual(frames[3]["status"], 200)
+        self.assertEqual(frames[3]["metadata"], FakeApplication().metadata())
+        self.assertTrue(logs and "metadata failed" in logs[0])
+
+    def test_read_request_parses_metadata_operation_and_rejects_invalid_ids(self):
+        self.assertEqual(
+            read_request(io.BytesIO(metadata_request("meta-1"))),
+            MetadataRequest("meta-1"),
+        )
+        for request_id in ("", "x" * 129, None, 1, ["id"]):
+            with self.subTest(request_id=request_id), self.assertRaises(ProtocolError):
+                read_request(io.BytesIO(metadata_request(request_id)))
 
     def test_read_request_returns_none_only_at_clean_eof(self):
         self.assertIsNone(read_request(io.BytesIO(b"")))

@@ -12,6 +12,7 @@ class InferenceWorker {
     child;
     decoder = new protocol_1.FrameDecoder();
     pending = new Map();
+    metadataPending = new Map();
     probePending = new Map();
     videoPending = new Map();
     exitPromise;
@@ -74,6 +75,33 @@ class InferenceWorker {
             throw new application_1.ApplicationError(500, "识别服务尚未就绪。");
         }
         return this.metadataValue;
+    }
+    queryMetadata() {
+        if (this.closed || !this.metadataValue) {
+            return Promise.reject(new application_1.ApplicationError(500, "识别服务已停止，请重新启动。"));
+        }
+        const id = (0, node_crypto_1.randomUUID)();
+        return new Promise((resolve, reject) => {
+            this.metadataPending.set(id, { resolve, reject });
+            try {
+                this.child.stdin.write((0, protocol_1.encodeJsonFrame)({ op: "metadata", id }), (error) => {
+                    if (!error) {
+                        return;
+                    }
+                    const entry = this.metadataPending.get(id);
+                    if (entry) {
+                        this.metadataPending.delete(id);
+                        entry.reject(new application_1.ApplicationError(500, "无法向识别进程发送请求。"));
+                    }
+                    this.failAll(new application_1.ApplicationError(500, "识别进程连接已中断。"));
+                    this.killChild();
+                });
+            }
+            catch (error) {
+                this.metadataPending.delete(id);
+                reject(new application_1.ApplicationError(500, `无法向识别进程发送请求：${error.message}`));
+            }
+        });
     }
     predict(modelId, content, signal) {
         if (this.closed || !this.metadataValue) {
@@ -344,6 +372,22 @@ class InferenceWorker {
             this.resolveReady(message.metadata);
             return;
         }
+        if (message.type === "metadata_result") {
+            if (typeof message.id !== "string" || message.status !== 200
+                || !(0, protocol_1.isModelsMetadata)(message.metadata)) {
+                this.fatal(new application_1.ApplicationError(500, "识别进程返回了无效的模型信息。"));
+                return;
+            }
+            const metadata = message.metadata;
+            this.metadataValue = metadata;
+            const entry = this.metadataPending.get(message.id);
+            if (!entry) {
+                return;
+            }
+            this.metadataPending.delete(message.id);
+            entry.resolve(metadata);
+            return;
+        }
         if (message.type === "result") {
             if (typeof message.id !== "string" || message.status !== 200
                 || !(0, protocol_1.isPredictionResult)(message.body)) {
@@ -427,6 +471,12 @@ class InferenceWorker {
                 probeEntry.reject(error);
                 return;
             }
+            const metadataEntry = this.metadataPending.get(message.id);
+            if (metadataEntry) {
+                this.metadataPending.delete(message.id);
+                metadataEntry.reject(error);
+                return;
+            }
             if (this.videoPending.has(message.id)) {
                 this.settleVideo(message.id, (entry) => entry.handlers.onError(error));
                 return;
@@ -485,6 +535,10 @@ class InferenceWorker {
         for (const [id, entry] of this.pending) {
             this.pending.delete(id);
             entry.cleanup();
+            entry.reject(error);
+        }
+        for (const [id, entry] of this.metadataPending) {
+            this.metadataPending.delete(id);
             entry.reject(error);
         }
         for (const [id, entry] of this.probePending) {

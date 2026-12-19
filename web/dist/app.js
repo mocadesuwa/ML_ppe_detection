@@ -1,6 +1,7 @@
 "use strict";
 (() => {
     const VideoLogic = globalThis.GogglesVideoLogic;
+    const ModelStatus = globalThis.GogglesModelStatus;
     function isPrediction(value) {
         if (!value || typeof value !== "object" || Array.isArray(value)) {
             return false;
@@ -57,6 +58,7 @@
     let connectionError = false;
     let maxUploadBytes = 8 * 1024 * 1024;
     let hasOutcome = false;
+    let runtimeSeq = 0;
     let videoCapabilities = null;
     let videoFile = null;
     let videoObjectURL = null;
@@ -101,6 +103,46 @@
         }
         element("connection").className = "connection " + (online ? "connected" : "disconnected");
         element("reconnect").hidden = online;
+    }
+    function applyRuntimeInfo(model) {
+        element("runtime-version").textContent = ModelStatus
+            ? ModelStatus.modelVersionLabel(model ? model.version : undefined) : "未知";
+        element("runtime-training").textContent = ModelStatus
+            ? ModelStatus.trainingDatasetLabel(model ? model.training_dataset : undefined) : "未提供";
+        element("runtime-device").textContent = ModelStatus
+            ? ModelStatus.deviceLabel(model ? model.device : undefined) : "未提供";
+        element("runtime-status").textContent = ModelStatus
+            ? ModelStatus.statusLabel(model ? model.status : undefined) : "未知";
+    }
+    function applyRuntimeMetadata(metadata, seq) {
+        if (seq !== runtimeSeq) {
+            return;
+        }
+        const models = metadata && Array.isArray(metadata.models) ? metadata.models : [];
+        const model = models.find((item) => item && item.id === "yolo_two_stage");
+        applyRuntimeInfo(model);
+    }
+    async function refreshRuntimeInfo() {
+        const seq = ++runtimeSeq;
+        const timeoutController = new AbortController();
+        const timeout = setTimeout(() => timeoutController.abort(), 4000);
+        try {
+            const response = await fetch("/api/models", {
+                cache: "no-store",
+                signal: timeoutController.signal,
+            });
+            if (!response.ok) {
+                return;
+            }
+            const metadata = (await response.json());
+            applyRuntimeMetadata(metadata, seq);
+        }
+        catch {
+            // Silent refresh: keep existing runtime info and never alter result, queue or video state.
+        }
+        finally {
+            clearTimeout(timeout);
+        }
     }
     function setResultState(state) {
         element("result-zone").dataset.state = state;
@@ -361,6 +403,7 @@
                 throw new Error("识别结果格式无效，未显示佩戴结论。");
             }
             renderResult(result);
+            void refreshRuntimeInfo();
         }
         catch (error) {
             const failure = error;
@@ -1266,6 +1309,7 @@
             renderVideoErrorState("视频任务状态异常，未显示结论。", "视频结果异常");
         }
         updateVideoControls();
+        void refreshRuntimeInfo();
     }
     function failVideoRun(runId, title, message) {
         if (runId !== videoRunId || !videoBusy) {
@@ -1282,6 +1326,7 @@
         videoHasOutcome = true;
         renderVideoErrorState(message, title);
         updateVideoControls();
+        void refreshRuntimeInfo();
     }
     async function pollVideoTask(taskId, runId) {
         let consecutiveFailures = 0;
@@ -1670,6 +1715,8 @@
             if (!model) {
                 throw new Error("服务没有提供双阶段 YOLO");
             }
+            runtimeSeq += 1;
+            applyRuntimeInfo(model);
             serviceName = metadata.server_preview || externalEntry ? "服务器" : "本机服务";
             element("processing-note").textContent = metadata.server_preview || externalEntry
                 ? "点击识别后上传，仅在服务器内存中处理"
@@ -1687,6 +1734,7 @@
         catch {
             metadataReady = false;
             setConnection(false, serviceName + "未连接");
+            element("runtime-status").textContent = "未连接";
         }
         finally {
             clearTimeout(timeout);

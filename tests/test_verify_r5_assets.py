@@ -71,42 +71,177 @@ class VerifyR5AssetsTests(unittest.TestCase):
 
     # -- 1. released / rollback weights -----------------------------------
 
-    def test_release_weights_pass_and_sha_mismatch(self) -> None:
+    def _release_weights_fixture(self) -> tuple[list[dict], dict]:
+        payloads = {
+            "weights/face.onnx": b"face-bytes",
+            "weights/goggles.pt": b"cls-bytes",
+            "weights/reverse.pt": b"rev",
+            "weights/goggles-yolo11n-cls-reverse-v1.pt": b"rollback-bytes",
+        }
+        legacy_sources = {
+            "weights/face.onnx": "weights/yolov8n-face.onnx",
+            "weights/goggles.pt": "weights/goggles-yolo11n-cls-course300.pt",
+            "weights/reverse.pt": "weights/goggles-reverse-type.pt",
+        }
+        for canonical, legacy in legacy_sources.items():
+            self.write(canonical, payloads[canonical])
+            self.write(legacy, payloads[canonical])
+        self.write("weights/goggles-yolo11n-cls-reverse-v1.pt", payloads["weights/goggles-yolo11n-cls-reverse-v1.pt"])
+        manifest = {
+            "schema_version": 1,
+            "release": {
+                "id": "course300-20261216",
+                "label": "course300-20261216",
+                "status": "production",
+                "published": "2026-12-16",
+                "model_name": "fixture",
+                "architecture": "fixture",
+                "training_dataset": {"id": "course300_20261216", "label": "course300_20261216"},
+                "notes": "fixture",
+            },
+            "weights": [
+                {
+                    "role": "production",
+                    "component": component,
+                    "id": component,
+                    "path": canonical,
+                    "legacy_paths": [legacy_sources[canonical]],
+                    "sha256": _sha(payloads[canonical]),
+                    "bytes": len(payloads[canonical]),
+                    "version": "course300-20261216",
+                    "training_dataset": "course300_20261216",
+                }
+                for component, canonical in (
+                    ("face_detection", "weights/face.onnx"),
+                    ("classifier", "weights/goggles.pt"),
+                    ("reverse_exclusion", "weights/reverse.pt"),
+                )
+            ],
+            "rollback": {
+                "role": "rollback",
+                "component": "classifier",
+                "id": "goggles-reverse-v1",
+                "path": "weights/goggles-yolo11n-cls-reverse-v1.pt",
+                "legacy_paths": [],
+                "sha256": _sha(payloads["weights/goggles-yolo11n-cls-reverse-v1.pt"]),
+                "bytes": len(payloads["weights/goggles-yolo11n-cls-reverse-v1.pt"]),
+                "version": "f067beb27e23-reverse-v1",
+                "training_dataset": "unknown",
+            },
+            "candidates": [],
+            "initialization": [],
+            "compatibility": {},
+        }
+        self.write("weights/manifest.json", json.dumps(manifest))
         specs = []
-        for name, payload in (("face", b"face-bytes"), ("cls", b"cls-bytes"), ("reverse", b"rev")):
-            rel = f"weights/{name}.bin"
-            self.write(rel, payload)
+        for canonical, legacy in legacy_sources.items():
+            sha = _sha(payloads[canonical])
             specs.append(
                 {
-                    "role": name,
-                    "path": rel,
-                    "sha256": _sha(payload),
+                    "role": f"production_{Path(canonical).stem}",
+                    "path": canonical,
+                    "sha256": sha,
                     "release_record": "docs/releases/production-2026-12-16.md",
                 }
             )
-        doc = " ".join(spec["sha256"] for spec in specs)
-        self.write("docs/releases/production-2026-12-16.md", doc)
+            specs.append(
+                {
+                    "role": f"legacy_{Path(legacy).stem}",
+                    "path": legacy,
+                    "sha256": sha,
+                    "release_record": "docs/releases/production-2026-12-16.md",
+                }
+            )
+        specs.append(
+            {
+                "role": "rollback_classifier",
+                "path": "weights/goggles-yolo11n-cls-reverse-v1.pt",
+                "sha256": _sha(payloads["weights/goggles-yolo11n-cls-reverse-v1.pt"]),
+                "release_record": "docs/releases/production-2026-12-09.md",
+            }
+        )
+        production_doc = " ".join(
+            spec["sha256"] for spec in specs if spec["release_record"].endswith("2026-12-16.md")
+        )
+        self.write("docs/releases/production-2026-12-16.md", production_doc)
+        self.write(
+            "docs/releases/production-2026-12-09.md",
+            _sha(payloads["weights/goggles-yolo11n-cls-reverse-v1.pt"]),
+        )
+        return specs, manifest
+
+    def test_release_weights_pass_and_sha_mismatch(self) -> None:
+        specs, manifest = self._release_weights_fixture()
         result = v.check_release_weights(self.root, expected=specs)
         self.assertTrue(result["ok"], result["issues"])
-        self.assertEqual(len(result["details"]["weights"]), 3)
+        self.assertEqual(len(result["details"]["weights"]), 7)
         self.assertTrue(result["details"]["release_documents"][0]["exists"])
+        manifest_report = result["details"]["manifest"]
+        self.assertTrue(manifest_report["ok"], manifest_report["issues"])
+        self.assertEqual(manifest_report["schema_version"], 1)
+        self.assertEqual(len(manifest_report["production"]), 3)
+        self.assertEqual(len(manifest_report["legacy"]), 3)
+        self.assertTrue(all(item["matches_expected"] for item in manifest_report["production"]))
+        self.assertTrue(all(item["matches_expected"] for item in manifest_report["legacy"]))
+        self.assertTrue(all(item["matches_standard"] for item in manifest_report["legacy"]))
+        self.assertTrue(manifest_report["rollback"]["matches_expected"])
 
-        # Tampered weight fails with a SHA mismatch.
-        self.write("weights/cls.bin", b"tampered")
+        # Tampered standard weight fails with a SHA mismatch.
+        self.write("weights/goggles.pt", b"tampered")
         result = v.check_release_weights(self.root, expected=specs)
         self.assertFalse(result["ok"])
         self.assertTrue(any("weight_sha_mismatch" in issue for issue in result["issues"]))
+        self.assertTrue(any("manifest_standard_weight_sha_mismatch" in issue for issue in result["issues"]))
+        self.write("weights/goggles.pt", b"cls-bytes")
+
+        # Tampered legacy alias fails both legacy and standard/legacy consistency checks.
+        self.write("weights/yolov8n-face.onnx", b"tampered-legacy")
+        result = v.check_release_weights(self.root, expected=specs)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("manifest_legacy_weight_sha_mismatch" in issue for issue in result["issues"]))
+        self.write("weights/yolov8n-face.onnx", b"face-bytes")
+
+        # Missing manifest, invalid schema and manifest drift all fail closed.
+        (self.root / "weights/manifest.json").unlink()
+        result = v.check_release_weights(self.root, expected=specs)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("weights_manifest_missing" in issue for issue in result["issues"]))
+        bad_manifest = json.loads(json.dumps(manifest))
+        bad_manifest["schema_version"] = 2
+        self.write("weights/manifest.json", json.dumps(bad_manifest))
+        result = v.check_release_weights(self.root, expected=specs)
+        self.assertTrue(any("weights_manifest_schema_invalid" in issue for issue in result["issues"]))
+        drifted = json.loads(json.dumps(manifest))
+        drifted["weights"][1]["sha256"] = _sha(b"other-valid-bytes")
+        self.write("weights/manifest.json", json.dumps(drifted))
+        result = v.check_release_weights(self.root, expected=specs)
+        self.assertTrue(any("weights_manifest_sha_mismatch[weights/goggles.pt]" in issue for issue in result["issues"]))
+        self.write("weights/manifest.json", json.dumps(manifest))
+
+        # Rollback file and manifest rollback SHA drift must be rejected.
+        self.write("weights/goggles-yolo11n-cls-reverse-v1.pt", b"tampered-rollback")
+        result = v.check_release_weights(self.root, expected=specs)
+        self.assertTrue(any("weights_manifest_rollback_sha_mismatch" in issue for issue in result["issues"]))
+        self.write("weights/goggles-yolo11n-cls-reverse-v1.pt", b"rollback-bytes")
+        rollback_drift = json.loads(json.dumps(manifest))
+        rollback_drift["rollback"]["sha256"] = _sha(b"other-valid-bytes")
+        self.write("weights/manifest.json", json.dumps(rollback_drift))
+        result = v.check_release_weights(self.root, expected=specs)
+        self.assertTrue(any("weights_manifest_rollback_sha_mismatch" in issue for issue in result["issues"]))
+        self.write("weights/manifest.json", json.dumps(manifest))
 
         # Missing weight and missing release-record hash both fail.
-        self.write("weights/face.bin", b"face-bytes")
-        self.write("weights/cls.bin", b"cls-bytes")
         self.write("docs/releases/production-2026-12-16.md", "empty record")
         result = v.check_release_weights(self.root, expected=specs)
         self.assertFalse(result["ok"])
         self.assertTrue(any("release_record_missing_sha" in issue for issue in result["issues"]))
-        (self.root / "weights/reverse.bin").unlink()
+        self.write("docs/releases/production-2026-12-16.md", " ".join(
+            spec["sha256"] for spec in specs if spec["release_record"].endswith("2026-12-16.md")
+        ))
+        (self.root / "weights/reverse.pt").unlink()
         result = v.check_release_weights(self.root, expected=specs)
         self.assertTrue(any("weight_missing" in issue for issue in result["issues"]))
+        self.assertTrue(any("manifest_standard_weight_missing" in issue for issue in result["issues"]))
 
     # -- 2. explicit frozen metadata helper --------------------------------
 
@@ -705,7 +840,14 @@ class VerifyR5AssetsTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertTrue(any("negation" in warning for warning in result["warnings"]))
 
-        tracked = [".gitignore", "weights/.gitkeep", "results/.gitkeep", "docs/data_sources/README.md"]
+        tracked = [
+            ".gitignore",
+            "weights/.gitkeep",
+            "weights/manifest.json",
+            "weights/README.md",
+            "results/.gitkeep",
+            "docs/data_sources/README.md",
+        ]
         result = v.check_tracked_files(tracked)
         self.assertTrue(result["ok"], result["issues"])
         violations = v.check_tracked_files(

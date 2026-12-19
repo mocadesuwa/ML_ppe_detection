@@ -99,10 +99,23 @@
     "video-result-dimensions": HTMLElement;
     "video-result-timing": HTMLElement;
     "video-download": HTMLAnchorElement;
+    "runtime-version": HTMLElement;
+    "runtime-training": HTMLElement;
+    "runtime-device": HTMLElement;
+    "runtime-status": HTMLElement;
   }
 
   interface ModelsMetadata {
-    models: Array<{ id: string; name: string; run_name: string; note: string }>;
+    models: Array<{
+      id: string;
+      name: string;
+      run_name: string;
+      note: string;
+      version?: string;
+      training_dataset?: string;
+      device?: string;
+      status?: string;
+    }>;
     max_upload_bytes: number;
     server_preview: boolean;
     video?: VideoCapabilities | null;
@@ -264,6 +277,15 @@
 
   const VideoLogic = (globalThis as unknown as { GogglesVideoLogic?: VideoLogicApi }).GogglesVideoLogic as VideoLogicApi;
 
+  interface GogglesModelStatus {
+    modelVersionLabel(value: unknown): string;
+    trainingDatasetLabel(value: unknown): string;
+    deviceLabel(value: unknown): string;
+    statusLabel(value: unknown): string;
+  }
+
+  const ModelStatus = (globalThis as unknown as { GogglesModelStatus?: GogglesModelStatus }).GogglesModelStatus;
+
   interface Prediction {
     label: "wearing_goggles" | "not_wearing_goggles" | "unable_to_determine";
     reason?: string;
@@ -333,6 +355,7 @@
   let connectionError = false;
   let maxUploadBytes = 8 * 1024 * 1024;
   let hasOutcome = false;
+  let runtimeSeq = 0;
 
   let videoCapabilities: VideoCapabilities | null = null;
   let videoFile: File | null = null;
@@ -381,6 +404,47 @@
     }
     element("connection").className = "connection " + (online ? "connected" : "disconnected");
     element("reconnect").hidden = online;
+  }
+
+  function applyRuntimeInfo(model: ModelsMetadata["models"][number] | undefined): void {
+    element("runtime-version").textContent = ModelStatus
+      ? ModelStatus.modelVersionLabel(model ? model.version : undefined) : "未知";
+    element("runtime-training").textContent = ModelStatus
+      ? ModelStatus.trainingDatasetLabel(model ? model.training_dataset : undefined) : "未提供";
+    element("runtime-device").textContent = ModelStatus
+      ? ModelStatus.deviceLabel(model ? model.device : undefined) : "未提供";
+    element("runtime-status").textContent = ModelStatus
+      ? ModelStatus.statusLabel(model ? model.status : undefined) : "未知";
+  }
+
+  function applyRuntimeMetadata(metadata: ModelsMetadata | null | undefined, seq: number): void {
+    if (seq !== runtimeSeq) {
+      return;
+    }
+    const models = metadata && Array.isArray(metadata.models) ? metadata.models : [];
+    const model = models.find((item) => item && item.id === "yolo_two_stage");
+    applyRuntimeInfo(model);
+  }
+
+  async function refreshRuntimeInfo(): Promise<void> {
+    const seq = ++runtimeSeq;
+    const timeoutController = new AbortController();
+    const timeout = setTimeout(() => timeoutController.abort(), 4000);
+    try {
+      const response = await fetch("/api/models", {
+        cache: "no-store",
+        signal: timeoutController.signal,
+      });
+      if (!response.ok) {
+        return;
+      }
+      const metadata = (await response.json()) as ModelsMetadata;
+      applyRuntimeMetadata(metadata, seq);
+    } catch {
+      // Silent refresh: keep existing runtime info and never alter result, queue or video state.
+    } finally {
+      clearTimeout(timeout);
+    }
   }
 
   function setResultState(state: string) {
@@ -650,6 +714,7 @@
         throw new Error("识别结果格式无效，未显示佩戴结论。");
       }
       renderResult(result);
+      void refreshRuntimeInfo();
     } catch (error) {
       const failure = error as { name?: string; message?: string };
       if (current === requestId && failure.name !== "AbortError") {
@@ -1592,6 +1657,7 @@
       renderVideoErrorState("视频任务状态异常，未显示结论。", "视频结果异常");
     }
     updateVideoControls();
+    void refreshRuntimeInfo();
   }
 
   function failVideoRun(runId: number, title: string, message: string) {
@@ -1609,6 +1675,7 @@
     videoHasOutcome = true;
     renderVideoErrorState(message, title);
     updateVideoControls();
+    void refreshRuntimeInfo();
   }
 
   async function pollVideoTask(taskId: string, runId: number): Promise<void> {
@@ -1996,6 +2063,8 @@
       if (!model) {
         throw new Error("服务没有提供双阶段 YOLO");
       }
+      runtimeSeq += 1;
+      applyRuntimeInfo(model);
       serviceName = metadata.server_preview || externalEntry ? "服务器" : "本机服务";
       element("processing-note").textContent = metadata.server_preview || externalEntry
         ? "点击识别后上传，仅在服务器内存中处理"
@@ -2012,6 +2081,7 @@
     } catch {
       metadataReady = false;
       setConnection(false, serviceName + "未连接");
+      element("runtime-status").textContent = "未连接";
     } finally {
       clearTimeout(timeout);
       connecting = false;

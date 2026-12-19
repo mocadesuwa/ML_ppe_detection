@@ -1,6 +1,8 @@
 """Protect the public two-stage YOLO inference contract without model files."""
 import hashlib
 import io
+import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +13,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from src.common import project_path
 from src.inference import goggles_yolo as yolo
 from src.inference import goggles_rotation as rotation
 from scripts.goggles_training import Face, crop as training_crop
@@ -26,10 +29,15 @@ class GogglesYoloTests(unittest.TestCase):
         classifier.write_bytes(b"test classifier")
         reverse = root / "reverse.pt"
         reverse.write_bytes(b"test reverse")
-        with patch.object(yolo, "project_path", return_value=reverse), patch(
+        with patch(
             "src.inference.goggles_reverse.REVERSE_SHA", hashlib.sha256(b"test reverse").hexdigest()
         ):
-            self.model = yolo.create_inference_pipeline("cpu", face_weights=face, classifier_weights=classifier)
+            self.model = yolo.create_inference_pipeline(
+                "cpu",
+                face_weights=face,
+                classifier_weights=classifier,
+                reverse_weights=reverse,
+            )
         self.model.reverse_model = Mock(), 0
         self.set_reverse_scores(.1, .1)
         self.network = Mock()
@@ -51,12 +59,81 @@ class GogglesYoloTests(unittest.TestCase):
     def test_factory_rejects_missing_or_mismatched_reverse_weights(self):
         reverse = self.model.reverse_weights
         for path in (reverse.with_name("missing.pt"), reverse):
-            with self.subTest(path=path), patch.object(yolo, "project_path", return_value=path):
+            with self.subTest(path=path):
                 with self.assertRaisesRegex(ValueError, "Missing or invalid reverse eyewear weights"):
                     yolo.create_inference_pipeline(
-                        "cpu", face_weights=self.model.face_weights,
+                        "cpu",
+                        face_weights=self.model.face_weights,
                         classifier_weights=self.model.classifier_weights,
+                        reverse_weights=path,
                     )
+
+    def test_canonical_defaults_use_manifest_release_weights(self):
+        model = yolo.create_inference_pipeline("cpu")
+        self.assertEqual(model.face_weights, Path(yolo.FACE_WEIGHTS).resolve())
+        self.assertEqual(model.classifier_weights, Path(yolo.CLASSIFIER_WEIGHTS).resolve())
+        self.assertEqual(model.reverse_weights, Path(yolo.REVERSE_WEIGHTS).resolve())
+        self.assertEqual(model.face_digest, yolo.FACE_SHA)
+        self.assertEqual(model.classifier_digest, yolo.CLASSIFIER_SHA)
+        self.assertEqual(
+            model.runtime_info(),
+            {
+                "model_version": "course300-20261216",
+                "training_dataset": "course300_20261216",
+                "device": "cpu",
+                "status": "standby",
+            },
+        )
+        self.assertNotIn(str(Path.cwd()), json.dumps(model.runtime_info()))
+
+    def test_legacy_aliases_are_accepted_and_validated_as_release_weights(self):
+        model = yolo.create_inference_pipeline(
+            "cpu",
+            face_weights=Path("weights/yolov8n-face.onnx"),
+            classifier_weights=Path("weights/goggles-yolo11n-cls-course300.pt"),
+            reverse_weights=Path("weights/goggles-reverse-type.pt"),
+        )
+        self.assertEqual(model.face_weights.name, "yolov8n-face.onnx")
+        self.assertEqual(model.classifier_weights.name, "goggles-yolo11n-cls-course300.pt")
+        self.assertEqual(model.reverse_weights.name, "goggles-reverse-type.pt")
+        self.assertEqual(model.face_digest, yolo.FACE_SHA)
+        self.assertEqual(model.classifier_digest, yolo.CLASSIFIER_SHA)
+        self.assertEqual(model.runtime_info()["model_version"], "course300-20261216")
+        self.assertEqual(model.runtime_info()["training_dataset"], "course300_20261216")
+
+    def test_default_factory_fails_closed_when_manifest_missing_or_drifted(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        manifest_file = root / "weights" / "manifest.json"
+        manifest_file.parent.mkdir(parents=True)
+        with patch("src.inference.weights_manifest.manifest_path", return_value=manifest_file):
+            with self.assertRaisesRegex(ValueError, "Weights manifest not found"):
+                yolo.create_inference_pipeline("cpu")
+            manifest_file.write_text("{", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Invalid weights manifest JSON"):
+                yolo.create_inference_pipeline("cpu")
+            payload = json.loads(project_path("weights/manifest.json").read_text(encoding="utf-8"))
+            payload["weights"][0]["sha256"] = "0" * 64
+            manifest_file.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "SHA-256 drift"):
+                yolo.create_inference_pipeline("cpu")
+
+    def test_explicit_custom_weights_stay_unregistered(self):
+        info = self.model.runtime_info()
+        self.assertEqual(
+            info,
+            {
+                "model_version": "unregistered",
+                "training_dataset": "unregistered",
+                "device": self.model.device,
+                "status": "standby",
+            },
+        )
+        serialized = json.dumps(info)
+        self.assertNotIn(str(self.model.face_weights.parent), serialized)
+        self.assertNotIn(".pt", serialized)
+        self.assertNotIn(".onnx", serialized)
 
     def test_predict_applies_reverse_veto_and_preserves_face_box(self):
         self.prediction[0, :, 0] = [320, 320, 160, 120, .95]
@@ -278,6 +355,54 @@ class GogglesCropParityTests(unittest.TestCase):
 
 
 class GogglesReverseTests(unittest.TestCase):
+    def test_load_reverse_keeps_reverse_sha_patch_and_checks_manifest(self):
+        from src.inference import goggles_reverse
+        from src.inference import weights_manifest
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        temporary_reverse = Path(temporary.name) / "reverse.pt"
+        temporary_reverse.write_bytes(b"reverse-test-bytes")
+        digest = hashlib.sha256(b"reverse-test-bytes").hexdigest()
+        fake_model = SimpleNamespace(names={0: "other_eyewear", 1: "other"})
+        fake_modules = {"ultralytics": SimpleNamespace(YOLO=Mock(return_value=fake_model))}
+        owner = SimpleNamespace(reverse_model=None, reverse_weights=temporary_reverse)
+        with (
+            patch("src.inference.goggles_reverse.REVERSE_SHA", digest),
+            patch.dict(sys.modules, fake_modules),
+            patch.object(goggles_reverse, "local_caches", return_value=None),
+        ):
+            model, index = goggles_reverse.load_reverse(owner)
+        self.assertIs(model, fake_model)
+        self.assertEqual(index, 0)
+        self.assertEqual(owner.reverse_model, (fake_model, 0))
+
+        production_reverse = project_path("weights/reverse.pt")
+        bad_manifest_owner = SimpleNamespace(reverse_model=None, reverse_weights=production_reverse)
+        with (
+            patch.dict(sys.modules, fake_modules),
+            patch.object(goggles_reverse, "local_caches", return_value=None),
+            patch.object(weights_manifest, "production_sha256", return_value="0" * 64),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "do not match the weights manifest"):
+                goggles_reverse.load_reverse(bad_manifest_owner)
+        drifted_owner = SimpleNamespace(reverse_model=None, reverse_weights=production_reverse)
+        with (
+            patch.dict(sys.modules, fake_modules),
+            patch.object(goggles_reverse, "local_caches", return_value=None),
+            patch.object(weights_manifest, "production_sha256", side_effect=ValueError("drift")),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "manifest validation failed"):
+                goggles_reverse.load_reverse(drifted_owner)
+        good_owner = SimpleNamespace(reverse_model=None, reverse_weights=production_reverse)
+        with (
+            patch.dict(sys.modules, fake_modules),
+            patch.object(goggles_reverse, "local_caches", return_value=None),
+        ):
+            model, index = goggles_reverse.load_reverse(good_owner)
+        self.assertIs(model, fake_model)
+        self.assertEqual(index, 0)
+
     def test_evidence_requires_two_valid_scores(self):
         from src.inference.goggles_reverse import has_reverse_evidence
 

@@ -34,6 +34,10 @@ export interface ModelInfo {
   name: string;
   run_name: string;
   note: string;
+  version?: string;
+  training_dataset?: string;
+  device?: string;
+  status?: string;
 }
 
 export interface ModelsMetadata {
@@ -330,6 +334,13 @@ export interface ReadyMessage {
   metadata: ModelsMetadata;
 }
 
+export interface MetadataResultMessage {
+  type: "metadata_result";
+  id: string;
+  status: number;
+  metadata: ModelsMetadata;
+}
+
 export interface ResultMessage {
   type: "result";
   id: string;
@@ -372,6 +383,7 @@ export interface VideoCancelledMessage {
 
 export type WorkerMessage =
   | ReadyMessage
+  | MetadataResultMessage
   | ResultMessage
   | ErrorMessage
   | VideoProbeResultMessage
@@ -386,6 +398,10 @@ export function encodeJsonFrame(value: unknown): Buffer {
   return Buffer.concat([prefix, content]);
 }
 
+function isOptionalNonEmptyMetadataString(value: unknown): boolean {
+  return value === undefined || (typeof value === "string" && value.length > 0);
+}
+
 export function isModelsMetadata(value: unknown): value is ModelsMetadata {
   if (!value || typeof value !== "object") {
     return false;
@@ -396,7 +412,11 @@ export function isModelsMetadata(value: unknown): value is ModelsMetadata {
       && typeof model.id === "string"
       && typeof model.name === "string"
       && typeof model.run_name === "string"
-      && typeof model.note === "string")
+      && typeof model.note === "string"
+      && isOptionalNonEmptyMetadataString(model.version)
+      && isOptionalNonEmptyMetadataString(model.training_dataset)
+      && isOptionalNonEmptyMetadataString(model.device)
+      && isOptionalNonEmptyMetadataString(model.status))
     && Number.isSafeInteger(candidate.max_upload_bytes)
     && (candidate.max_upload_bytes as number) > 0;
 }

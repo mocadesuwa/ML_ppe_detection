@@ -58,6 +58,11 @@ class Request:
 
 
 @dataclass(frozen=True)
+class MetadataRequest:
+    request_id: str
+
+
+@dataclass(frozen=True)
 class VideoProbeRequest:
     request_id: str
     video_path: str
@@ -76,7 +81,7 @@ class VideoCancelRequest:
     request_id: str
 
 
-WorkerRequest = Request | VideoProbeRequest | VideoRequest | VideoCancelRequest
+WorkerRequest = Request | MetadataRequest | VideoProbeRequest | VideoRequest | VideoCancelRequest
 
 
 def _read_exact(stream: BinaryIO, length: int) -> bytes:
@@ -157,6 +162,11 @@ def read_request(stream: BinaryIO) -> WorkerRequest | None:
     operation = header.get("op")
     if operation == "predict":
         return _read_predict_request(stream, header)
+    if operation == "metadata":
+        request_id = header.get("id")
+        if not _valid_request_id(request_id):
+            raise ProtocolError("invalid request id")
+        return MetadataRequest(request_id)
     if operation == "video_probe":
         request_id = header.get("id")
         if not _valid_request_id(request_id):
@@ -194,9 +204,10 @@ def serve(
     """Run the frame loop; return a process exit code.
 
     Image ``predict`` requests keep the original header/body framing and
-    response messages. Video requests are executed on one background thread so
-    the main loop can keep reading ``video_cancel`` while a task is running;
-    at most one video task is active in this worker process.
+    response messages. ``metadata`` requests are answered synchronously with a
+    ``metadata_result`` frame. Video requests are executed on one background
+    thread so the main loop can keep reading ``video_cancel`` while a task is
+    running; at most one video task is active in this worker process.
     """
     write_lock = threading.Lock()
 
@@ -217,6 +228,24 @@ def serve(
 
     state_lock = threading.Lock()
     active_video: dict = {"id": None, "cancel": None, "thread": None}
+
+    def handle_metadata(request: MetadataRequest) -> None:
+        try:
+            metadata = application.metadata()
+            response = {
+                "type": "metadata_result", "id": request.request_id,
+                "status": 200, "metadata": metadata,
+            }
+        except Exception as error:
+            if isinstance(error, (OSError, RuntimeError, KeyError)):
+                log(f"worker: metadata failed: {error}")
+            else:
+                log(f"worker: unexpected metadata failure: {error}\n{traceback.format_exc()}")
+            response = {
+                "type": "error", "id": request.request_id, "status": 500,
+                "error": "识别服务元数据读取失败。",
+            }
+        send(response, failure_message="cannot send metadata result")
 
     def handle_probe(request: VideoProbeRequest) -> None:
         if video_application is None:
@@ -366,6 +395,9 @@ def serve(
             if thread is not None:
                 thread.join()
             return 0
+        if isinstance(request, MetadataRequest):
+            handle_metadata(request)
+            continue
         if isinstance(request, VideoProbeRequest):
             handle_probe(request)
             continue

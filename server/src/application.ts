@@ -21,6 +21,7 @@ export class ApplicationError extends Error {
 
 export interface DemoApplication {
   metadata(): ModelsMetadata;
+  queryMetadata?(): Promise<ModelsMetadata>;
   predict(modelId: string, content: Buffer, signal?: AbortSignal): Promise<PredictionResult>;
 }
 

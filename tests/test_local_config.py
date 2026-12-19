@@ -75,6 +75,67 @@ class LocalConfigTests(unittest.TestCase):
             self.assertEqual(factory.call_args.args, ("1",))
             self.assertEqual(factory.call_args.kwargs["classifier_weights"], project_path("override.pt"))
 
+    def test_canonical_and_legacy_model_paths_are_treated_as_release_defaults(self) -> None:
+        path_sets = (
+            {
+                "face": "weights/face.onnx",
+                "classifier": "weights/goggles.pt",
+                "reverse": "weights/reverse.pt",
+            },
+            {
+                "face": "weights/yolov8n-face.onnx",
+                "classifier": "weights/goggles-yolo11n-cls-course300.pt",
+                "reverse": "weights/goggles-reverse-type.pt",
+            },
+        )
+        for model in path_sets:
+            with self.subTest(model=model), patch.object(local_config, "create_inference_pipeline") as factory:
+                local_config.inference_pipeline({"model": model}, None, None)
+                factory.assert_called_once_with(
+                    "cpu", face_weights=None, classifier_weights=None, reverse_weights=None
+                )
+        with patch.object(local_config, "create_inference_pipeline") as factory:
+            local_config.inference_pipeline({}, None, "weights/goggles.pt")
+            factory.assert_called_once_with(
+                "cpu", face_weights=None, classifier_weights=None, reverse_weights=None
+            )
+
+    def test_custom_model_override_stays_explicit_and_runtime_info_unregistered(self) -> None:
+        custom_dir = self.root / "custom"
+        custom_dir.mkdir()
+        face = custom_dir / "face.onnx"
+        classifier = custom_dir / "classifier.pt"
+        face.write_bytes(b"local-face")
+        classifier.write_bytes(b"local-classifier")
+        local = {
+            "device": "cpu",
+            "model": {"face": str(face), "classifier": str(classifier)},
+        }
+        pipeline = local_config.inference_pipeline(local, None, None)
+        info = pipeline.runtime_info()
+        self.assertEqual(info["model_version"], "unregistered")
+        self.assertEqual(info["training_dataset"], "unregistered")
+        self.assertEqual(info["device"], "cpu")
+        self.assertEqual(info["status"], "standby")
+        serialized = json.dumps(info)
+        self.assertNotIn(str(custom_dir), serialized)
+        self.assertNotIn(".pt", serialized)
+        # Legacy local.yaml paths also load through the release manifest validation.
+        legacy = local_config.inference_pipeline(
+            {
+                "device": "cpu",
+                "model": {
+                    "face": "weights/yolov8n-face.onnx",
+                    "classifier": "weights/goggles-yolo11n-cls-course300.pt",
+                    "reverse": "weights/goggles-reverse-type.pt",
+                },
+            },
+            None,
+            None,
+        )
+        self.assertEqual(legacy.runtime_info()["model_version"], "course300-20261216")
+        self.assertEqual(legacy.runtime_info()["training_dataset"], "course300_20261216")
+
     def test_bad_settings_cannot_start_training_or_select_an_invalid_run(self) -> None:
         for text in ("train: {start: true}", "experiment: ../bad", "val: {resize_oversize: 'false'}"):
             with self.subTest(text=text), self.assertRaises(ValueError):

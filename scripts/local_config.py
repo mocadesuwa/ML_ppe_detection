@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import secrets
+from pathlib import Path
 from typing import Any, cast
 
 from src.common import normalize_device, project_path, validate_run_name
 from src.common import load_yaml  # pyright: ignore[reportUnknownVariableType] (untyped YAML boundary)
+from src.inference import weights_manifest
 from src.inference.goggles_yolo import (
     CLASSIFIER_WEIGHTS,
     FACE_WEIGHTS,
@@ -155,10 +157,19 @@ def inference_pipeline(
         weights if weights is not None else model.get("classifier", CLASSIFIER_WEIGHTS)
     )
     requested = device if device is not None else local.get("device", "cpu")
-    # Published paths must still go through the factory's release hash checks.
+    # Canonical and legacy release aliases go through the factory's manifest
+    # release validation; explicit experiment/custom paths stay unregistered.
+    if weights_manifest.is_release_weight_path(face, "face"):
+        face = None
+    if weights_manifest.is_release_weight_path(classifier, "classifier"):
+        classifier = None
+    reverse: Path | None = None
+    if "reverse" in model:
+        reverse_path = project_path(model["reverse"])
+        reverse = None if weights_manifest.is_release_weight_path(reverse_path, "reverse") else reverse_path
     return create_inference_pipeline(
         device_name(requested),
-        face_weights=face if face != project_path(FACE_WEIGHTS) else None,
-        classifier_weights=classifier if classifier != project_path(CLASSIFIER_WEIGHTS) else None,
-        reverse_weights=project_path(model["reverse"]) if "reverse" in model else None,
+        face_weights=face,
+        classifier_weights=classifier,
+        reverse_weights=reverse,
     )

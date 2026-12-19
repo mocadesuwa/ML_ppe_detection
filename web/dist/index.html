@@ -9,6 +9,7 @@
     <script src="/theme.js"></script>
     <link rel="stylesheet" href="/style.css">
     <script src="/video-logic.js" defer></script>
+    <script src="/model-status.js" defer></script>
     <script src="/app.js" defer></script>
     <script src="/training.js" defer></script>
   </head>
@@ -161,6 +162,24 @@
               <span>不会自动加入训练</span>
             </span>
           </p>
+          <dl id="runtime-info" class="runtime-strip" aria-label="当前运行信息">
+            <div class="runtime-strip__item">
+              <dt>模型版本</dt>
+              <dd id="runtime-version">未知</dd>
+            </div>
+            <div class="runtime-strip__item">
+              <dt>训练集</dt>
+              <dd id="runtime-training">未提供</dd>
+            </div>
+            <div class="runtime-strip__item">
+              <dt>运行设备</dt>
+              <dd id="runtime-device">未提供</dd>
+            </div>
+            <div class="runtime-strip__item">
+              <dt>状态</dt>
+              <dd id="runtime-status">未知</dd>
+            </div>
+          </dl>
         </div>
       </section>
 

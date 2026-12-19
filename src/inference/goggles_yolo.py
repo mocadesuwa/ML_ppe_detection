@@ -9,7 +9,8 @@ from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, cast
 
-from src.common import local_caches, project_path, select_device, sha256
+from src.common import local_caches, select_device, sha256
+from src.inference import weights_manifest
 from src.inference.goggles_geometry import crop_eye_region, locate_faces, square_pad_resize
 from src.inference.image_io import decode_image
 from src.inference.yolo_labels import CLASSIFIER_CONFIDENCE, LABELS, UNKNOWN, WEARING_CONFIDENCE, class_names
@@ -20,11 +21,11 @@ if TYPE_CHECKING:
 
     from src.inference.goggles_types import Classification, ClassifierOutput, Decision, Frame, Prediction
 
-FACE_WEIGHTS = "weights/yolov8n-face.onnx"
-CLASSIFIER_WEIGHTS = "weights/goggles-yolo11n-cls-course300.pt"
-REVERSE_WEIGHTS = "weights/goggles-reverse-type.pt"
-FACE_SHA = "fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046"
-CLASSIFIER_SHA = "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3"
+FACE_WEIGHTS = weights_manifest.PRODUCTION_PATHS["face"]
+CLASSIFIER_WEIGHTS = weights_manifest.PRODUCTION_PATHS["classifier"]
+REVERSE_WEIGHTS = weights_manifest.PRODUCTION_PATHS["reverse"]
+FACE_SHA = weights_manifest.FACE_SHA
+CLASSIFIER_SHA = weights_manifest.CLASSIFIER_SHA
 
 
 class GogglesYoloClassifier:
@@ -42,24 +43,39 @@ class GogglesYoloClassifier:
         self.reverse_model: tuple[YOLO, int] | None = None
         self.face: cv2.dnn.Net | None = None
         self.classifier: YOLO | None = None
-        self.device = "cpu"
+        selected = select_device(requested_device)
+        self.device = "cpu" if selected == "cpu" else f"cuda:{selected}"
+        self._status = "standby"
+
+    def runtime_info(self) -> dict[str, str]:
+        """Return safe runtime metadata (never local paths)."""
+        metadata = weights_manifest.classifier_metadata(self.classifier_digest)
+        return {
+            "model_version": metadata["model_version"],
+            "training_dataset": metadata["training_dataset"],
+            "device": self.device,
+            "status": getattr(self, "_status", "standby"),
+        }
 
     def _load_classifier(self) -> None:
         if self.classifier is not None:
             return
-        local_caches()
-        import torch
-        from ultralytics import YOLO
+        try:
+            local_caches()
+            import torch
+            from ultralytics import YOLO
 
-        torch.set_num_threads(2)
-        selected = select_device(self.requested_device)
-        self.device = "cpu" if selected == "cpu" else f"cuda:{selected}"
-        if sha256(self.classifier_weights) != self.classifier_digest:
-            raise RuntimeError("YOLO classifier weights changed before loading")
-        classifier = YOLO(str(self.classifier_weights), task="classify")
-        if set(class_names(classifier.names).values()) != set(LABELS):
-            raise RuntimeError("YOLO classifier has unexpected goggles classes")
-        self.classifier = classifier
+            torch.set_num_threads(2)
+            if sha256(self.classifier_weights) != self.classifier_digest:
+                raise RuntimeError("YOLO classifier weights changed before loading")
+            classifier = YOLO(str(self.classifier_weights), task="classify")
+            if set(class_names(classifier.names).values()) != set(LABELS):
+                raise RuntimeError("YOLO classifier has unexpected goggles classes")
+            self.classifier = classifier
+        except Exception:
+            self._status = "error"
+            raise
+        self._status = "loaded"
 
     def classify(self, patch: Frame) -> Classification:
         self._load_classifier()
@@ -79,14 +95,18 @@ class GogglesYoloClassifier:
     def _load_face(self) -> None:
         if self.face is not None:
             return
-        import cv2
-        import numpy as np
+        try:
+            import cv2
+            import numpy as np
 
-        cv2.setNumThreads(2)
-        weights = self.face_weights.read_bytes()
-        if hashlib.sha256(weights).hexdigest() != self.face_digest:
-            raise RuntimeError("YOLO face weights changed before loading")
-        self.face = cv2.dnn.readNetFromONNX(np.frombuffer(weights, np.uint8))
+            cv2.setNumThreads(2)
+            weights = self.face_weights.read_bytes()
+            if hashlib.sha256(weights).hexdigest() != self.face_digest:
+                raise RuntimeError("YOLO face weights changed before loading")
+            self.face = cv2.dnn.readNetFromONNX(np.frombuffer(weights, np.uint8))
+        except Exception:
+            self._status = "error"
+            raise
 
     def _predict_frame(
         self, frame: Frame, *, include_face_box: bool = False
@@ -102,7 +122,11 @@ class GogglesYoloClassifier:
             and result["label"] in (LABELS["wearing"], UNKNOWN)
             and result.get("reason", "yolo_classified") in ("yolo_classified", "yolo_low_confidence")
         ):
-            result = apply_reverse(self, result, primary)
+            try:
+                result = apply_reverse(self, result, primary)
+            except Exception:
+                self._status = "error"
+                raise
         if include_face_box:
             result["face_box"] = None
             if primary:
@@ -144,20 +168,73 @@ def create_inference_pipeline(
     face_weights: Path | None = None,
     reverse_weights: Path | None = None,
 ) -> GogglesYoloClassifier:
-    """Load the shared release path; explicit candidate weights still use the veto."""
-    from src.inference.goggles_reverse import REVERSE_SHA
+    """Load the manifest-backed release paths; explicit candidates keep the veto."""
+    from src.inference.goggles_reverse import REVERSE_SHA as reverse_sha
 
-    reverse = reverse_weights or project_path(REVERSE_WEIGHTS)
-    if not reverse.is_file() or sha256(reverse) != REVERSE_SHA:
+    root = weights_manifest.project_root()
+    needs_manifest = any(
+        value is None
+        or weights_manifest.is_release_weight_path(value, component, root=root)
+        for value, component in (
+            (face_weights, "face"),
+            (classifier_weights, "classifier"),
+            (reverse_weights, "reverse"),
+        )
+    )
+    manifest: dict[str, object] | None = None
+    manifest_root = root
+    if needs_manifest:
+        manifest_file = weights_manifest.manifest_path()
+        manifest = weights_manifest.load_manifest(manifest_file)
+        manifest_root = manifest_file.resolve().parent.parent
+
+    def resolve(
+        value: Path | None, component: str
+    ) -> tuple[Path, bool]:
+        if value is None:
+            assert manifest is not None
+            entry = weights_manifest.production_entry(manifest, component)
+            return manifest_root / str(entry["path"]), True
+        canonical = weights_manifest.classify_weight_path(value, component, root=root)
+        if canonical is None and manifest is not None:
+            canonical = weights_manifest.classify_weight_path(value, component, root=manifest_root)
+        if canonical is None:
+            return Path(value).resolve(), False
+        path = Path(value)
+        if not path.is_absolute():
+            path = manifest_root / path
+        return path.resolve(), True
+
+    reverse, reverse_release = resolve(reverse_weights, "reverse")
+    if not reverse.is_file() or sha256(reverse) != reverse_sha:
         raise ValueError(f"Missing or invalid reverse eyewear weights: {reverse}")
+    if reverse_release:
+        if manifest is None:
+            raise ValueError(f"Missing or invalid reverse eyewear weights: {reverse}")
+        manifest_reverse = weights_manifest.production_sha256("reverse", manifest=manifest)
+        if sha256(reverse) != manifest_reverse or reverse_sha != manifest_reverse:
+            raise ValueError(f"Missing or invalid reverse eyewear weights: {reverse}")
+
+    face, face_release = resolve(face_weights, "face")
+    classifier, classifier_release = resolve(classifier_weights, "classifier")
     model = GogglesYoloClassifier(
-        face_weights or project_path(FACE_WEIGHTS),
-        classifier_weights or project_path(CLASSIFIER_WEIGHTS),
+        face,
+        classifier,
         requested_device,
         reverse_weights=reverse,
     )
-    if face_weights is None and model.face_digest != FACE_SHA:
-        raise ValueError("Default face weights do not match the release")
-    if classifier_weights is None and model.classifier_digest != CLASSIFIER_SHA:
-        raise ValueError("Default classifier weights do not match the release")
+    if face_release:
+        if (
+            manifest is None
+            or model.face_digest != FACE_SHA
+            or model.face_digest != weights_manifest.production_sha256("face", manifest=manifest)
+        ):
+            raise ValueError("Default face weights do not match the release")
+    if classifier_release:
+        if (
+            manifest is None
+            or model.classifier_digest != CLASSIFIER_SHA
+            or model.classifier_digest != weights_manifest.production_sha256("classifier", manifest=manifest)
+        ):
+            raise ValueError("Default classifier weights do not match the release")
     return model

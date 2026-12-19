@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { IncomingHttpHeaders, request, Server } from "node:http";
 import { AddressInfo, connect as connectSocket } from "node:net";
 import { tmpdir } from "node:os";
@@ -70,10 +70,11 @@ async function startServer(
   application: DemoApplication,
   serverPreview = false,
   video?: VideoBackend,
+  staticRoot = STATIC_ROOT,
 ): Promise<RunningServer> {
   const server = createDemoServer({
     application,
-    staticRoot: STATIC_ROOT,
+    staticRoot,
     serverPreview,
     video,
     log: () => undefined,
@@ -358,6 +359,167 @@ test("serves the seven whitelisted assets with the original headers", async () =
     assert.equal(metadata.server_preview, false);
   } finally {
     await running.close();
+  }
+});
+
+test("GET /api/models exposes optional model metadata fields without local paths", async () => {
+  class ExtendedApplication extends FakeApplication {
+    override metadata(): ModelsMetadata {
+      return {
+        models: [{
+          id: "yolo_two_stage",
+          name: "双阶段 YOLO",
+          run_name: "fixture",
+          note: "fixture",
+          version: "course300-20261216",
+          training_dataset: "course300_20261216",
+          device: "cpu",
+          status: "loaded",
+        }],
+        max_upload_bytes: MAX_UPLOAD_BYTES,
+      };
+    }
+  }
+  const running = await startServer(new ExtendedApplication());
+  try {
+    const response = await requestServer(running.port, "GET", "/api/models");
+    assert.equal(response.status, 200);
+    const metadata = json(response);
+    assert.deepEqual(metadata.models, [{
+      id: "yolo_two_stage",
+      name: "双阶段 YOLO",
+      run_name: "fixture",
+      note: "fixture",
+      version: "course300-20261216",
+      training_dataset: "course300_20261216",
+      device: "cpu",
+      status: "loaded",
+    }]);
+    assert.equal(metadata.max_upload_bytes, MAX_UPLOAD_BYTES);
+    assert.equal(metadata.server_preview, false);
+    assert.equal(metadata.video, null);
+    assert.equal(JSON.stringify(metadata).includes(STATIC_ROOT), false);
+  } finally {
+    await running.close();
+  }
+});
+
+test("GET /api/models prefers queryMetadata and refreshes dynamic values", async () => {
+  let metadataCalls = 0;
+  let queryCalls = 0;
+  class DynamicApplication extends FakeApplication {
+    override metadata(): ModelsMetadata {
+      metadataCalls += 1;
+      return {
+        models: [{
+          id: "yolo_two_stage",
+          name: "双阶段 YOLO",
+          run_name: "fixture",
+          note: "cached",
+          version: "old",
+          training_dataset: "old",
+          device: "cpu",
+          status: "standby",
+        }],
+        max_upload_bytes: MAX_UPLOAD_BYTES,
+      };
+    }
+
+    async queryMetadata(): Promise<ModelsMetadata> {
+      queryCalls += 1;
+      return {
+        models: [{
+          id: "yolo_two_stage",
+          name: "双阶段 YOLO",
+          run_name: "fixture",
+          note: `query-${queryCalls}`,
+          version: `v${queryCalls}`,
+          training_dataset: "course300_20261216",
+          device: queryCalls === 1 ? "cpu" : "cuda:0",
+          status: queryCalls === 1 ? "standby" : "loaded",
+        }],
+        max_upload_bytes: MAX_UPLOAD_BYTES + queryCalls,
+      };
+    }
+  }
+  const running = await startServer(new DynamicApplication(), true);
+  try {
+    const first = json(await requestServer(running.port, "GET", "/api/models"));
+    const firstModel = (first.models as Array<Record<string, unknown>>)[0];
+    assert.equal(firstModel.note, "query-1");
+    assert.equal(firstModel.version, "v1");
+    assert.equal(firstModel.training_dataset, "course300_20261216");
+    assert.equal(firstModel.device, "cpu");
+    assert.equal(firstModel.status, "standby");
+    assert.equal(first.max_upload_bytes, MAX_UPLOAD_BYTES + 1);
+    assert.equal(first.server_preview, true);
+    assert.equal(first.video, null);
+    assert.equal(metadataCalls, 0);
+    assert.equal(queryCalls, 1);
+
+    const second = json(await requestServer(running.port, "GET", "/api/models"));
+    const secondModel = (second.models as Array<Record<string, unknown>>)[0];
+    assert.equal(secondModel.note, "query-2");
+    assert.equal(secondModel.version, "v2");
+    assert.equal(secondModel.device, "cuda:0");
+    assert.equal(secondModel.status, "loaded");
+    assert.equal(second.max_upload_bytes, MAX_UPLOAD_BYTES + 2);
+    assert.equal(metadataCalls, 0);
+    assert.equal(queryCalls, 2);
+
+    const upload = await requestServer(running.port, "POST", "/api/predict", Buffer.from("ok"));
+    assert.equal(upload.status, 200);
+    assert.equal(metadataCalls, 1);
+    assert.equal(queryCalls, 2);
+  } finally {
+    await running.close();
+  }
+});
+
+test("GET /api/models returns 500 when metadata lookup fails", async () => {
+  class FailingQueryApplication extends FakeApplication {
+    async queryMetadata(): Promise<ModelsMetadata> {
+      throw new ApplicationError(503, "元数据暂不可用。");
+    }
+  }
+  class FailingLegacyApplication extends FakeApplication {
+    override metadata(): ModelsMetadata {
+      throw new Error("legacy metadata unavailable");
+    }
+  }
+  for (const [application, expected] of [
+    [new FailingQueryApplication(), "元数据暂不可用。"],
+    [new FailingLegacyApplication(), "legacy metadata unavailable"],
+  ] as const) {
+    const running = await startServer(application);
+    try {
+      const response = await requestServer(running.port, "GET", "/api/models");
+      assert.equal(response.status, 500);
+      assert.deepEqual(json(response), { error: expected });
+    } finally {
+      await running.close();
+    }
+  }
+});
+
+test("serves the whitelisted model-status.js static asset", async () => {
+  const staticRoot = mkdtempSync(join(tmpdir(), "goggles-static-"));
+  const content = "globalThis.GogglesModelStatus = {};\n";
+  writeFileSync(join(staticRoot, "model-status.js"), content, "utf8");
+  const running = await startServer(new FakeApplication(), false, undefined, staticRoot);
+  try {
+    const response = await requestServer(running.port, "GET", "/model-status.js");
+    assert.equal(response.status, 200);
+    assert.equal(response.headers["content-type"], "text/javascript; charset=utf-8");
+    assert.equal(response.body.toString("utf8"), content);
+    assert.equal(response.headers["cache-control"], "no-store");
+    assert.equal(response.headers["x-content-type-options"], "nosniff");
+    assert.equal(response.headers["x-frame-options"], "DENY");
+    assert.match(String(response.headers["content-security-policy"]), /frame-ancestors 'none'/);
+    assert.equal((await requestServer(running.port, "GET", "/model-status.json")).status, 404);
+  } finally {
+    await running.close();
+    rmSync(staticRoot, { recursive: true, force: true });
   }
 });
 

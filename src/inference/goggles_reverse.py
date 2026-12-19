@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, cast
 
 from src.common import local_caches, sha256
+from src.inference import weights_manifest
 from src.inference.goggles_geometry import PATCH_SIZE, expanded_crop, square_pad_resize
 from src.inference.yolo_labels import NOT_WEARING, WEARING, class_names
 
@@ -15,7 +16,7 @@ if TYPE_CHECKING:
     from src.inference.goggles_types import Capture, ClassifierOutput, Decision
     from src.inference.goggles_yolo import GogglesYoloClassifier
 
-REVERSE_SHA = "18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626"
+REVERSE_SHA = weights_manifest.REVERSE_SHA
 
 
 def load_reverse(owner: GogglesYoloClassifier) -> tuple[YOLO, int]:
@@ -23,8 +24,17 @@ def load_reverse(owner: GogglesYoloClassifier) -> tuple[YOLO, int]:
         from ultralytics import YOLO
 
         weight = owner.reverse_weights
-        if sha256(weight) != REVERSE_SHA:
+        digest = sha256(weight)
+        if digest != REVERSE_SHA:
             raise RuntimeError("Unexpected reverse eyewear weights")
+        if REVERSE_SHA == weights_manifest.REVERSE_SHA:
+            # Production constant (not a unit-test patch): also enforce manifest agreement.
+            try:
+                manifest_sha = weights_manifest.production_sha256("reverse")
+            except ValueError as error:
+                raise RuntimeError(f"Reverse eyewear weights manifest validation failed: {error}") from error
+            if manifest_sha != digest:
+                raise RuntimeError("Reverse eyewear weights do not match the weights manifest")
         local_caches()
         model = YOLO(str(weight), task="classify")
         indices = [i for i, name in class_names(model.names).items() if name == "other_eyewear"]

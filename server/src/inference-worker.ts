@@ -39,6 +39,11 @@ interface PendingRequest {
   cleanup: () => void;
 }
 
+interface MetadataPendingRequest {
+  resolve: (value: ModelsMetadata) => void;
+  reject: (error: Error) => void;
+}
+
 interface ProbePendingRequest {
   resolve: (value: VideoProbeInfo) => void;
   reject: (error: Error) => void;
@@ -59,6 +64,7 @@ export class InferenceWorker implements DemoApplication, VideoBackend {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly decoder = new FrameDecoder();
   private readonly pending = new Map<string, PendingRequest>();
+  private readonly metadataPending = new Map<string, MetadataPendingRequest>();
   private readonly probePending = new Map<string, ProbePendingRequest>();
   private readonly videoPending = new Map<string, VideoPendingRequest>();
   private readonly exitPromise: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
@@ -127,6 +133,36 @@ export class InferenceWorker implements DemoApplication, VideoBackend {
       throw new ApplicationError(500, "识别服务尚未就绪。");
     }
     return this.metadataValue;
+  }
+
+  queryMetadata(): Promise<ModelsMetadata> {
+    if (this.closed || !this.metadataValue) {
+      return Promise.reject(new ApplicationError(500, "识别服务已停止，请重新启动。"));
+    }
+    const id = randomUUID();
+    return new Promise<ModelsMetadata>((resolve, reject) => {
+      this.metadataPending.set(id, { resolve, reject });
+      try {
+        this.child.stdin.write(encodeJsonFrame({ op: "metadata", id }), (error) => {
+          if (!error) {
+            return;
+          }
+          const entry = this.metadataPending.get(id);
+          if (entry) {
+            this.metadataPending.delete(id);
+            entry.reject(new ApplicationError(500, "无法向识别进程发送请求。"));
+          }
+          this.failAll(new ApplicationError(500, "识别进程连接已中断。"));
+          this.killChild();
+        });
+      } catch (error) {
+        this.metadataPending.delete(id);
+        reject(new ApplicationError(
+          500,
+          `无法向识别进程发送请求：${(error as Error).message}`,
+        ));
+      }
+    });
   }
 
   predict(modelId: string, content: Buffer, signal?: AbortSignal): Promise<PredictionResult> {
@@ -411,6 +447,22 @@ export class InferenceWorker implements DemoApplication, VideoBackend {
       this.resolveReady(message.metadata);
       return;
     }
+    if (message.type === "metadata_result") {
+      if (typeof message.id !== "string" || message.status !== 200
+          || !isModelsMetadata(message.metadata)) {
+        this.fatal(new ApplicationError(500, "识别进程返回了无效的模型信息。"));
+        return;
+      }
+      const metadata = message.metadata;
+      this.metadataValue = metadata;
+      const entry = this.metadataPending.get(message.id);
+      if (!entry) {
+        return;
+      }
+      this.metadataPending.delete(message.id);
+      entry.resolve(metadata);
+      return;
+    }
     if (message.type === "result") {
       if (typeof message.id !== "string" || message.status !== 200
           || !isPredictionResult(message.body)) {
@@ -497,6 +549,12 @@ export class InferenceWorker implements DemoApplication, VideoBackend {
         probeEntry.reject(error);
         return;
       }
+      const metadataEntry = this.metadataPending.get(message.id);
+      if (metadataEntry) {
+        this.metadataPending.delete(message.id);
+        metadataEntry.reject(error);
+        return;
+      }
       if (this.videoPending.has(message.id)) {
         this.settleVideo(message.id, (entry) => entry.handlers.onError(error));
         return;
@@ -562,6 +620,10 @@ export class InferenceWorker implements DemoApplication, VideoBackend {
     for (const [id, entry] of this.pending) {
       this.pending.delete(id);
       entry.cleanup();
+      entry.reject(error);
+    }
+    for (const [id, entry] of this.metadataPending) {
+      this.metadataPending.delete(id);
       entry.reject(error);
     }
     for (const [id, entry] of this.probePending) {

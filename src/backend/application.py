@@ -3,6 +3,33 @@ from src.inference.goggles_yolo import GogglesYoloClassifier
 from src.inference.image_io import MAX_UPLOAD_BYTES
 
 MODEL_ID = "yolo_two_stage"
+UNKNOWN_RUNTIME_VALUE = "unknown"
+_RUNTIME_FIELDS = (
+    ("version", "model_version"),
+    ("training_dataset", "training_dataset"),
+    ("device", "device"),
+    ("status", "status"),
+)
+
+
+def _runtime_metadata(yolo: object) -> dict:
+    fallback = {field: UNKNOWN_RUNTIME_VALUE for field, _ in _RUNTIME_FIELDS}
+    try:
+        runtime_info = getattr(yolo, "runtime_info", None)
+        if not callable(runtime_info):
+            return fallback
+        info = runtime_info()
+    except Exception:
+        return fallback
+    if not isinstance(info, dict):
+        return fallback
+    values = {}
+    for field, source in _RUNTIME_FIELDS:
+        value = info.get(source)
+        if not isinstance(value, str) or not value.strip():
+            return fallback
+        values[field] = value
+    return values
 
 
 class DemoApplication:
@@ -15,6 +42,7 @@ class DemoApplication:
             "name": "双阶段 YOLO",
             "run_name": "YOLOv8n-face + YOLO11n-cls",
             "note": "使用眼部清晰的单人原图。没有唯一人脸或分类分数不足时，返回无法判断。",
+            **_runtime_metadata(self.yolo),
         }
         return {"models": [model], "max_upload_bytes": MAX_UPLOAD_BYTES}
 

@@ -26,7 +26,7 @@ npm start -- --device cpu --open-browser
 
 默认参数：
 
-- 使用项目 `weights/` 下的 `yolov8n-face.onnx`、`goggles-yolo11n-cls-reverse-v1.pt` 和 `goggles-reverse-type.pt`。
+- 按 `weights/manifest.json` 校验并加载项目 `weights/` 下的现役三份标准权重：`weights/face.onnx`、`weights/goggles.pt` 和 `weights/reverse.pt`（SHA-256 与版本见 [weights/README.md](../weights/README.md)）。旧文件名作为兼容别名保留；回滚主分类权重仍保留为 `weights/goggles-yolo11n-cls-reverse-v1.pt`（回滚名，非现役生产权重）。
 - 普通模式默认 GPU 0，加 `--server-preview` 时默认 CPU。
 - 默认端口 `8765`；`--port 0` 自动分配。服务只监听 `127.0.0.1`。
 - `--device`、`--python` 可覆盖默认值。
@@ -42,12 +42,12 @@ npm start -- --server-preview --port 0
 npm start -- --python .venv/Scripts/python.exe
 ```
 
-Python 环境缺失或模型路径不存在时，服务在启动阶段报错退出，不会自行下载或改写模型。
+Python 环境缺失、权重缺失或与 `weights/manifest.json` 校验不一致时，服务会报错，不会自行下载或改写模型。
 
 ## 行为约定
 
-- 静态资源仍只映射原有六个路径：`/`、`/favicon.svg`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`；文件来自 `web/dist`。
-- `GET /api/models` 返回模型清单、8 MiB 上限和 `server_preview`。
+- 静态资源映射 `web/dist` 下十个路径：`/`（`index.html`）、`/favicon.svg`、`/theme.js`、`/model-status.js`、`/wenkai-ui.woff2`、`/video-logic.js`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`；未登记路径返回 404。
+- `GET /api/models` 返回模型清单、8 MiB 上限、`server_preview` 与视频能力 `video`。每次请求优先通过 worker 的 `metadata` op 取最新运行时元数据并刷新缓存，无此能力时回退握手元数据。`models[0]` 在既有 `id`、`name`、`run_name`、`note` 外新增字符串字段 `version`、`training_dataset`、`device` 和 `status`（来自 `weights/manifest.json` 与实际加载状态，不包含本机路径）：生产版本为 `course300-20261216`、训练集为 `course300_20261216`，未登记自定义权重为 `unregistered`；`device` 为分类器实际运行设备（`cpu` 或 `cuda:N`，人脸定位与反向排除仍为 CPU）；`status` 为 `standby`（权重已校验、模型待懒加载）、`loaded`（加载成功）或 `error`（加载失败）。
 - `POST /api/predict` 接受原始图片字节，`X-Model-Id` 缺省为 `yolo_two_stage`，其他模型 ID 返回 422；上传只在内存中传输，不写入训练数据或临时图片。
 - Host 必须是 `127.0.0.1:<端口>` 或 `localhost:<端口>`；跨源 Origin、未知路径、超限/空正文、分块传输、损坏图片和未知模型沿用原状态码与中文错误。
 - 每个服务进程同时接收最多 11 个请求（含上传中），按图片接收完成顺序逐张推理，最多 10 张等待。队列已满或等待超过 30 秒返回 HTTP 503。等待期间断开连接即移出队列。
@@ -59,10 +59,12 @@ Python 环境缺失或模型路径不存在时，服务在启动阶段报错退�
 Node 以固定参数启动 `python -X utf8 -u -m src.backend.inference_worker`，使用 stdin/stdout 二进制帧：
 
 1. 4 字节大端 header 长度；
-2. UTF-8 JSON header `{op, id, model, meta_len, image_len}`；
+2. UTF-8 JSON header `{op, id, model, meta_len, image_len}`（图片预测请求）；
 3. `meta_len` 字节元数据和 `image_len` 字节原始图片。
 
-响应同样是长度前缀帧：`ready` 携带模型元数据，`result` 携带请求 ID 与预测正文，`error` 携带请求 ID、状态码和消息。worker 只向 stderr 写日志，Node 转发到服务日志。启动握手成功且 HTTP 监听完成后才打印就绪行。
+既有操作保留 `predict`（图片预测）、`video_probe`、`video` 和 `video_cancel`（视频探测/分析/取消）。新增可选元数据操作仅发送一个 JSON 帧头 `{op:"metadata", id}`（无后续正文），成功响应为 `{"type":"metadata_result","id":...,"status":200,"metadata": application.metadata()}`；失败沿用 `error` 帧（含 `id`、`status` 和中文错误）。
+
+响应同样是长度前缀帧：`ready` 携带模型元数据，`result` 携带请求 ID 与预测正文，`metadata_result` 携带请求 ID、状态码与最新元数据，`video_probe_result`、`video_progress`、`video_result`、`video_cancelled` 对应视频流程，`error` 携带请求 ID、状态码和消息。worker 只向 stderr 写日志，Node 转发到服务日志。启动握手成功且 HTTP 监听完成后才打印就绪行。
 
 关闭时先拒绝待处理请求并停止接收连接，再关闭管道、按进程树终止自己启动的 Python（Windows 使用 `taskkill /T`，因为项目 `.venv` 的 `python.exe` 会再启动实际解释器），最后释放端口。worker 意外退出会使待处理请求失败并停止 Node 服务，需要用户重新启动；本阶段不自动重启。
 
@@ -74,7 +76,7 @@ cd .. && .venv/Scripts/python.exe -m unittest tests.test_inference_worker -v
 .venv/Scripts/python.exe tests/run_regression.py
 ```
 
-Node 测试覆盖六个静态路径与响应头、Host/Origin、上传限制与错误、模型选择、排队顺序、结果归属、满队拒绝和取消、上传和推理期间的连接中断、服务关闭、worker 请求关联和错误。Python 测试覆盖帧边界、损坏帧、截断正文、错误状态与连续请求。
+Node 测试覆盖十个静态路径（含 `/model-status.js`）与响应头、Host/Origin、上传限制与错误、模型选择、元数据字段与刷新、排队顺序、结果归属、满队拒绝和取消、上传和推理期间的连接中断、服务关闭、worker 请求关联、`metadata` op 和错误。Python 测试覆盖帧边界、损坏帧、截断正文、错误状态、`metadata` op 与连续请求。
 
 常驻服务的实机验证与回退步骤见[部署说明](../deploy/README.md)。
 

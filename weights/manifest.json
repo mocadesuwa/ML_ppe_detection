@@ -1,0 +1,203 @@
+{
+  "schema_version": 1,
+  "release": {
+    "id": "course300-20261216",
+    "label": "course300-20261216",
+    "status": "production",
+    "published": "2026-12-16",
+    "model_name": "双阶段 YOLO",
+    "architecture": "YOLOv8n-face + YOLO11n-cls",
+    "training_dataset": {
+      "id": "course300_20261216",
+      "label": "course300_20261216",
+      "notes": "冻结 course300 数据 300 张（佩戴 150 / 未佩戴 150），按人物分组划分 train 210（佩戴 105 / 未佩戴 105）、val 45（佩戴 22 / 未佩戴 23）、test 45（佩戴 23 / 未佩戴 22），共 272 组且无跨区交集。分类器训练使用 train 派生眼周裁片（200 张训练裁片、43 张验证裁片），val 用于开发验证与选模，封存 test 仅用于最终评估。"
+    },
+    "notes": "2026-12-16 生产发布 course300-20261216：人脸定位 yolov8n-face、佩戴分类 YOLO11n-cls（主权重取自 results/debug_007/formal/weights/best.pt，SHA-256 与生产分类权重一致）、普通眼镜反向排除 goggles-reverse-type。旧文件名原位保留并作为兼容别名；2026-12-09 回滚分类权重保留不替换；不自动替换或回滚权重。"
+  },
+  "weights": [
+    {
+      "role": "production",
+      "component": "face_detection",
+      "id": "face",
+      "path": "weights/face.onnx",
+      "legacy_paths": [
+        "weights/yolov8n-face.onnx"
+      ],
+      "sha256": "fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046",
+      "bytes": 12139175,
+      "format": "onnx",
+      "release": "course300-20261216",
+      "version": "course300-20261216",
+      "training_dataset": "course300_20261216"
+    },
+    {
+      "role": "production",
+      "component": "classifier",
+      "id": "goggles",
+      "path": "weights/goggles.pt",
+      "legacy_paths": [
+        "weights/goggles-yolo11n-cls-course300.pt"
+      ],
+      "sha256": "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3",
+      "bytes": 3189378,
+      "format": "pt",
+      "release": "course300-20261216",
+      "version": "course300-20261216",
+      "training_dataset": "course300_20261216"
+    },
+    {
+      "role": "production",
+      "component": "reverse_exclusion",
+      "id": "reverse",
+      "path": "weights/reverse.pt",
+      "legacy_paths": [
+        "weights/goggles-reverse-type.pt"
+      ],
+      "sha256": "18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626",
+      "bytes": 3202337,
+      "format": "pt",
+      "release": "course300-20261216",
+      "version": "course300-20261216",
+      "training_dataset": "course300_20261216"
+    }
+  ],
+  "rollback": {
+    "role": "rollback",
+    "component": "classifier",
+    "id": "goggles-reverse-v1",
+    "path": "weights/goggles-yolo11n-cls-reverse-v1.pt",
+    "legacy_paths": [],
+    "sha256": "2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645",
+    "bytes": 3199713,
+    "format": "pt",
+    "release": "f067beb27e23-reverse-v1",
+    "version": "f067beb27e23-reverse-v1",
+    "training_dataset": "unknown",
+    "notes": "2026-12-09 生产发布记录中的佩戴分类权重（本机文件名 goggles-yolo11n-cls-reverse-v1.pt），作为 course300-20261216 的回滚目标分类权重原位保留；不自动触发回滚。发布记录未明确写出训练数据集，training_dataset 按未核实记为 unknown（未猜测）。"
+  },
+  "candidates": [
+    {
+      "role": "candidate",
+      "component": "classifier",
+      "id": "course1000-e06-seed123",
+      "path": "results/course1000_e06_seed123/formal/weights/best.pt",
+      "legacy_paths": [],
+      "sha256": "d863fb2574ab3ebdc289196de4d6259e243afe058b1c02d7ac53b653ef593bff",
+      "bytes": 3189378,
+      "format": "pt",
+      "eligible_default": false,
+      "status": "not_released",
+      "training_dataset": "course1000_v1_20261219",
+      "source": "results/course1000_e06_seed123/best_candidate.json; docs/reports/round4-delivery.md",
+      "notes": "M4/E06 seed123 最终候选（val 136/150=90.67%，封存 test 117/150=78.00% 未达发布目标），仅保留在 results/，未复制进 weights/，不替换生产或回滚权重。"
+    },
+    {
+      "role": "candidate",
+      "component": "classifier",
+      "id": "course1000-r5-e07-augment-v1-s42",
+      "path": "results/course1000_r5_e07_augment_v1_s42/formal/weights/best.pt",
+      "legacy_paths": [],
+      "sha256": "a2310ceff667bdcb671c803c03282d144b503e3bec576fdc5b55d7b425e0f543",
+      "bytes": 3189378,
+      "format": "pt",
+      "eligible_default": false,
+      "status": "rejected_negative_result",
+      "training_dataset": "course1000_v1_20261219",
+      "source": "results/course1000_r5_e07_augment_v1_s42/run.json; docs/plans/goggles_round5.md; docs/plans/dataset_physical_restructure.md",
+      "notes": "R5 E07 seed42 增强筛选负结果（val 133/150=88.67%），按 FAIL_STOP_NO_SEED_EXPANSION 停止并只读保留；未扩种子、未消费封存 test 选模、未复制进 weights/、未替换生产或回滚权重。"
+    },
+    {
+      "role": "candidate",
+      "kind": "ensemble",
+      "component": "classifier",
+      "id": "round6-s2-ens3-binary60",
+      "eligible_default": false,
+      "status": "not_released_nonreal_holdout_target_not_met",
+      "members": [
+        {
+          "path": "results/course1000_e06_seed123/formal/weights/best.pt",
+          "sha256": "d863fb2574ab3ebdc289196de4d6259e243afe058b1c02d7ac53b653ef593bff",
+          "role": "member"
+        },
+        {
+          "path": "results/course1000_r5_e07_augment_v1_s42/formal/weights/best.pt",
+          "sha256": "a2310ceff667bdcb671c803c03282d144b503e3bec576fdc5b55d7b425e0f543",
+          "role": "member"
+        },
+        {
+          "path": "weights/goggles-yolo11n-cls-course300.pt",
+          "sha256": "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3",
+          "role": "member"
+        }
+      ],
+      "aggregation": {
+        "method": "mean_probabilities",
+        "labels": ["not_wearing", "wearing"]
+      },
+      "thresholds": {
+        "decision": "binary",
+        "wearing": 0.60,
+        "else": "not_wearing",
+        "classifier_low_confidence_unknown": "none"
+      },
+      "reverse": {
+        "enabled": true,
+        "policy": "existing_veto"
+      },
+      "notes": "R6 S2 三模型分类概率平均候选（val 150 端到端 142/150=94.67%，佩戴 P=55/57=96.49%、R=55/61=90.16%、未佩戴 FP=2/89=2.25%、覆盖 150/150，binary 佩戴阈值 0.60 + reverse existing_veto；validity gates 保持，无分类低置信 unknown）。val 选型，历史 test 访问已记录不作为新盲测；非真人拒识 holdout 23/32=71.88%、总 70/80=87.50% 未达 ≥95% 门槛，未发布。默认入口不加载、不复制候选、不替换 production 或回滚权重，仅作只读证据登记。"
+    }
+  ],
+  "initialization": [
+    {
+      "role": "initialization",
+      "component": "classifier",
+      "id": "yolo11n-cls-20261208",
+      "path": "results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt",
+      "sha256": "c62d41bf9625777760018bf914d2e6cd472420ccd01706d97a61cb6c82502bd7",
+      "bytes": 5790624,
+      "format": "pt",
+      "eligible_default": false,
+      "purpose": "分类器训练初始权重（非推理发布权重）",
+      "notes": "configs/goggles_yolo.yaml、configs/experiments/course1000/ 下 E01–E07 实验配置与 scripts/course1000_experiments.py 引用的训练 initial_weights；仅用于训练初始化，不参与推理默认。"
+    },
+    {
+      "role": "initialization",
+      "component": "auxiliary_base",
+      "id": "yolo11n",
+      "path": "weights/yolo11n.pt",
+      "sha256": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+      "bytes": 5613764,
+      "format": "pt",
+      "eligible_default": false,
+      "purpose": "非发布基础权重（历史实验辅助，不参与现役推理/训练默认）",
+      "notes": "Round4 M3 真人有效性负实验曾复制作辅助人物特征（已否决回退）；现役 configs/scripts/src 无引用；原位保留不删除。"
+    },
+    {
+      "role": "initialization",
+      "component": "unused_base",
+      "id": "yolo26n",
+      "path": "weights/yolo26n.pt",
+      "sha256": "9b09cc8bf347f0fc8a5f7657480587f25db09b34bf33b0652110fb03a8ad4fef",
+      "bytes": 5544453,
+      "format": "pt",
+      "eligible_default": false,
+      "purpose": "非生产基础权重（仓库内无引用，用途未核实）",
+      "notes": "当前 configs/scripts/src/tests 未发现引用；发布记录与进度报告标注为非当前发布推理权重；原位保留不删除。"
+    }
+  ],
+  "compatibility": {
+    "legacy_names_preserved": true,
+    "legacy_standard_byte_identical": true,
+    "frozen_experiments_unchanged": true,
+    "candidate_auto_upgrade": false,
+    "rollback_path": "weights/goggles-yolo11n-cls-reverse-v1.pt",
+    "rollback_version": "f067beb27e23-reverse-v1",
+    "notes": [
+      "旧权重文件（weights/yolov8n-face.onnx、weights/goggles-yolo11n-cls-course300.pt、weights/goggles-reverse-type.pt、weights/goggles-yolo11n-cls-reverse-v1.pt、weights/yolo11n.pt、weights/yolo26n.pt）原位保留，不删除、不移动、不覆盖；标准名 weights/face.onnx、weights/goggles.pt、weights/reverse.pt 为同字节常规文件副本，旧名继续作为兼容别名。",
+      "results/ 下冻结实验、候选、初始化权重及其原始路径和证据不改不迁移；results/debug_007/formal/weights/best.pt 为生产分类权重来源，保留原位。",
+      "候选权重只在 results/ 登记，eligible_default=false，不复制进 weights/、不自动升级为默认或生产权重；发布需独立授权流程。",
+      "回滚分类权重为 weights/goggles-yolo11n-cls-reverse-v1.pt（version f067beb27e23-reverse-v1，SHA-256 2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645），回滚需显式授权，不自动触发。",
+      "manifest 内所有路径均相对仓库根目录，不含盘符、绝对路径或本机用户名。"
+    ]
+  }
+}

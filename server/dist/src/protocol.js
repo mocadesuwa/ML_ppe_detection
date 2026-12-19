@@ -199,6 +199,9 @@ function encodeJsonFrame(value) {
     prefix.writeUInt32BE(content.length, 0);
     return Buffer.concat([prefix, content]);
 }
+function isOptionalNonEmptyMetadataString(value) {
+    return value === undefined || (typeof value === "string" && value.length > 0);
+}
 function isModelsMetadata(value) {
     if (!value || typeof value !== "object") {
         return false;
@@ -209,7 +212,11 @@ function isModelsMetadata(value) {
             && typeof model.id === "string"
             && typeof model.name === "string"
             && typeof model.run_name === "string"
-            && typeof model.note === "string")
+            && typeof model.note === "string"
+            && isOptionalNonEmptyMetadataString(model.version)
+            && isOptionalNonEmptyMetadataString(model.training_dataset)
+            && isOptionalNonEmptyMetadataString(model.device)
+            && isOptionalNonEmptyMetadataString(model.status))
         && Number.isSafeInteger(candidate.max_upload_bytes)
         && candidate.max_upload_bytes > 0;
 }

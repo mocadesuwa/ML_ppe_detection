@@ -7,10 +7,12 @@ import test from "node:test";
 import { ApplicationError } from "../src/application";
 import { InferenceWorker } from "../src/inference-worker";
 import {
+  isModelsMetadata,
   isPredictionResult,
   isVideoAnalysisResult,
   isVideoProbeInfo,
   isVideoProgressEvent,
+  ModelsMetadata,
   VideoAnalysisResult,
   VideoProgressEvent,
 } from "../src/protocol";
@@ -496,4 +498,216 @@ test("validates video protocol payloads", () => {
   assert.equal(isVideoAnalysisResult({ ...result, overall: { status: "unknown" } }), false);
   assert.equal(isVideoAnalysisResult({ ...result, segments: [{ start_ms: 0, end_ms: 1.5, status: "wearing" }] }), false);
   assert.equal(isVideoAnalysisResult({ ...result, resources: { processing_elapsed_ms: -1, peak_memory_mb: null, sampled_frames: 0 } }), false);
+});
+
+function fakeMetadataWorker(
+  mode: "ok" | "error_once" | "invalid_metadata" | "bad_status" | "hang" | "crash",
+): string {
+  return String.raw`
+function frame(value) {
+  const content = Buffer.from(JSON.stringify(value), "utf8");
+  const prefix = Buffer.alloc(4);
+  prefix.writeUInt32BE(content.length, 0);
+  return Buffer.concat([prefix, content]);
+}
+function send(value) { process.stdout.write(frame(value)); }
+const MODE = ${JSON.stringify(mode)};
+let metadataRequests = 0;
+send({
+  type: "ready",
+  metadata: {
+    models: [{
+      id: "yolo_two_stage", name: "fixture", run_name: "fixture", note: "fixture",
+      version: "course300-20261216", training_dataset: "course300_20261216",
+      device: "cpu", status: "standby"
+    }],
+    max_upload_bytes: 8388608
+  }
+});
+console.error("fake metadata worker ready");
+function metadataResult(count) {
+  return {
+    models: [{
+      id: "yolo_two_stage", name: "fixture", run_name: "fixture",
+      note: "metadata-" + count,
+      version: "v" + count,
+      training_dataset: "course300_20261216",
+      device: "cpu",
+      status: "loaded"
+    }],
+    max_upload_bytes: 8388608 + count
+  };
+}
+let pending = Buffer.alloc(0);
+process.stdin.on("data", (chunk) => {
+  pending = Buffer.concat([pending, chunk]);
+  for (;;) {
+    if (pending.length < 4) return;
+    const length = pending.readUInt32BE(0);
+    if (pending.length < 4 + length) return;
+    const header = JSON.parse(pending.subarray(4, 4 + length).toString("utf8"));
+    pending = pending.subarray(4 + length);
+    if (header.op !== "metadata" || typeof header.id !== "string"
+        || header.id.length === 0 || Object.keys(header).length !== 2) {
+      send({
+        type: "error",
+        id: typeof header.id === "string" ? header.id : "bad",
+        status: 400,
+        error: "bad metadata request"
+      });
+      continue;
+    }
+    metadataRequests += 1;
+    console.error("metadata request " + metadataRequests + " " + header.id);
+    if (MODE === "hang") { continue; }
+    if (MODE === "crash") { process.exit(9); }
+    if (MODE === "error_once" && metadataRequests === 1) {
+      send({
+        type: "error", id: header.id, status: 503,
+        error: "metadata unavailable", code: "metadata_unavailable"
+      });
+      continue;
+    }
+    if (MODE === "invalid_metadata") {
+      send({
+        type: "metadata_result", id: header.id, status: 200,
+        metadata: {
+          models: [{
+            id: "yolo_two_stage", name: "fixture", run_name: "fixture",
+            note: "fixture", status: ""
+          }],
+          max_upload_bytes: 8388608
+        }
+      });
+      continue;
+    }
+    if (MODE === "bad_status") {
+      send({
+        type: "metadata_result", id: header.id, status: 500,
+        metadata: metadataResult(metadataRequests)
+      });
+      continue;
+    }
+    send({
+      type: "metadata_result", id: header.id, status: 200,
+      metadata: metadataResult(metadataRequests)
+    });
+  }
+});
+process.stdin.on("end", () => process.exit(0));
+`;
+}
+
+test("validates optional model metadata fields while keeping legacy fixtures valid", () => {
+  const legacy: ModelsMetadata = {
+    models: [{ id: "yolo_two_stage", name: "fixture", run_name: "fixture", note: "fixture" }],
+    max_upload_bytes: 8 * 1024 * 1024,
+  };
+  assert.equal(isModelsMetadata(legacy), true);
+  const extended: ModelsMetadata = {
+    models: [{
+      ...legacy.models[0],
+      version: "course300-20261216",
+      training_dataset: "course300_20261216",
+      device: "cpu",
+      status: "loaded",
+    }],
+    max_upload_bytes: legacy.max_upload_bytes,
+  };
+  assert.equal(isModelsMetadata(extended), true);
+  for (const key of ["version", "training_dataset", "device", "status"] as const) {
+    for (const bad of ["", 7, null, false, {}]) {
+      assert.equal(
+        isModelsMetadata({ ...extended, models: [{ ...extended.models[0], [key]: bad }] }),
+        false,
+        `${key}: ${String(bad)}`,
+      );
+    }
+  }
+  assert.equal(isModelsMetadata({ ...legacy, max_upload_bytes: 0 }), false);
+  assert.equal(isModelsMetadata({ ...legacy, models: [null] }), false);
+});
+
+test("queries worker metadata, refreshes cached values and keeps request framing", async () => {
+  const { worker, logs, directory } = createWorker({ script: fakeMetadataWorker("ok") });
+  try {
+    const ready = await worker.ready();
+    assert.equal(ready.models[0].version, "course300-20261216");
+    assert.equal(worker.metadata().models[0].status, "standby");
+    const first = await worker.queryMetadata();
+    assert.equal(first.models[0].note, "metadata-1");
+    assert.equal(first.models[0].version, "v1");
+    assert.equal(first.max_upload_bytes, 8 * 1024 * 1024 + 1);
+    assert.equal(worker.metadata().models[0].note, "metadata-1");
+    assert.equal(worker.metadata().models[0].version, "v1");
+    const second = await worker.queryMetadata();
+    assert.equal(second.models[0].note, "metadata-2");
+    assert.equal(second.models[0].version, "v2");
+    assert.equal(worker.metadata().models[0].note, "metadata-2");
+    assert.ok(logs.some((line) => /metadata request 1 [0-9a-f-]{36}$/.test(line)));
+    assert.ok(logs.some((line) => /metadata request 2 [0-9a-f-]{36}$/.test(line)));
+  } finally {
+    await worker.close();
+    remove(directory);
+  }
+});
+
+test("rejects metadata queries with worker error frames and survives", async () => {
+  const { worker, directory } = createWorker({ script: fakeMetadataWorker("error_once") });
+  try {
+    await worker.ready();
+    await assert.rejects(
+      worker.queryMetadata(),
+      (error: Error) => error instanceof ApplicationError && error.status === 503
+        && error.code === "metadata_unavailable" && error.message === "metadata unavailable",
+    );
+    const next = await worker.queryMetadata();
+    assert.equal(next.models[0].note, "metadata-2");
+    assert.equal(worker.metadata().models[0].note, "metadata-2");
+  } finally {
+    await worker.close();
+    remove(directory);
+  }
+});
+
+test("rejects malformed metadata_result frames as fatal worker errors", async () => {
+  for (const mode of ["invalid_metadata", "bad_status"] as const) {
+    const { worker, directory } = createWorker({ script: fakeMetadataWorker(mode) });
+    try {
+      await worker.ready();
+      await assert.rejects(worker.queryMetadata(), /无效的模型信息/);
+      await assert.rejects(worker.queryMetadata(), /识别服务已停止|识别服务已退出/);
+    } finally {
+      await worker.close();
+      remove(directory);
+    }
+  }
+});
+
+test("rejects pending metadata queries on close and unexpected exit", async () => {
+  {
+    const { worker, directory } = createWorker({ script: fakeMetadataWorker("hang") });
+    try {
+      await worker.ready();
+      const pendingRejection = assert.rejects(worker.queryMetadata(), /识别服务已停止/);
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 20));
+      await worker.close();
+      await pendingRejection;
+      await assert.rejects(worker.queryMetadata(), /识别服务已停止/);
+    } finally {
+      await worker.close();
+      remove(directory);
+    }
+  }
+  {
+    const { worker, directory } = createWorker({ script: fakeMetadataWorker("crash") });
+    try {
+      await worker.ready();
+      await assert.rejects(worker.queryMetadata(), /识别服务已退出/);
+      await assert.rejects(worker.queryMetadata(), /识别服务已停止|识别服务已退出/);
+    } finally {
+      await worker.close();
+      remove(directory);
+    }
+  }
 });

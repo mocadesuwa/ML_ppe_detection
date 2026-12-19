@@ -1,6 +1,7 @@
 """Image decoding, shared model selection and published training summary checks."""
 import io
 import json
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -60,6 +61,11 @@ class DemoApplicationTests(unittest.TestCase):
         app = DemoApplication(yolo)
         self.assertEqual(app.metadata()["max_upload_bytes"], MAX_UPLOAD_BYTES)
         self.assertEqual([row["id"] for row in app.metadata()["models"]], ["yolo_two_stage"])
+        model = app.metadata()["models"][0]
+        self.assertEqual(
+            (model["version"], model["training_dataset"], model["device"], model["status"]),
+            ("unknown", "unknown", "unknown", "unknown"),
+        )
         content = png_bytes()
         yolo.predict.return_value = {"label": "unable_to_determine", "reason": "no_reliable_face"}
         self.assertEqual(app.predict("yolo_two_stage", content), {
@@ -74,6 +80,115 @@ class DemoApplicationTests(unittest.TestCase):
             with self.subTest(model=model_id), self.assertRaisesRegex(ValueError, "yolo_two_stage"):
                 app.predict(model_id, b"image")
         yolo.predict.assert_not_called()
+
+    def test_metadata_reports_runtime_info_fields(self):
+        class RuntimeYolo:
+            def runtime_info(self):
+                return {
+                    "model_version": "course300-20261216",
+                    "training_dataset": "course300_20261216",
+                    "device": "cuda:0",
+                    "status": "standby",
+                }
+
+        metadata = DemoApplication(RuntimeYolo()).metadata()
+        self.assertEqual(metadata["max_upload_bytes"], MAX_UPLOAD_BYTES)
+        self.assertEqual(metadata["models"], [{
+            "id": "yolo_two_stage",
+            "name": "双阶段 YOLO",
+            "run_name": "YOLOv8n-face + YOLO11n-cls",
+            "note": "使用眼部清晰的单人原图。没有唯一人脸或分类分数不足时，返回无法判断。",
+            "version": "course300-20261216",
+            "training_dataset": "course300_20261216",
+            "device": "cuda:0",
+            "status": "standby",
+        }])
+        serialized = json.dumps(metadata, ensure_ascii=False)
+        for leaked in ("weights", ":\\", "/secret", ".pt", ".onnx"):
+            self.assertNotIn(leaked, serialized)
+
+    def test_metadata_tracks_dynamic_runtime_state(self):
+        class DynamicYolo:
+            def __init__(self):
+                self.states = [
+                    {
+                        "model_version": "unregistered",
+                        "training_dataset": "unregistered",
+                        "device": "cpu",
+                        "status": "standby",
+                    },
+                    {
+                        "model_version": "course300-20261216",
+                        "training_dataset": "course300_20261216",
+                        "device": "cuda:1",
+                        "status": "loaded",
+                    },
+                    {
+                        "model_version": "course300-20261216",
+                        "training_dataset": "course300_20261216",
+                        "device": "cuda:1",
+                        "status": "error",
+                    },
+                ]
+
+            def runtime_info(self):
+                return self.states.pop(0)
+
+        yolo = DynamicYolo()
+        app = DemoApplication(yolo)
+        expected = [
+            ("unregistered", "unregistered", "cpu", "standby"),
+            ("course300-20261216", "course300_20261216", "cuda:1", "loaded"),
+            ("course300-20261216", "course300_20261216", "cuda:1", "error"),
+        ]
+        for values in expected:
+            with self.subTest(values=values):
+                model = app.metadata()["models"][0]
+                self.assertEqual(
+                    (model["version"], model["training_dataset"], model["device"], model["status"]),
+                    values,
+                )
+
+    def test_metadata_falls_back_to_unknown_for_unsafe_runtime_doubles(self):
+        def raising(error):
+            def runtime_info():
+                raise error
+            return runtime_info
+
+        runtime_cases = (
+            ("missing method", types.SimpleNamespace()),
+            ("not callable", types.SimpleNamespace(runtime_info=None)),
+            ("returns none", types.SimpleNamespace(runtime_info=lambda: None)),
+            ("returns list", types.SimpleNamespace(runtime_info=lambda: ["course300"])),
+            ("missing field", types.SimpleNamespace(runtime_info=lambda: {
+                "model_version": "v", "training_dataset": "d", "device": "cpu",
+            })),
+            ("empty field", types.SimpleNamespace(runtime_info=lambda: {
+                "model_version": "v", "training_dataset": "d", "device": "cpu", "status": "",
+            })),
+            ("whitespace field", types.SimpleNamespace(runtime_info=lambda: {
+                "model_version": "v", "training_dataset": "d", "device": "cpu", "status": "   ",
+            })),
+            ("non-string field", types.SimpleNamespace(runtime_info=lambda: {
+                "model_version": "v", "training_dataset": "d", "device": 0, "status": "loaded",
+            })),
+            ("raises error", types.SimpleNamespace(runtime_info=raising(
+                RuntimeError(r"C:\secret\weights\goggles.pt broken")
+            ))),
+        )
+        for label, yolo in runtime_cases:
+            yolo.classifier_weights = r"C:\secret\weights\goggles.pt"
+            yolo.face_weights = "/secret/weights/face.onnx"
+            with self.subTest(case=label):
+                metadata = DemoApplication(yolo).metadata()
+                model = metadata["models"][0]
+                self.assertEqual(model["version"], "unknown")
+                self.assertEqual(model["training_dataset"], "unknown")
+                self.assertEqual(model["device"], "unknown")
+                self.assertEqual(model["status"], "unknown")
+                serialized = json.dumps(metadata, ensure_ascii=False)
+                for leaked in ("secret", "weights", ":\\", ".pt", ".onnx"):
+                    self.assertNotIn(leaked, serialized)
 
 
 class TrainingSummaryTests(unittest.TestCase):

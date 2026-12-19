@@ -10,7 +10,7 @@
 | `server/src/` | HTTP、上传限制、并发控制和 Python 子进程管理 |
 | `src/backend/` | 接收请求帧、校验模型 ID、调用推理并回传结果 |
 | `src/inference/` | `image_io.py` 解码，`goggles_yolo.py` 定位及分类，`yolo_labels.py` 解析类别 |
-| `weights/` | 三份正式推理权重，见安装说明 |
+| `weights/` | 三份现役标准权重 `face.onnx`、`goggles.pt`、`reverse.pt` 与 `manifest.json`、`README.md`，说明见 [weights/README.md](../weights/README.md) |
 
 一次请求经过浏览器、Node HTTP 服务和常驻 Python worker。解码、YOLO 定位和分类都在同一 worker 内完成。目录组织参考了 [InvokeAI 的应用、前端与后端分工](https://github.com/invoke-ai/InvokeAI/tree/main/invokeai) 和 [Ultralytics 的预测、训练及验证入口](https://github.com/ultralytics/ultralytics/tree/main/ultralytics/models/yolo/classify)。
 
@@ -18,7 +18,7 @@
 
 - 新装推荐 Node.js 24 LTS（本机以 v24.16.0、npm 11.13.0 验证）；代码兼容下限仍是 20。
 - 项目 Python 环境含 PyTorch、Ultralytics、OpenCV 和 Pillow。
-- 将三份已核对的 YOLO 权重放入项目 `weights/`，文件名和哈希见 [快速开始](../README.md#快速开始)。
+- 将三份已核对的标准名权重 `weights/face.onnx`、`weights/goggles.pt`、`weights/reverse.pt` 放入项目 `weights/`，SHA-256 与版本以 [weights/manifest.json](../weights/manifest.json) 和 [weights/README.md](../weights/README.md) 为准（旧文件名 `yolov8n-face.onnx`、`goggles-yolo11n-cls-course300.pt`、`goggles-reverse-type.pt` 作为兼容别名保留，同字节同 SHA-256；回滚主分类权重仍为 `weights/goggles-yolo11n-cls-reverse-v1.pt`，非现役）。
 - `web/dist` 与 `server/dist/src` 是随源码提交的构建产物，直接运行不需要 npm 安装。只有修改 `web/src` 或 `server/src` 时才需要构建，命令见 [web/README](../web/README.md) 与 [server/README](../server/README.md)。
 
 ## 启动与停止
@@ -69,7 +69,9 @@ curl.exe --data-binary "@photo.jpg" http://127.0.0.1:8765/api/predict
 
 将 `photo.jpg` 换成单人原图。接口默认使用 `yolo_two_stage`，也接受显式指定该 ID。请求其他模型返回 HTTP 422。
 
-页面使用六个静态路径：`/`、`/favicon.svg`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`。页面图标是 `web/dist/favicon.svg`，不另设 `favicon.ico`；浏览器请求图标时使用 HTML 中登记的这个路径。
+`GET /api/models` 的 `models[0]` 除既有 `id`、`name`、`run_name`、`note` 外，还返回来自 `weights/manifest.json` 与实际加载状态的 `version`、`training_dataset`、`device`、`status`（字符串，不含本机路径）：生产版本为 `course300-20261216`、训练集为 `course300_20261216`，未登记自定义权重为 `unregistered`；运行设备为 `cpu` 或 `cuda:N`；状态为 `standby`（待加载）、`loaded`（已加载）或 `error`（加载失败）。服务通过 worker 的 `metadata` op 取最新元数据并刷新缓存；网页首屏展示模型版本、训练集、运行设备、状态四项，并在连接、图片识别完成和视频分析完成后静默刷新 `/api/models`，缺失字段不导致页面崩溃也不展示本机路径。
+
+页面使用十个静态路径：`/`（`index.html`）、`/favicon.svg`、`/theme.js`、`/model-status.js`、`/wenkai-ui.woff2`、`/video-logic.js`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`，均由 `web/dist` 提供。页面图标是 `web/dist/favicon.svg`，不另设 `favicon.ico`；浏览器请求图标时使用 HTML 中登记的这个路径。
 
 ## 反向代理与外部入口
 
@@ -145,8 +147,8 @@ cd ML_ppe_detection
 python3 -m venv .venv
 .venv/bin/python -m pip install --no-cache-dir torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cpu
 .venv/bin/python -m pip install --no-cache-dir ultralytics==8.4.174
-# 按 README 将三份权重复制到 weights/ 并核对摘要
-sha256sum weights/yolov8n-face.onnx weights/goggles-yolo11n-cls-reverse-v1.pt weights/goggles-reverse-type.pt
+# 按 README 将三份标准名权重复制到 weights/ 并核对摘要（期望值见 weights/manifest.json 与 weights/README.md；旧文件名作为同 SHA 兼容别名保留）
+sha256sum weights/face.onnx weights/goggles.pt weights/reverse.pt
 node server/dist/src/main.js --server-preview --device cpu --port 8765
 ```
 

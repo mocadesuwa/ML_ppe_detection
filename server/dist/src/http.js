@@ -14,6 +14,7 @@ const STATIC_FILES = new Map([
     ["/", { filename: "index.html", contentType: "text/html; charset=utf-8" }],
     ["/favicon.svg", { filename: "favicon.svg", contentType: "image/svg+xml" }],
     ["/theme.js", { filename: "theme.js", contentType: "text/javascript; charset=utf-8" }],
+    ["/model-status.js", { filename: "model-status.js", contentType: "text/javascript; charset=utf-8" }],
     ["/wenkai-ui.woff2", { filename: "wenkai-ui.woff2", contentType: "font/woff2" }],
     ["/video-logic.js", { filename: "video-logic.js", contentType: "text/javascript; charset=utf-8" }],
     ["/app.js", { filename: "app.js", contentType: "text/javascript; charset=utf-8" }],
@@ -153,7 +154,9 @@ async function handleGet(request, response, options, queue, videoTasks) {
     if (path === "/api/models") {
         let metadata;
         try {
-            metadata = options.application.metadata();
+            metadata = options.application.queryMetadata
+                ? await options.application.queryMetadata()
+                : options.application.metadata();
         }
         catch (error) {
             sendJson(response, 500, { error: error.message });
