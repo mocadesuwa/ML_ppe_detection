@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { IncomingHttpHeaders, request, Server } from "node:http";
-import { AddressInfo } from "node:net";
+import { AddressInfo, connect as connectSocket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -138,6 +138,194 @@ function json(response: Response): Record<string, unknown> {
 
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
+}
+
+interface SlowRejectionResponse {
+  status: number;
+  headers: Record<string, string>;
+  body: string;
+  bodyJson: Record<string, unknown> | null;
+  sent: number;
+  written: number;
+  writeErrors: string[];
+  socketError: string | null;
+  hadError: boolean;
+  timedOut: boolean;
+}
+
+function parseRawHttpResponse(buffer: Buffer): Pick<SlowRejectionResponse, "status" | "headers" | "body" | "bodyJson"> {
+  const separator = buffer.indexOf("\r\n\r\n");
+  if (separator < 0) {
+    return { status: 0, headers: {}, body: "", bodyJson: null };
+  }
+  const lines = buffer.subarray(0, separator).toString("latin1").split("\r\n");
+  const status = Number((lines.shift() ?? "").split(" ")[1] ?? 0);
+  const headers: Record<string, string> = {};
+  for (const line of lines) {
+    const colon = line.indexOf(":");
+    if (colon > 0) {
+      headers[line.slice(0, colon).trim().toLowerCase()] = line.slice(colon + 1).trim();
+    }
+  }
+  const raw = buffer.subarray(separator + 4);
+  const declared = Number(headers["content-length"] ?? raw.length);
+  const body = raw.subarray(0, Number.isFinite(declared) ? declared : raw.length).toString("utf8");
+  let bodyJson: Record<string, unknown> | null = null;
+  try {
+    bodyJson = body ? JSON.parse(body) as Record<string, unknown> : null;
+  } catch {
+    bodyJson = null;
+  }
+  return { status, headers, body, bodyJson };
+}
+
+/**
+ * Sends a large request body in delayed chunks. It waits until the complete
+ * early JSON response has arrived before uploading the rest of the body, which
+ * reproduces a browser/slow client that is still uploading after the server has
+ * written its rejection. The old closeBody=request.destroy() path reset the
+ * socket here before the remaining chunks could be sent or the response read.
+ */
+function slowRejectingPost(
+  port: number,
+  path: string,
+  totalBytes: number,
+  headers: Record<string, string>,
+  options: { firstChunkBytes?: number; chunkBytes?: number; chunkDelayMs?: number } = {},
+): Promise<SlowRejectionResponse> {
+  const firstChunkBytes = options.firstChunkBytes ?? 16 * 1024;
+  const chunkBytes = options.chunkBytes ?? 32 * 1024;
+  const chunkDelayMs = options.chunkDelayMs ?? 1;
+  return new Promise((resolve) => {
+    const socket = connectSocket(port, "127.0.0.1");
+    let responseBuffer = Buffer.alloc(0);
+    let contentLength: number | null = null;
+    let responseComplete = false;
+    let resolveResponseReady!: () => void;
+    const responseReady = new Promise<void>((resolveReady) => {
+      resolveResponseReady = resolveReady;
+    });
+    let sent = 0;
+    let written = 0;
+    const writeErrors: string[] = [];
+    let socketError: string | null = null;
+    let hadError = false;
+    let timedOut = false;
+    let finished = false;
+    let sendTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = (): void => {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      clearTimeout(timeout);
+      if (sendTimer) {
+        clearTimeout(sendTimer);
+      }
+      resolveResponseReady();
+      resolve({
+        ...parseRawHttpResponse(responseBuffer),
+        sent,
+        written,
+        writeErrors,
+        socketError,
+        hadError,
+        timedOut,
+      });
+    };
+    const writeBody = (size: number): void => {
+      if (finished || socket.destroyed || timedOut || sent >= totalBytes) {
+        return;
+      }
+      const count = Math.min(size, totalBytes - sent);
+      sent += count;
+      socket.write(Buffer.alloc(count, 1), (error?: Error | null) => {
+        if (error) {
+          writeErrors.push(error.message);
+        } else {
+          written += count;
+        }
+      });
+    };
+    const sendRemaining = (): void => {
+      if (finished || socket.destroyed || timedOut || sent >= totalBytes) {
+        return;
+      }
+      writeBody(chunkBytes);
+      if (sent < totalBytes) {
+        sendTimer = setTimeout(sendRemaining, chunkDelayMs);
+      }
+    };
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      socket.destroy();
+      finish();
+    }, 5_000);
+
+    socket.on("connect", () => {
+      const requestHeaders: Record<string, string> = {
+        Host: `127.0.0.1:${port}`,
+        "Content-Length": String(totalBytes),
+        ...headers,
+      };
+      const head = [
+        `POST ${path} HTTP/1.1`,
+        ...Object.entries(requestHeaders).map(([name, value]) => `${name}: ${value}`),
+        "",
+        "",
+      ].join("\r\n");
+      socket.write(head);
+      writeBody(firstChunkBytes);
+    });
+    socket.on("data", (chunk: Buffer) => {
+      responseBuffer = Buffer.concat([responseBuffer, chunk]);
+      if (contentLength === null) {
+        const separator = responseBuffer.indexOf("\r\n\r\n");
+        if (separator < 0) {
+          return;
+        }
+        const parsed = parseRawHttpResponse(responseBuffer);
+        contentLength = Number(parsed.headers["content-length"] ?? 0);
+      }
+      const separator = responseBuffer.indexOf("\r\n\r\n");
+      if (!responseComplete && separator >= 0 && responseBuffer.length >= separator + 4 + contentLength) {
+        responseComplete = true;
+        resolveResponseReady();
+        // Leave a gap after the early response, like a slow client still uploading.
+        sendTimer = setTimeout(sendRemaining, 5);
+      }
+    });
+    socket.on("error", (error: Error & { code?: string }) => {
+      socketError = error.code ?? error.message;
+    });
+    socket.on("close", (closeHadError: boolean) => {
+      hadError = closeHadError;
+      finish();
+    });
+  });
+}
+
+function assertDrainedJsonRejection(
+  response: SlowRejectionResponse,
+  expectedStatus: number,
+  expectedError: string,
+): void {
+  const detail = JSON.stringify(response);
+  assert.equal(response.timedOut, false, detail);
+  assert.equal(response.socketError, null, detail);
+  assert.equal(response.hadError, false, detail);
+  assert.deepEqual(response.writeErrors, [], detail);
+  assert.equal(response.status, expectedStatus, detail);
+  assert.deepEqual(response.bodyJson, { error: expectedError }, detail);
+  assert.equal(response.headers["content-type"], "application/json; charset=utf-8");
+  assert.equal(response.headers["content-length"], String(Buffer.byteLength(response.body)));
+  assert.equal(response.headers["connection"], "close");
+  assert.equal(response.headers["cache-control"], "no-store");
+  assert.equal(response.headers["x-content-type-options"], "nosniff");
+  assert.equal(response.headers["x-frame-options"], "DENY");
+  assert.match(response.headers["content-security-policy"] ?? "", /media-src 'self' blob:/);
+  assert.match(response.headers["content-security-policy"] ?? "", /frame-ancestors 'none'/);
 }
 
 test("serves the seven whitelisted assets with the original headers", async () => {
@@ -298,6 +486,12 @@ test("runs one prediction and ten waiters in FIFO order with isolated results", 
     const full = await requestServer(running.port, "POST", "/api/predict", Buffer.alloc(256 * 1024));
     assert.equal(full.status, 503);
     assert.match(String(json(full).error), /队列已满/);
+    const slowFull = await slowRejectingPost(running.port, "/api/predict", 256 * 1024, {
+      "Content-Type": "image/png",
+    });
+    assertDrainedJsonRejection(slowFull, 503, "识别队列已满，请稍后重新识别。");
+    assert.equal(slowFull.sent, 256 * 1024);
+    assert.equal(slowFull.written, 256 * 1024);
     assert.equal((await requestServer(running.port, "GET", "/api/models")).status, 200);
 
     finish();
@@ -763,6 +957,98 @@ test("video upload rejects empty, wrong type, chunked, oversized and invalid vid
   } finally {
     await running.close();
     await managerOf(running).shutdown();
+  }
+});
+
+test("queue-full video rejection drains slow large uploads and returns 503 JSON", async () => {
+  const video = new FakeVideoBackend();
+  const running = await startServer(new FakeApplication(), false, video);
+  const manager = managerOf(running);
+  const tempRoot = manager.tempRoot;
+  try {
+    const created: string[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      const response = await postVideo(running.port);
+      assert.equal(response.status, 202);
+      created.push(String(json(response).task_id));
+    }
+    for (const size of [64 * 1024, 576_883]) {
+      const response = await slowRejectingPost(running.port, "/api/video", size, {
+        "Content-Type": "video/mp4",
+      });
+      assertDrainedJsonRejection(response, 503, "视频分析队列已满，请稍后再试。");
+      assert.equal(response.sent, size);
+      assert.equal(response.written, size);
+    }
+    for (const size of [1024, 64 * 1024, 576_883, 5 * 1024 * 1024]) {
+      const response = await fetch(`http://127.0.0.1:${running.port}/api/video`, {
+        method: "POST",
+        headers: { "Content-Type": "video/mp4" },
+        body: Buffer.alloc(size, 2),
+      });
+      const text = await response.text();
+      assert.equal(response.status, 503, `${size}: ${text}`);
+      assert.equal(response.headers.get("content-type"), "application/json; charset=utf-8");
+      assert.equal(response.headers.get("content-length"), String(Buffer.byteLength(text)));
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+      assert.equal(response.headers.get("x-frame-options"), "DENY");
+      assert.match(response.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+      assert.deepEqual(JSON.parse(text), { error: "视频分析队列已满，请稍后再试。" });
+    }
+    assert.equal(video.probes.length, 3);
+    assert.equal(video.runs.length, 1);
+    assert.equal(readdirSync(tempRoot).length, 3);
+    const cancelled = await requestServer(running.port, "DELETE", `/api/video/${created[1]}`);
+    assert.equal(cancelled.status, 200);
+    assert.equal(json(cancelled).status, "cancelled");
+    const next = await postVideo(running.port);
+    assert.equal(next.status, 202);
+    assert.equal(json(next).queue_position, 2);
+  } finally {
+    await running.close();
+    await managerOf(running).shutdown();
+  }
+});
+
+test("video early rejections drain slow large uploads before ending the connection", async () => {
+  const video = new FakeVideoBackend();
+  const running = await startServer(new FakeApplication(), false, video);
+  const manager = managerOf(running);
+  const tempRoot = manager.tempRoot;
+  try {
+    const wrongType = await slowRejectingPost(running.port, "/api/video", 576_883, {
+      "Content-Type": "image/png",
+    });
+    assertDrainedJsonRejection(wrongType, 415, "仅支持MP4视频，请上传有效的MP4文件。");
+    assert.equal(wrongType.sent, 576_883);
+    assert.equal(wrongType.written, 576_883);
+
+    const badFps = await slowRejectingPost(running.port, "/api/video?sample_fps=0", 576_883, {
+      "Content-Type": "video/mp4",
+    });
+    assertDrainedJsonRejection(badFps, 422, "采样帧率需为大于0且不超过30的数字。");
+    assert.equal(badFps.sent, 576_883);
+    assert.equal(badFps.written, 576_883);
+
+    assert.equal(video.probes.length, 0);
+    assert.equal(video.runs.length, 0);
+    assert.deepEqual(readdirSync(tempRoot), []);
+  } finally {
+    await running.close();
+    await managerOf(running).shutdown();
+  }
+
+  const noVideo = await startServer(new FakeApplication());
+  try {
+    const disabled = await slowRejectingPost(noVideo.port, "/api/video", 64 * 1024, {
+      "Content-Type": "video/mp4",
+    });
+    assertDrainedJsonRejection(disabled, 501, "视频分析未启用。");
+    assert.equal(disabled.sent, 64 * 1024);
+    assert.equal(disabled.written, 64 * 1024);
+  } finally {
+    await noVideo.close();
   }
 });
 

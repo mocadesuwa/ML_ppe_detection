@@ -55,6 +55,9 @@ const SECURITY_HEADERS = {
     + "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
 const UPLOAD_TIMEOUT_MS = 15_000;
+// Bound the bytes discarded after an early rejection; the request is still
+// dropped without buffering once this cap or the timeout above is reached.
+const MAX_REJECT_DRAIN_BYTES = VIDEO_MAX_UPLOAD_BYTES + 1024 * 1024;
 
 const MAX_WAITING = 10;
 const QUEUE_TIMEOUT_MS = 30_000;
@@ -162,7 +165,7 @@ async function handleRequest(
   try {
     const port = serverPort(server);
     if (!allowedRequest(request, port)) {
-      sendJson(response, 403, { error: "仅允许本机同源访问。" }, true, request);
+      rejectJson(request, response, 403, { error: "仅允许本机同源访问。" });
       return;
     }
     if (request.method === "GET") {
@@ -177,14 +180,14 @@ async function handleRequest(
       await handleDelete(request, response, videoTasks);
       return;
     }
-    sendJson(response, 404, { error: "页面不存在。" }, true, request);
+    rejectJson(request, response, 404, { error: "页面不存在。" });
   } catch (error) {
     if (error instanceof ClientAbortError) {
       return;
     }
     options.log?.(`http: ${(error as Error).message}`);
     if (!response.writableEnded && !response.destroyed) {
-      sendJson(response, 500, { error: "服务处理请求失败。" }, true, request);
+      rejectJson(request, response, 500, { error: "服务处理请求失败。" });
     }
   }
 }
@@ -208,45 +211,45 @@ async function handleGet(
     try {
       metadata = options.application.metadata();
     } catch (error) {
-      sendJson(response, 500, { error: (error as Error).message }, false);
+      sendJson(response, 500, { error: (error as Error).message });
       return;
     }
     sendJson(response, 200, {
       ...metadata,
       server_preview: options.serverPreview,
       video: videoTasks ? videoCapabilities() : null,
-    }, false);
+    });
     return;
   }
   if (path.startsWith("/api/video/")) {
     if (!videoTasks) {
-      sendJson(response, 404, { error: "接口不存在。" }, false);
+      sendJson(response, 404, { error: "接口不存在。" });
       return;
     }
     const taskId = path.slice("/api/video/".length);
     if (!isValidTaskId(taskId)) {
-      sendJson(response, 404, { error: "未找到视频分析任务。" }, false);
+      sendJson(response, 404, { error: "未找到视频分析任务。" });
       return;
     }
     const task = videoTasks.getTask(taskId);
     if (!task) {
-      sendJson(response, 404, { error: "未找到视频分析任务。" }, false);
+      sendJson(response, 404, { error: "未找到视频分析任务。" });
       return;
     }
-    sendJson(response, 200, task, false);
+    sendJson(response, 200, task);
     return;
   }
   const file = STATIC_FILES.get(path);
   if (!file) {
-    sendJson(response, 404, { error: "页面不存在。" }, false);
+    sendJson(response, 404, { error: "页面不存在。" });
     return;
   }
   try {
     const content = await readFile(join(options.staticRoot, file.filename));
-    sendBytes(response, 200, content, file.contentType, false);
+    sendBytes(response, 200, content, file.contentType);
   } catch (error) {
     options.log?.(`http: cannot read static file ${file.filename}: ${(error as Error).message}`);
-    sendJson(response, 500, { error: "页面读取失败。" }, false);
+    sendJson(response, 500, { error: "页面读取失败。" });
   }
 }
 
@@ -263,47 +266,30 @@ async function handlePost(
     return;
   }
   if (path !== "/api/predict") {
-    sendJson(response, 404, { error: "接口不存在。" }, false);
+    rejectJson(request, response, 404, { error: "接口不存在。" });
     return;
   }
   if (request.headers["transfer-encoding"]) {
-    sendJson(response, 400, { error: "请提交完整的图片文件。" }, true, request);
+    rejectJson(request, response, 400, { error: "请提交完整的图片文件。" });
     return;
   }
   let maxUploadBytes: number;
   try {
     maxUploadBytes = options.application.metadata().max_upload_bytes;
   } catch (error) {
-    sendJson(response, 500, { error: (error as Error).message }, true, request);
+    rejectJson(request, response, 500, { error: (error as Error).message });
     return;
   }
   const rawLength = request.headers["content-length"];
   const length = typeof rawLength === "string" && /^[0-9]+$/.test(rawLength)
     ? Number(rawLength) : Number.NaN;
   if (!Number.isSafeInteger(length) || length <= 0 || length > maxUploadBytes) {
-    sendJson(response, 413, { error: "请选择不超过8MB的图片。" }, true, request);
+    rejectJson(request, response, 413, { error: "请选择不超过8MB的图片。" });
     return;
   }
 
   if (queue.admitted >= MAX_WAITING + 1) {
-    const timer = setTimeout(() => request.destroy(), UPLOAD_TIMEOUT_MS);
-    const closeTimer = (): void => {
-      clearTimeout(timer);
-      request.off("close", closeTimer);
-      request.socket.off("close", closeTimer);
-    };
-    request.once("close", closeTimer);
-    request.socket.once("close", closeTimer);
-    // Sending 503 without tearing down the socket lets a browser finish its upload
-    // and receive the response. Discard the remaining bytes without buffering them.
-    request.resume();
-    response.writeHead(503, {
-      "Content-Type": "application/json; charset=utf-8",
-      ...SECURITY_HEADERS,
-    });
-    response.end(JSON.stringify({
-      error: "识别队列已满，请稍后重新识别。",
-    }));
+    rejectJson(request, response, 503, { error: "识别队列已满，请稍后重新识别。" });
     return;
   }
 
@@ -332,11 +318,11 @@ async function predictUpload(
       return;
     }
     if (error instanceof ApplicationError) {
-      sendJson(response, error.status, { error: error.message }, error.status !== 200, request);
+      sendJson(response, error.status, { error: error.message });
       return;
     }
     options.log?.(`http: cannot read upload: ${(error as Error).message}`);
-    sendJson(response, 500, { error: "识别失败，请检查服务窗口中的提示。" }, true, request);
+    sendJson(response, 500, { error: "识别失败，请检查服务窗口中的提示。" });
     return;
   } finally {
     clearTimeout(uploadTimer);
@@ -357,20 +343,19 @@ async function handleVideoPost(
   manager?: VideoTaskManager,
 ): Promise<void> {
   if (!manager || !options.video) {
-    request.resume();
-    sendJson(response, 501, { error: "视频分析未启用。" }, true, request);
+    rejectJson(request, response, 501, { error: "视频分析未启用。" });
     return;
   }
   const backend = options.video;
   if (request.headers["transfer-encoding"]) {
-    sendJson(response, 400, { error: "请提交完整的视频文件。" }, true, request);
+    rejectJson(request, response, 400, { error: "请提交完整的视频文件。" });
     return;
   }
   const contentType = request.headers["content-type"];
   if (typeof contentType === "string" && contentType.trim()) {
     const mime = contentType.split(";")[0].trim().toLowerCase();
     if (mime !== "video/mp4" && mime !== "application/octet-stream") {
-      sendJson(response, 415, { error: "仅支持MP4视频，请上传有效的MP4文件。" }, true, request);
+      rejectJson(request, response, 415, { error: "仅支持MP4视频，请上传有效的MP4文件。" });
       return;
     }
   }
@@ -378,11 +363,11 @@ async function handleVideoPost(
   const length = typeof rawLength === "string" && /^[0-9]+$/.test(rawLength)
     ? Number(rawLength) : Number.NaN;
   if (!Number.isSafeInteger(length) || length <= 0) {
-    sendJson(response, 400, { error: "请选择要分析的MP4视频文件。" }, true, request);
+    rejectJson(request, response, 400, { error: "请选择要分析的MP4视频文件。" });
     return;
   }
   if (length > VIDEO_MAX_UPLOAD_BYTES) {
-    sendJson(response, 413, { error: "视频文件不能超过100MB。" }, true, request);
+    rejectJson(request, response, 413, { error: "视频文件不能超过100MB。" });
     return;
   }
   let analysisOptions: VideoAnalysisOptions;
@@ -390,14 +375,13 @@ async function handleVideoPost(
     analysisOptions = parseVideoOptions(request);
   } catch (error) {
     if (error instanceof ApplicationError) {
-      sendJson(response, error.status, { error: error.message }, true, request);
+      rejectJson(request, response, error.status, { error: error.message });
       return;
     }
     throw error;
   }
   if (!manager.tryReserveUpload()) {
-    request.resume();
-    sendJson(response, 503, { error: "视频分析队列已满，请稍后再试。" }, true, request);
+    rejectJson(request, response, 503, { error: "视频分析队列已满，请稍后再试。" });
     return;
   }
   let reserved = true;
@@ -423,7 +407,7 @@ async function handleVideoPost(
     });
     upload = null;
     reserved = false;
-    sendJson(response, 202, snapshot, false);
+    sendJson(response, 202, snapshot);
   } catch (error) {
     if (upload) {
       await manager.discardDirectory(upload.directory);
@@ -440,11 +424,11 @@ async function handleVideoPost(
       return;
     }
     if (error instanceof ApplicationError) {
-      sendJson(response, error.status, errorBody(error), false);
+      sendJson(response, error.status, errorBody(error));
       return;
     }
     options.log?.(`http: video upload failed: ${(error as Error).message}`);
-    sendJson(response, 500, { error: "视频分析失败，请检查服务窗口中的提示。" }, false);
+    sendJson(response, 500, { error: "视频分析失败，请检查服务窗口中的提示。" });
   }
 }
 
@@ -455,20 +439,20 @@ async function handleDelete(
 ): Promise<void> {
   const path = requestPath(request);
   if (!path.startsWith("/api/video/") || !manager) {
-    sendJson(response, 404, { error: "接口不存在。" }, false);
+    sendJson(response, 404, { error: "接口不存在。" });
     return;
   }
   const taskId = path.slice("/api/video/".length);
   if (!isValidTaskId(taskId)) {
-    sendJson(response, 404, { error: "未找到视频分析任务。" }, false);
+    sendJson(response, 404, { error: "未找到视频分析任务。" });
     return;
   }
   const task: VideoTaskSnapshot | null = await manager.cancelTask(taskId);
   if (!task) {
-    sendJson(response, 404, { error: "未找到视频分析任务。" }, false);
+    sendJson(response, 404, { error: "未找到视频分析任务。" });
     return;
   }
-  sendJson(response, 200, task, false);
+  sendJson(response, 200, task);
 }
 
 function errorBody(error: ApplicationError): Record<string, unknown> {
@@ -586,18 +570,18 @@ async function predictImage(
     // A submitted frame keeps running in Python even if the HTTP client leaves.
     const result = await options.application.predict(modelId, content);
     if (!response.writableEnded && !response.destroyed) {
-      sendJson(response, 200, result, false);
+      sendJson(response, 200, result);
     }
   } catch (error) {
     if (response.destroyed || response.writableEnded) {
       return;
     }
     if (error instanceof ApplicationError) {
-      sendJson(response, error.status, { error: error.message }, false);
+      sendJson(response, error.status, { error: error.message });
       return;
     }
     options.log?.(`http: prediction failed: ${(error as Error).message}`);
-    sendJson(response, 500, { error: "识别失败，请检查服务窗口中的提示。" }, false);
+    sendJson(response, 500, { error: "识别失败，请检查服务窗口中的提示。" });
   }
 }
 
@@ -663,11 +647,9 @@ function sendJson(
   response: ServerResponse,
   status: number,
   value: unknown,
-  closeBody = false,
-  request?: IncomingMessage,
 ): void {
   sendBytes(response, status, Buffer.from(JSON.stringify(value), "utf8"),
-    "application/json; charset=utf-8", closeBody, request);
+    "application/json; charset=utf-8");
 }
 
 function sendBytes(
@@ -675,8 +657,6 @@ function sendBytes(
   status: number,
   content: Buffer,
   contentType: string,
-  closeBody = false,
-  request?: IncomingMessage,
 ): void {
   if (response.writableEnded || response.destroyed) {
     return;
@@ -689,9 +669,126 @@ function sendBytes(
     ...SECURITY_HEADERS,
   });
   response.end(content);
-  if (closeBody && request) {
-    response.once("finish", () => {
+}
+
+/**
+ * Reject a request whose body may still be arriving. The complete JSON response
+ * (framed by Content-Length) is written immediately, but the connection is only
+ * ended after the remaining request body has been discarded without buffering.
+ * Node closes a "Connection: close" socket as soon as the response finishes;
+ * doing that while a browser is still uploading causes a connection reset before
+ * the browser can read this response. The timeout and discard cap bound how long
+ * a stalled or oversized upload can occupy the server.
+ */
+function rejectJson(
+  request: IncomingMessage,
+  response: ServerResponse,
+  status: number,
+  value: unknown,
+): void {
+  if (response.writableEnded || response.destroyed) {
+    request.resume();
+    return;
+  }
+  const content = Buffer.from(JSON.stringify(value), "utf8");
+  let requestEnded = request.readableEnded;
+  let requestClosed = request.destroyed;
+  let settled = false;
+  let drainedBytes = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const cleanup = (): void => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    request.off("data", onData);
+    request.off("end", onRequestEnd);
+    request.off("close", onRequestClose);
+    request.off("aborted", onRequestAborted);
+    request.off("error", onRequestError);
+    response.off("close", onResponseClose);
+    response.off("error", onResponseError);
+  };
+  const finishResponse = (): void => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    cleanup();
+    if (!response.writableEnded && !response.destroyed) {
+      response.end();
+    }
+  };
+  const abortConnection = (): void => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    cleanup();
+    if (!response.destroyed) {
+      response.destroy();
+    }
+    if (!request.destroyed) {
       request.destroy();
-    });
+    }
+  };
+  const onData = (chunk: Buffer): void => {
+    drainedBytes += chunk.length;
+    if (drainedBytes > MAX_REJECT_DRAIN_BYTES) {
+      abortConnection();
+    }
+  };
+  const onRequestEnd = (): void => {
+    requestEnded = true;
+    finishResponse();
+  };
+  const onRequestClose = (): void => {
+    requestClosed = true;
+    if (requestEnded) {
+      finishResponse();
+    } else {
+      abortConnection();
+    }
+  };
+  const onRequestAborted = (): void => {
+    requestClosed = true;
+    abortConnection();
+  };
+  const onRequestError = (): void => {
+    abortConnection();
+  };
+  const onResponseClose = (): void => {
+    if (!response.writableFinished) {
+      abortConnection();
+    }
+  };
+  const onResponseError = (): void => {
+    abortConnection();
+  };
+
+  request.on("data", onData);
+  request.on("end", onRequestEnd);
+  request.on("close", onRequestClose);
+  request.on("aborted", onRequestAborted);
+  request.on("error", onRequestError);
+  response.once("close", onResponseClose);
+  response.once("error", onResponseError);
+  timer = setTimeout(abortConnection, UPLOAD_TIMEOUT_MS);
+  if (!requestEnded && !requestClosed) {
+    request.resume();
+  }
+  response.shouldKeepAlive = false;
+  response.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": content.length,
+    Connection: "close",
+    ...SECURITY_HEADERS,
+  });
+  // Send the complete body now, but keep the response open until the request
+  // body is drained so Node does not tear down the socket mid-upload.
+  response.write(content);
+  if (requestEnded || requestClosed) {
+    finishResponse();
   }
 }
