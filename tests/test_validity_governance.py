@@ -249,11 +249,34 @@ class RealDevelopmentRegressionTests(unittest.TestCase):
     """Guard normal real faces that were over-rejected by M3's broad gates."""
 
     ROOT = Path(__file__).resolve().parents[1]
+    # Same four real development faces as the pre-DS-REF-01 legacy paths:
+    # processed course300 0688, and codebuddy1 0359/0365/0389, addressed
+    # through the formal new-layout goggles view.
     SAMPLES = (
-        ("dataset/processed/course300_20261216/val/wearing/0688.jpg", (274, 92, 485, 305), True),
-        ("dataset/interim/codebuddy1/val/not_wearing/0359.jpg", (504, 374, 620, 651), False),
-        ("dataset/interim/codebuddy1/val/not_wearing/0365.jpg", (652, 261, 740, 393), False),
-        ("dataset/interim/codebuddy1/val/not_wearing/0389.jpg", (333, 428, 678, 879), False),
+        (
+            "dataset/goggles/val/wearing/"
+            "ac6adf560000a6f7c2dfbf3bd2572044078f585c5fbc9029ed9a7230af5777c6.jpg",
+            (274, 92, 485, 305),
+            True,
+        ),
+        (
+            "dataset/goggles/val/not_wearing/"
+            "4fba4ed125ada5311f92887b396eca2521476961e6d7d66c1be1659e85be8911.jpg",
+            (504, 374, 620, 651),
+            False,
+        ),
+        (
+            "dataset/goggles/val/not_wearing/"
+            "431ac52c06f9d376c7e1c7c6eb7bdbb0b46d38f379b5a960a5c37d32281d10bd.jpg",
+            (652, 261, 740, 393),
+            False,
+        ),
+        (
+            "dataset/goggles/val/not_wearing/"
+            "e2dcf2009bb96e8d6a886959c05ddc32485079dc7f4579b41bd48c1ec0d54106.jpg",
+            (333, 428, 678, 879),
+            False,
+        ),
     )
 
     def test_real_development_faces_still_pass_validity_gates(self):
