@@ -8,10 +8,12 @@ const vm = require("node:vm");
 
 const DIST = path.resolve(__dirname, "../dist");
 const SRC = path.resolve(__dirname, "../src");
+const WEB_ROOT = path.resolve(__dirname, "..");
 const APP_SOURCE = fs.readFileSync(path.join(DIST, "app.js"), "utf8");
 const INDEX_HTML = fs.readFileSync(path.join(DIST, "index.html"), "utf8");
+const STYLE_CSS = fs.readFileSync(path.join(DIST, "style.css"), "utf8");
 const APP_TS = fs.readFileSync(path.join(SRC, "app.ts"), "utf8");
-const VIDEO_LOGIC = require("../dist/video-logic.js");
+const README = fs.readFileSync(path.join(WEB_ROOT, "README.md"), "utf8");
 const MODEL_STATUS = require("../dist/model-status.js");
 
 const BASE_METADATA = {
@@ -27,22 +29,6 @@ const BASE_METADATA = {
   }],
   max_upload_bytes: 8 * 1024 * 1024,
   server_preview: false,
-  video: null,
-};
-
-const VIDEO_CAPABILITIES = {
-  max_upload_bytes: 100 * 1024 * 1024,
-  min_duration_ms: 5000,
-  max_duration_ms: 60000,
-  max_long_edge: 1920,
-  max_short_edge: 1080,
-  default_sample_fps: 5,
-  supported_sample_fps: [2, 5],
-  max_sample_fps: 10,
-  default_method: "hysteresis",
-  methods: ["hysteresis", "voting"],
-  max_active_tasks: 1,
-  max_queued_tasks: 2,
 };
 
 const PREDICTION = {
@@ -52,35 +38,6 @@ const PREDICTION = {
   image_size: { width: 640, height: 480 },
   elapsed_ms: 321,
   device: "cpu",
-};
-
-const VIDEO_RESULT = {
-  video: { duration_ms: 10000, duration_s: 10, fps: 25, width: 640, height: 360, sample_fps: 5 },
-  sample_fps: 5,
-  aggregation: { method: "hysteresis" },
-  overall: { status: "wearing_throughout", reason: "wearing" },
-  durations_ms: { wearing: 10000, not_wearing: 0, unable: 0 },
-  durations_s: { wearing: 10, not_wearing: 0, unable: 0 },
-  valid_coverage: 1,
-  valid_wearing_rate: 1,
-  segments: [{ start_ms: 0, end_ms: 10000, duration_ms: 10000, status: "wearing", reason: "wearing" }],
-  frames: [{
-    frame_index: 0,
-    timestamp_ms: 0,
-    timestamp_s: 0,
-    width: 640,
-    height: 360,
-    face_box: [10, 10, 100, 100],
-    label: "wearing_goggles",
-    status: "wearing",
-    reason: "wearing",
-  }],
-  resources: {
-    processing_elapsed_ms: 1200,
-    sampled_frames: 1,
-    pipeline_device: "cpu",
-    frame_device_counts: { cpu: 1 },
-  },
 };
 
 function jsonResponse(status, body) {
@@ -163,11 +120,8 @@ function createHarness(options = {}) {
       title: "",
       tabIndex: 0,
       src: "",
-      readyState: 0,
-      currentTime: 0,
-      duration: 10,
-      videoWidth: 640,
-      videoHeight: 360,
+      width: 0,
+      height: 0,
       children: [],
       options: [],
       dataset: {},
@@ -217,6 +171,9 @@ function createHarness(options = {}) {
         if (name === "src") {
           element.src = "";
         }
+        if (name === "href") {
+          element.href = "";
+        }
       },
       addEventListener(type, handler, settings) {
         if (!listeners.has(type)) {
@@ -243,16 +200,10 @@ function createHarness(options = {}) {
       append(...nodes) {
         for (const node of nodes) {
           element.children.push(node);
-          if (tagName === "SELECT") {
-            element.options.push(node);
-          }
         }
       },
       replaceChildren(...nodes) {
         element.children = [];
-        if (tagName === "SELECT") {
-          element.options = [];
-        }
         element.append(...nodes);
       },
       querySelectorAll() {
@@ -273,26 +224,15 @@ function createHarness(options = {}) {
         return { top: 0, bottom: 100, left: 0, right: 300, width: 300, height: 100 };
       },
       pause() {},
-      load() {
-        if (tagName === "VIDEO") {
-          fakeSetTimeout(() => element.dispatch(options.videoMetadataError ? "error" : "loadedmetadata", {}), 0);
-        }
-      },
+      load() {},
     };
     return element;
   }
 
-  const specialTags = {
-    "video-sample-fps": "SELECT",
-    "video-method": "SELECT",
-    "curve-run": "SELECT",
-    "curve-metric": "SELECT",
-    "video-player": "VIDEO",
-  };
   const document = {
     getElementById(id) {
       if (!elements.has(id)) {
-        elements.set(id, createElement(id, specialTags[id] || "DIV"));
+        elements.set(id, createElement(id, "DIV"));
       }
       return elements.get(id);
     },
@@ -462,7 +402,6 @@ function createHarness(options = {}) {
       unobserve() {}
       disconnect() {}
     },
-    GogglesVideoLogic: VIDEO_LOGIC,
     GogglesModelStatus: MODEL_STATUS,
   };
 
@@ -498,11 +437,6 @@ function createHarness(options = {}) {
     async selectImage(file = { name: "photo.jpg", type: "image/jpeg", size: 1024 }) {
       await this.selectFile(file);
     },
-    async selectVideo(file = { name: "clip.mp4", type: "video/mp4", size: 1024 }) {
-      await this.selectFile(file);
-      await advance(0);
-      await flush();
-    },
     async dropFiles(files) {
       document.getElementById("dropzone").dispatch("drop", {
         preventDefault() {},
@@ -518,26 +452,90 @@ function createHarness(options = {}) {
   };
 }
 
-test("static audit: single fixed inference model with no model switching UI or S2/multi-model residue", () => {
-  const selectIds = [...INDEX_HTML.matchAll(/<select\b[^>]*\bid="([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(selectIds.sort(), ["curve-metric", "curve-run", "video-method", "video-sample-fps"].sort());
+test("static audit: pure image single window with no retired media UI, scripts or routes", () => {
+  assert.equal((INDEX_HTML.match(/<input\b[^>]*type="file"/g) || []).length, 1);
+  assert.equal((INDEX_HTML.match(/<script\b[^>]*src=/g) || []).length, 4);
+  for (const id of ["file", "choose", "workspace", "result-card"]) {
+    assert.equal((INDEX_HTML.match(new RegExp(`\\bid="${id}"`, "g")) || []).length, 1, id);
+  }
+  for (const removed of [
+    'id="try-image"', 'id="try-video"', 'id="video-dropzone"', 'id="video-empty-preview"',
+    'id="video-choose"', 'id="video-file"', 'id="video-result-card"', 'id="video-filename"',
+    'id="video-replace"', 'id="video-clear"', 'id="video-player"', 'id="video-preview"',
+    'id="video-options"', 'id="video-tools"', 'id="video-result-panel"', 'id="result-image-panel"',
+  ]) {
+    assert.equal(INDEX_HTML.includes(removed), false, removed);
+  }
+  const inputTag = INDEX_HTML.match(/<input\b[^>]*type="file"[^>]*>/)[0];
+  for (const token of [".jpg", ".jpeg", ".png", ".bmp", ".webp"]) {
+    assert.ok(inputTag.includes(token), token);
+  }
+  assert.equal(/\.mp4|video\//i.test(inputTag), false, inputTag);
+  const chooseTag = INDEX_HTML.match(/<button\b[^>]*id="choose"[^>]*>[\s\S]*?<\/button>/)[0];
+  assert.match(chooseTag, /type="button"/);
+  assert.match(chooseTag, /选择图片/);
+  assert.match(INDEX_HTML, /<section id="workspace" class="workspace"/);
+  assert.match(INDEX_HTML, /<p id="formats" class="formats">JPG \/ PNG \/ BMP \/ WebP · 最大 8 MiB<\/p>/);
+  for (const id of [
+    "empty-preview", "image-preview", "file-info", "image-tools", "error", "result-card",
+    "result-zone", "result-state", "scores", "download",
+  ]) {
+    assert.match(INDEX_HTML, new RegExp(`id="${id}"`), id);
+  }
+  for (const id of ["image-preview", "file-info", "image-tools", "result-card", "view-result", "error"]) {
+    const start = INDEX_HTML.indexOf(`id="${id}"`);
+    const open = INDEX_HTML.lastIndexOf("<", start);
+    const end = INDEX_HTML.indexOf(">", start);
+    assert.match(INDEX_HTML.slice(open, end), /\bhidden\b/, id);
+  }
+  assert.match(INDEX_HTML, /<nav class="topnav"[\s\S]*?href="#workspace"[\s\S]*?href="#support"[\s\S]*?<\/nav>/);
+  assert.equal((INDEX_HTML.match(/<select\b[^>]*\bid="([^"]+)"/g) || []).length, 2);
   assert.doesNotMatch(INDEX_HTML, /<input\b[^>]*type="radio"/i);
   assert.doesNotMatch(INDEX_HTML, /\bid="[^"]*model[^"]*"/i);
   assert.doesNotMatch(INDEX_HTML, /\/api\/models\/|\/api\/switch|\/api\/model\//);
-  for (const [name, source] of [["index.html", INDEX_HTML], ["src/app.ts", APP_TS], ["dist/app.js", APP_SOURCE]]) {
-    assert.doesNotMatch(source, /S2\b|ensemble|多模型|模型切换|切换模型|选择模型|模型选择|multi-model/i, name);
+
+  for (const [name, text] of [
+    ["index.html", INDEX_HTML],
+    ["style.css", STYLE_CSS],
+    ["README.md", README],
+  ]) {
+    assert.equal(/video/i.test(text), false, `${name}: video residue`);
+    assert.equal(text.includes("视频"), false, `${name}: 视频 residue`);
   }
-  assert.equal((APP_TS.match(/"X-Model-Id":\s*"yolo_two_stage"/g) || []).length, 1);
-  assert.equal((APP_TS.match(/X-Model-Id/g) || []).length, 1);
+  for (const [name, source] of [["src/app.ts", APP_TS], ["dist/app.js", APP_SOURCE]]) {
+    assert.equal((source.match(/"X-Model-Id":\s*"yolo_two_stage"/g) || []).length, 1, name);
+    assert.equal((source.match(/X-Model-Id/g) || []).length, 1, name);
+    assert.doesNotMatch(source, /\/api\/video|GogglesVideoLogic|video-player|video-result|video-tools|video-options|video-analyze|video-cancel|video-dropzone|video-file|video-error|video-local-note|startVideoAnalysis|cancelVideoTask|pollVideoTask|video-logic/i, name);
+    assert.doesNotMatch(source, /\bsetInterval\s*\(/, name);
+    assert.doesNotMatch(source, /最多等待\s*30\s*秒/, name);
+  }
   assert.equal((APP_SOURCE.match(/fetch\("\/api\/models"/g) || []).length, 2);
   assert.equal((APP_SOURCE.match(/fetch\("\/api\/queue"/g) || []).length, 1);
-  assert.doesNotMatch(APP_TS, /\bsetInterval\s*\(/);
-  assert.doesNotMatch(APP_SOURCE, /\bsetInterval\s*\(/);
-  assert.doesNotMatch(APP_TS, /最多等待\s*30\s*秒/);
-  assert.doesNotMatch(APP_SOURCE, /最多等待\s*30\s*秒/);
+  assert.equal((APP_SOURCE.match(/fetch\("\/api\/predict"/g) || []).length, 1);
+  assert.equal(APP_SOURCE.includes("/api/video"), false);
+  assert.equal(fs.existsSync(path.join(SRC, "video-logic.ts")), false);
+  assert.equal(fs.existsSync(path.join(DIST, "video-logic.js")), false);
+  assert.equal(fs.existsSync(path.join(WEB_ROOT, "test", "video-logic.test.js")), false);
   for (const id of ["runtime-version", "runtime-training", "runtime-device", "runtime-status"]) {
     assert.match(INDEX_HTML, new RegExp(`id="${id}"`), id);
   }
+  const scriptSources = [...INDEX_HTML.matchAll(/<script\b[^>]*src="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(scriptSources, ["/theme.js", "/model-status.js", "/app.js", "/training.js"]);
+});
+
+test("default state is one empty image upload window with no preview, tools or result", async () => {
+  const harness = createHarness();
+  await harness.flush();
+  assert.equal(harness.element("dropzone").dataset.mode, "empty");
+  assert.equal(harness.element("empty-preview").hidden, false);
+  for (const id of ["image-preview", "file-info", "image-tools", "result-card", "error", "view-result"]) {
+    assert.equal(harness.element(id).hidden, true, id);
+  }
+  assert.equal(harness.element("predict").disabled, true);
+  assert.equal(harness.element("filename").textContent, "");
+  assert.equal(harness.fetchCalls.length, 1);
+  assert.equal(harness.fetchCalls[0].url, "/api/models");
+  assert.equal(harness.unexpectedFetch, null);
 });
 
 test("loads runtime info from /api/models once, whitelists values and never leaks paths", async () => {
@@ -548,10 +546,18 @@ test("loads runtime info from /api/models once, whitelists values and never leak
   assert.equal(harness.element("runtime-training").textContent, "course1000_v1_20261219");
   assert.equal(harness.element("runtime-device").textContent, "CPU");
   assert.equal(harness.element("runtime-status").textContent, "待加载");
+  assert.equal(harness.element("processing-note").textContent, "图片仅在本机处理");
   assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/models").length, 1);
 
   await harness.advance(60000);
   assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/models").length, 1);
+
+  const remote = createHarness({
+    metadata: { ...BASE_METADATA, server_preview: true },
+  });
+  await remote.flush();
+  assert.equal(remote.element("connection").textContent, "服务器已连接");
+  assert.equal(remote.element("processing-note").textContent, "点击识别后上传，仅在服务器内存中处理");
 
   const unsafeHarness = createHarness({
     metadata: {
@@ -576,6 +582,226 @@ test("loads runtime info from /api/models once, whitelists values and never leak
   }
 });
 
+test("image selection shows preview and only explicit submission runs predict and renders result", async () => {
+  let predictCalls = 0;
+  const metadata = { ...BASE_METADATA, models: [{ ...BASE_METADATA.models[0], status: "loaded" }] };
+  const harness = createHarness({
+    metadata,
+    fetchHandler(record) {
+      if (record.url === "/api/models") return jsonResponse(200, metadata);
+      if (record.url === "/api/predict" && record.method === "POST") {
+        predictCalls += 1;
+        return jsonResponse(200, PREDICTION);
+      }
+      throw new Error(`unexpected ${record.method} ${record.url}`);
+    },
+  });
+  await harness.flush();
+  await harness.selectImage();
+  assert.equal(harness.element("dropzone").dataset.mode, "filled");
+  assert.equal(harness.element("empty-preview").hidden, true);
+  assert.equal(harness.element("image-preview").hidden, false);
+  assert.equal(harness.element("file-info").hidden, false);
+  assert.equal(harness.element("image-tools").hidden, false);
+  assert.equal(harness.element("result-card").hidden, true);
+  assert.equal(harness.element("filename").textContent, "photo.jpg");
+  assert.equal(harness.element("file-details").textContent, "640 × 480 px · 1.0 KiB");
+  assert.equal(harness.element("preview").width, 640);
+  assert.equal(harness.element("preview").height, 480);
+  assert.equal(harness.element("predict").disabled, false);
+  assert.equal(harness.element("predict-text").textContent, "开始识别");
+  assert.equal(predictCalls, 0);
+  assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/predict").length, 0);
+
+  harness.element("predict").click();
+  await harness.flush();
+  assert.equal(predictCalls, 1);
+  const predictCall = harness.fetchCalls.find((call) => call.url === "/api/predict");
+  assert.equal(predictCall.headers["X-Model-Id"], "yolo_two_stage");
+  assert.match(predictCall.headers["X-Queue-Id"], /^[0-9a-f]{32}$/);
+  assert.equal(harness.element("result-card").hidden, false);
+  assert.equal(harness.element("result-zone").dataset.state, "positive");
+  assert.equal(harness.element("result-state").textContent, "识别完成");
+  assert.equal(harness.element("result-title").textContent, "已佩戴护目镜");
+  assert.equal(harness.element("result-description").textContent, "已找到人脸，并完成护目镜佩戴分类。");
+  assert.equal(harness.element("wearing-score").textContent, "92.0%");
+  assert.equal(harness.element("not-wearing-score").textContent, "8.0%");
+  assert.equal(harness.element("wearing-bar").getAttribute("aria-valuenow"), "92.0");
+  assert.equal(harness.element("dimensions").textContent, "640 × 480 px");
+  assert.equal(harness.element("timing").textContent, "本次耗时 0.32 秒 · cpu");
+  assert.equal(harness.element("download").hidden, false);
+  assert.ok(String(harness.element("download").href).startsWith("blob:test-"));
+  assert.equal(harness.element("predict-text").textContent, "再次识别");
+  assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/models").length, 2);
+  assert.equal(harness.fetchCalls.some((call) => call.url.startsWith("/api/video")), false);
+});
+
+test("video and unsupported files are rejected via picker and drag-drop, including alongside images", async () => {
+  const harness = createHarness();
+  await harness.flush();
+
+  await harness.selectFile({ name: "clip.mp4", type: "video/mp4", size: 1024 });
+  assert.equal(harness.element("dropzone").dataset.mode, "empty");
+  assert.equal(harness.element("empty-preview").hidden, false);
+  assert.equal(harness.element("image-preview").hidden, true);
+  assert.equal(harness.element("error").hidden, false);
+  assert.match(harness.element("error").textContent, /仅支持 JPG、PNG、BMP、WebP 静态图片，不支持视频/);
+  assert.equal(harness.fetchCalls.filter((call) => call.method === "POST").length, 0);
+
+  await harness.dropFiles([{ name: "clip.mp4", type: "video/mp4", size: 1024 }]);
+  assert.equal(harness.element("dropzone").dataset.mode, "empty");
+  assert.equal(harness.element("error").hidden, false);
+  assert.match(harness.element("error").textContent, /不支持视频/);
+  assert.equal(harness.fetchCalls.filter((call) => call.method === "POST").length, 0);
+
+  await harness.selectFile({ name: "notes.txt", type: "text/plain", size: 10 });
+  assert.match(harness.element("error").textContent, /请选择完整的静态 JPG、PNG、BMP 或 WebP 照片/);
+
+  await harness.selectImage();
+  assert.equal(harness.element("dropzone").dataset.mode, "filled");
+  assert.equal(harness.element("error").hidden, true);
+  const beforeCalls = harness.fetchCalls.length;
+  await harness.selectFile({ name: "movie.webm", type: "", size: 2048 });
+  assert.equal(harness.element("dropzone").dataset.mode, "filled");
+  assert.equal(harness.element("filename").textContent, "photo.jpg");
+  assert.equal(harness.element("error").hidden, false);
+  assert.match(harness.element("error").textContent, /不支持视频/);
+  assert.match(harness.element("error").textContent, /已保留原图/);
+  assert.equal(harness.fetchCalls.length, beforeCalls);
+
+  await harness.dropFiles([
+    { name: "one.jpg", type: "image/jpeg", size: 1024 },
+    { name: "clip.mp4", type: "video/mp4", size: 1024 },
+  ]);
+  assert.equal(harness.element("dropzone").dataset.mode, "filled");
+  assert.equal(harness.element("filename").textContent, "photo.jpg");
+  assert.equal(harness.element("error").hidden, false);
+  assert.match(harness.element("error").textContent, /每次请只放入一张单人照片/);
+  assert.equal(harness.fetchCalls.filter((call) => call.method === "POST").length, 0);
+
+  await harness.dropFiles([{ name: "dropped.png", type: "image/png", size: 2048 }]);
+  assert.equal(harness.element("dropzone").dataset.mode, "filled");
+  assert.equal(harness.element("filename").textContent, "dropped.png");
+  assert.equal(harness.element("error").hidden, true);
+  assert.equal(harness.fetchCalls.filter((call) => call.method === "POST").length, 0);
+});
+
+test("invalid, empty, oversized and corrupt images keep recoverable errors and preserve an existing photo", async () => {
+  const harness = createHarness();
+  await harness.flush();
+  await harness.selectFile({ name: "empty.jpg", type: "image/jpeg", size: 0 });
+  assert.equal(harness.element("dropzone").dataset.mode, "empty");
+  assert.equal(harness.element("error").hidden, false);
+  assert.match(harness.element("error").textContent, /请选择完整的静态 JPG、PNG、BMP 或 WebP 照片/);
+
+  await harness.selectFile({ name: "huge.png", type: "image/png", size: 8 * 1024 * 1024 + 1 });
+  assert.equal(harness.element("dropzone").dataset.mode, "empty");
+  assert.match(harness.element("error").textContent, /图片超过上传上限/);
+
+  await harness.selectImage();
+  assert.equal(harness.element("dropzone").dataset.mode, "filled");
+  assert.equal(harness.element("error").hidden, true);
+  const previewURL = harness.createdUrls[0].url;
+  await harness.selectFile({ name: "huge.png", type: "image/png", size: 8 * 1024 * 1024 + 1 });
+  assert.equal(harness.element("filename").textContent, "photo.jpg");
+  assert.equal(harness.element("dropzone").dataset.mode, "filled");
+  assert.equal(harness.element("error").hidden, false);
+  assert.match(harness.element("error").textContent, /图片超过上传上限/);
+  assert.match(harness.element("error").textContent, /已保留原图/);
+  assert.equal(harness.revokedUrls.includes(previewURL), false);
+
+  const corrupt = createHarness({
+    imageDecodeError: true,
+    fetchHandler(record) {
+      if (record.url === "/api/models") return jsonResponse(200, BASE_METADATA);
+      throw new Error(`unexpected ${record.method} ${record.url}`);
+    },
+  });
+  await corrupt.flush();
+  await corrupt.selectImage({ name: "broken.webp", type: "image/webp", size: 4096 });
+  assert.equal(corrupt.element("dropzone").dataset.mode, "empty");
+  assert.equal(corrupt.element("empty-preview").hidden, false);
+  assert.equal(corrupt.element("image-preview").hidden, true);
+  assert.equal(corrupt.element("file-info").hidden, true);
+  assert.equal(corrupt.element("result-card").hidden, true);
+  assert.equal(corrupt.element("error").hidden, false);
+  assert.match(corrupt.element("error").textContent, /图片无法预览/);
+  for (const item of corrupt.createdUrls) {
+    assert.ok(corrupt.revokedUrls.includes(item.url), item.url);
+  }
+  await corrupt.selectImage(); // corrupt harness still fails, but error clears before failing again
+  assert.match(corrupt.element("error").textContent, /图片无法预览/);
+});
+
+test("clear and pagehide release preview/result URLs and reset the single window for reuse", async () => {
+  const harness = createHarness({
+    fetchHandler(record) {
+      if (record.url === "/api/models") return jsonResponse(200, BASE_METADATA);
+      if (record.url === "/api/predict" && record.method === "POST") {
+        return jsonResponse(200, PREDICTION);
+      }
+      throw new Error(`unexpected ${record.method} ${record.url}`);
+    },
+  });
+  await harness.flush();
+  await harness.selectImage();
+  harness.element("predict").click();
+  await harness.flush();
+  const previewURL = harness.createdUrls[0].url;
+  const resultURL = harness.element("download").href;
+  assert.ok(previewURL.startsWith("blob:test-"));
+  assert.ok(resultURL.startsWith("blob:test-"));
+
+  harness.element("clear").click();
+  await harness.flush();
+  assert.equal(harness.element("dropzone").dataset.mode, "empty");
+  assert.equal(harness.element("empty-preview").hidden, false);
+  assert.equal(harness.element("image-preview").hidden, true);
+  assert.equal(harness.element("file-info").hidden, true);
+  assert.equal(harness.element("image-tools").hidden, true);
+  assert.equal(harness.element("result-card").hidden, true);
+  assert.equal(harness.element("error").hidden, true);
+  assert.equal(harness.element("filename").textContent, "");
+  assert.equal(harness.element("file-details").textContent, "");
+  assert.equal(harness.element("preview").src, "");
+  assert.equal(harness.element("download").hidden, true);
+  assert.equal(harness.element("download").getAttribute("href"), null);
+  assert.equal(harness.element("view-label").textContent, "查看结果");
+  assert.ok(harness.revokedUrls.includes(previewURL));
+  assert.ok(harness.revokedUrls.includes(resultURL));
+
+  await harness.selectImage({ name: "second.png", type: "image/png", size: 2048 });
+  harness.element("predict").click();
+  await harness.flush();
+  const previewURL2 = harness.element("preview").src;
+  const resultURL2 = harness.element("download").href;
+  assert.equal(harness.element("filename").textContent, "second.png");
+  assert.equal(harness.element("result-title").textContent, "已佩戴护目镜");
+  harness.dispatchWindowEvent("pagehide");
+  await harness.flush();
+  assert.equal(harness.element("dropzone").dataset.mode, "empty");
+  assert.equal(harness.element("empty-preview").hidden, false);
+  assert.equal(harness.element("image-preview").hidden, true);
+  assert.equal(harness.element("file-info").hidden, true);
+  assert.equal(harness.element("image-tools").hidden, true);
+  assert.equal(harness.element("result-card").hidden, true);
+  assert.equal(harness.element("error").hidden, true);
+  assert.equal(harness.element("preview").src, "");
+  assert.equal(harness.element("filename").textContent, "");
+  assert.equal(harness.element("file-details").textContent, "");
+  assert.equal(harness.element("download").hidden, true);
+  assert.equal(harness.element("download").getAttribute("href"), null);
+  assert.equal(harness.element("predict").disabled, true);
+  assert.ok(harness.revokedUrls.includes(previewURL2));
+  assert.ok(harness.revokedUrls.includes(resultURL2));
+
+  await harness.selectImage({ name: "third.jpg", type: "image/jpeg", size: 1024 });
+  assert.equal(harness.element("dropzone").dataset.mode, "filled");
+  assert.equal(harness.element("filename").textContent, "third.jpg");
+  assert.equal(harness.element("predict").disabled, false);
+  assert.equal(harness.element("result-card").hidden, true);
+});
+
 test("queue polling shows accurate copy without hard-coded seconds, only polls the queued request, and stops at execution/completion", async () => {
   let predictResolve;
   const queueAheads = [2, 0];
@@ -585,9 +811,7 @@ test("queue polling shows accurate copy without hard-coded seconds, only polls t
     fetchHandler(record) {
       if (record.url === "/api/models") {
         modelsCallCount += 1;
-        return jsonResponse(200, modelsCallCount === 1
-          ? BASE_METADATA
-          : models);
+        return jsonResponse(200, modelsCallCount === 1 ? BASE_METADATA : models);
       }
       if (record.url === "/api/queue") {
         return jsonResponse(200, { ahead: queueAheads.length ? queueAheads.shift() : null });
@@ -653,16 +877,12 @@ test("cancel while queued aborts the pending predict request and stops queue pol
   let queueSeen = 0;
   const harness = createHarness({
     fetchHandler(record) {
-      if (record.url === "/api/models") {
-        return jsonResponse(200, BASE_METADATA);
-      }
+      if (record.url === "/api/models") return jsonResponse(200, BASE_METADATA);
       if (record.url === "/api/queue") {
         queueSeen += 1;
         return jsonResponse(200, { ahead: 3 });
       }
-      if (record.url === "/api/predict") {
-        return new Promise(() => {});
-      }
+      if (record.url === "/api/predict") return new Promise(() => {});
       throw new Error(`unexpected ${record.url}`);
     },
   });
@@ -695,9 +915,7 @@ test("image 503/429 responses keep server errors, show recovery hints and allow 
     let predictCalls = 0;
     const harness = createHarness({
       fetchHandler(record) {
-        if (record.url === "/api/models") {
-          return jsonResponse(200, BASE_METADATA);
-        }
+        if (record.url === "/api/models") return jsonResponse(200, BASE_METADATA);
         if (record.url === "/api/predict") {
           predictCalls += 1;
           if (predictCalls === 1) {
@@ -755,14 +973,12 @@ test("image disconnect/timeout shows clear recovery text and allows retry", asyn
   let predictCalls = 0;
   const harness = createHarness({
     fetchHandler(record) {
-      if (record.url === "/api/models") {
-        return jsonResponse(200, BASE_METADATA);
-      }
+      if (record.url === "/api/models") return jsonResponse(200, BASE_METADATA);
       if (record.url === "/api/predict") {
         predictCalls += 1;
         return Promise.reject(new TypeError("Failed to fetch"));
       }
-      throw new Error(`unexpected ${record.url}`);
+      throw new Error(`unexpected ${record.method} ${record.url}`);
     },
   });
   await harness.flush();
@@ -779,799 +995,31 @@ test("image disconnect/timeout shows clear recovery text and allows retry", asyn
   assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/queue").length, 0);
 });
 
-test("video 503 keeps server error with retention hint and re-enables retry", async () => {
-  const metadata = { ...BASE_METADATA, video: VIDEO_CAPABILITIES };
+test("invalid predict response hides stale result sections and malformed payloads are recoverable", async () => {
+  let calls = 0;
   const harness = createHarness({
-    metadata,
     fetchHandler(record) {
-      if (record.url === "/api/models") {
-        return jsonResponse(200, metadata);
-      }
-      if (record.url.startsWith("/api/video?") && record.method === "POST") {
-        return jsonResponse(503, { error: "视频分析队列已满，请稍后再试。" });
-      }
-      throw new Error(`unexpected ${record.method} ${record.url}`);
-    },
-  });
-  await harness.flush();
-  await harness.selectVideo();
-  assert.equal(harness.element("video-analyze").disabled, false);
-  harness.element("video-analyze").click();
-  await harness.flush();
-  assert.equal(harness.element("video-result-zone").dataset.state, "error");
-  assert.equal(
-    harness.element("video-result-title").textContent,
-    "视频分析服务繁忙",
-    harness.element("video-result-description").textContent,
-  );
-  const description = harness.element("video-result-description").textContent;
-  assert.match(description, /视频分析队列已满，请稍后再试。/);
-  assert.match(description, /当前视频已保留/);
-  assert.match(description, /再次分析/);
-  assert.equal(harness.element("video-analyze").disabled, false);
-  assert.equal(harness.element("video-analyze-text").textContent, "再次分析");
-  await harness.advance(10000);
-  assert.equal(harness.fetchCalls.filter((call) => call.url.startsWith("/api/video/")).length, 0);
-});
-
-test("video polling uses 650ms only for the active task and stops on completion and cancel", async () => {
-  const metadata = { ...BASE_METADATA, video: VIDEO_CAPABILITIES };
-  let pollIndex = 0;
-  const pollResponses = [
-    { task_id: "task-1", status: "queued", queue_position: 1 },
-    {
-      task_id: "task-1",
-      status: "processing",
-      progress: {
-        stage: "analyzing",
-        percent: 50,
-        sampled_frames: 5,
-        timestamp_ms: 1000,
-        duration_ms: 10000,
-      },
-      video: { duration_ms: 10000 },
-    },
-    { task_id: "task-1", status: "succeeded", result: VIDEO_RESULT },
-  ];
-  const harness = createHarness({
-    metadata,
-    fetchHandler(record) {
-      if (record.url === "/api/models") {
-        return jsonResponse(200, metadata);
-      }
-      if (record.url.startsWith("/api/video?") && record.method === "POST") {
-        return jsonResponse(202, pollResponses[0]);
-      }
-      if (record.url === "/api/video/task-1" && record.method === "GET") {
-        const snapshot = pollResponses[pollIndex];
-        pollIndex += 1;
-        return jsonResponse(200, snapshot);
-      }
-      throw new Error(`unexpected ${record.method} ${record.url}`);
-    },
-  });
-  await harness.flush();
-  await harness.selectVideo();
-  harness.element("video-analyze").click();
-  await harness.flush();
-  assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/video/task-1").length, 0);
-  assert.equal(
-    harness.element("video-result-title").textContent,
-    "视频任务排队中",
-    harness.element("video-result-description").textContent,
-  );
-
-  await harness.advance(649);
-  assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/video/task-1").length, 0);
-  await harness.advance(1);
-  assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/video/task-1").length, 1);
-  assert.equal(harness.element("video-result-title").textContent, "视频任务排队中");
-  await harness.advance(650);
-  assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/video/task-1").length, 2);
-  assert.equal(harness.element("video-result-title").textContent, "正在分析视频");
-  assert.match(harness.element("video-result-description").textContent, /逐帧分析/);
-  await harness.advance(650);
-  assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/video/task-1").length, 3);
-  assert.equal(harness.element("video-result-title").textContent, "全程佩戴");
-  assert.equal(harness.element("video-analyze").disabled, false);
-  assert.equal(harness.element("video-analyze-text").textContent, "再次分析");
-  await harness.advance(10000);
-  assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/video/task-1").length, 3);
-
-  let cancelPollIndex = 0;
-  const cancelHarness = createHarness({
-    metadata,
-    fetchHandler(record) {
-      if (record.url === "/api/models") {
-        return jsonResponse(200, metadata);
-      }
-      if (record.url.startsWith("/api/video?") && record.method === "POST") {
-        return jsonResponse(202, { task_id: "task-2", status: "queued", queue_position: 1 });
-      }
-      if (record.url === "/api/video/task-2" && record.method === "GET") {
-        cancelPollIndex += 1;
-        return jsonResponse(200, { task_id: "task-2", status: "queued", queue_position: 1 });
-      }
-      if (record.url === "/api/video/task-2" && record.method === "DELETE") {
-        return jsonResponse(200, { task_id: "task-2", status: "cancelled" });
-      }
-      throw new Error(`unexpected ${record.method} ${record.url}`);
-    },
-  });
-  await cancelHarness.flush();
-  await cancelHarness.selectVideo();
-  cancelHarness.element("video-analyze").click();
-  await cancelHarness.flush();
-  await cancelHarness.advance(650);
-  assert.equal(cancelPollIndex, 1);
-  assert.equal(cancelHarness.element("video-cancel").hidden, false);
-  cancelHarness.element("video-cancel").click();
-  await cancelHarness.flush();
-  assert.equal(cancelHarness.element("video-result-state").textContent, "已取消");
-  assert.equal(cancelHarness.element("video-result-title").textContent, "已取消视频分析");
-  assert.equal(cancelHarness.element("video-analyze").disabled, false);
-  await cancelHarness.advance(10000);
-  assert.equal(cancelPollIndex, 1);
-  assert.equal(cancelHarness.fetchCalls.filter((call) => call.method === "DELETE").length, 1);
-});
-
-test("video polling disconnects after three consecutive failures with clear connection status", async () => {
-  const metadata = { ...BASE_METADATA, video: VIDEO_CAPABILITIES };
-  let polls = 0;
-  const harness = createHarness({
-    metadata,
-    fetchHandler(record) {
-      if (record.url === "/api/models") {
-        return jsonResponse(200, metadata);
-      }
-      if (record.url.startsWith("/api/video?") && record.method === "POST") {
-        return jsonResponse(202, { task_id: "task-3", status: "processing", progress: { stage: "analyzing", percent: 0, sampled_frames: 0, timestamp_ms: 0, duration_ms: 10000 } });
-      }
-      if (record.url === "/api/video/task-3" && record.method === "GET") {
-        polls += 1;
-        return Promise.reject(new TypeError("Failed to fetch"));
-      }
-      throw new Error(`unexpected ${record.method} ${record.url}`);
-    },
-  });
-  await harness.flush();
-  await harness.selectVideo();
-  harness.element("video-analyze").click();
-  await harness.flush();
-  await harness.advance(650);
-  assert.equal(polls, 1);
-  await harness.advance(650);
-  assert.equal(polls, 2);
-  await harness.advance(650);
-  assert.equal(polls, 3);
-  assert.equal(harness.element("video-result-zone").dataset.state, "error");
-  assert.equal(harness.element("video-result-title").textContent, "视频分析未完成");
-  assert.match(harness.element("video-result-description").textContent, /无法连接本机识别服务/);
-  assert.equal(harness.element("connection").textContent, "本机服务连接中断");
-  assert.equal(harness.element("video-analyze").disabled, false);
-  await harness.advance(10000);
-  assert.equal(polls, 3);
-});
-
-function videoMetadata() {
-  return { ...BASE_METADATA, video: VIDEO_CAPABILITIES };
-}
-
-test("static audit: one unified window accepts both images and videos and routes by type", () => {
-  assert.equal((INDEX_HTML.match(/<input\b[^>]*type="file"/g) || []).length, 1);
-  for (const id of ["file", "choose", "workspace", "result-card"]) {
-    assert.equal((INDEX_HTML.match(new RegExp(`\\bid="${id}"`, "g")) || []).length, 1, id);
-  }
-  for (const removed of [
-    'id="try-image"', 'id="try-video"', 'id="video-dropzone"', 'id="video-empty-preview"',
-    'id="video-choose"', 'id="video-file"', 'id="video-result-card"', 'id="video-filename"',
-    'id="video-replace"', 'id="video-clear"',
-  ]) {
-    assert.equal(INDEX_HTML.includes(removed), false, removed);
-  }
-  const inputTag = INDEX_HTML.match(/<input\b[^>]*type="file"[^>]*>/)[0];
-  for (const token of [".jpg", ".jpeg", ".png", ".bmp", ".webp", ".mp4", "video/mp4", "image/jpeg"]) {
-    assert.ok(inputTag.includes(token), token);
-  }
-  const chooseTag = INDEX_HTML.match(/<button\b[^>]*id="choose"[^>]*>[\s\S]*?<\/button>/)[0];
-  assert.match(chooseTag, /type="button"/);
-  assert.match(chooseTag, /选择图片或短视频/);
-  assert.match(INDEX_HTML, /<section id="workspace" class="workspace"/);
-  for (const id of [
-    "empty-preview", "image-preview", "video-preview", "file-info", "image-tools", "video-options",
-    "video-local-note", "video-error", "video-tools", "result-image-panel", "result-video-panel",
-    "result-state", "video-result-state", "result-heading-title", "result-heading-icon",
-  ]) {
-    assert.match(INDEX_HTML, new RegExp(`id="${id}"`), id);
-  }
-  for (const id of [
-    "image-preview", "video-preview", "file-info", "image-tools", "video-options",
-    "video-local-note", "video-tools", "result-image-panel", "result-video-panel", "video-cancel",
-  ]) {
-    const start = INDEX_HTML.indexOf(`id="${id}"`);
-    const open = INDEX_HTML.lastIndexOf("<", start);
-    const end = INDEX_HTML.indexOf(">", start);
-    assert.match(INDEX_HTML.slice(open, end), /\bhidden\b/, id);
-  }
-  assert.match(INDEX_HTML, /<span id="video-result-state" class="status-pill" hidden>/);
-  assert.match(INDEX_HTML, /<nav class="topnav"[\s\S]*?href="#workspace"[\s\S]*?href="#support"[\s\S]*?<\/nav>/);
-  assert.doesNotMatch(INDEX_HTML, /href="#try-(?:image|video)"/);
-  for (const [name, source] of [["src/app.ts", APP_TS], ["dist/app.js", APP_SOURCE]]) {
-    assert.match(source, /VideoLogic\.classifyInputFile\(/, name);
-    assert.doesNotMatch(source, /video-dropzone|video-file|video-result-card|try-video|nav-video/, name);
-  }
-});
-
-test("unified window defaults to one empty upload zone and adapts when video is unavailable", async () => {
-  const metadata = videoMetadata();
-  const harness = createHarness({
-    metadata,
-    fetchHandler(record) {
-      if (record.url === "/api/models") return jsonResponse(200, metadata);
-      throw new Error(`unexpected ${record.method} ${record.url}`);
-    },
-  });
-  await harness.flush();
-  assert.equal(harness.element("workspace").dataset.kind, "empty");
-  assert.equal(harness.element("empty-preview").hidden, false);
-  assert.equal(harness.element("file-info").hidden, true);
-  for (const id of [
-    "image-preview", "video-preview", "image-tools", "video-options", "video-local-note",
-    "video-tools", "result-card", "result-image-panel", "result-video-panel",
-    "result-state", "video-result-state", "video-cancel", "view-result",
-  ]) {
-    assert.equal(harness.element(id).hidden, true, id);
-  }
-  assert.equal(harness.element("predict").disabled, true);
-  assert.equal(harness.element("video-analyze").disabled, true);
-  assert.match(harness.element("formats").textContent, /图片/);
-  assert.match(harness.element("formats").textContent, /MP4/);
-  assert.match(harness.element("empty-hint").textContent, /MP4/);
-  assert.equal(harness.fetchCalls.length, 1);
-
-  const imageOnly = createHarness();
-  await imageOnly.flush();
-  assert.match(imageOnly.element("formats").textContent, /JPG/);
-  assert.doesNotMatch(imageOnly.element("formats").textContent, /MP4/);
-  assert.match(imageOnly.element("empty-hint").textContent, /单人照片/);
-});
-
-test("unified window routes image and video in one window with no crosstalk and no implicit resubmit", async () => {
-  const metadata = videoMetadata();
-  let predictCalls = 0;
-  let videoPostCalls = 0;
-  const harness = createHarness({
-    metadata,
-    fetchHandler(record) {
-      if (record.url === "/api/models") return jsonResponse(200, metadata);
-      if (record.url === "/api/predict" && record.method === "POST") {
-        predictCalls += 1;
+      if (record.url === "/api/models") return jsonResponse(200, BASE_METADATA);
+      if (record.url === "/api/predict") {
+        calls += 1;
+        if (calls === 1) return jsonResponse(200, { label: "unexpected_label", image_size: { width: 1, height: 1 }, elapsed_ms: 1, device: "cpu" });
         return jsonResponse(200, PREDICTION);
-      }
-      if (record.url.startsWith("/api/video?") && record.method === "POST") {
-        videoPostCalls += 1;
-        return jsonResponse(202, { task_id: "task-flow-1", status: "succeeded", result: VIDEO_RESULT });
       }
       throw new Error(`unexpected ${record.method} ${record.url}`);
     },
   });
   await harness.flush();
   await harness.selectImage();
-  assert.equal(harness.element("workspace").dataset.kind, "image");
-  assert.equal(harness.element("image-preview").hidden, false);
-  assert.equal(harness.element("video-preview").hidden, true);
-  assert.equal(harness.element("image-tools").hidden, false);
-  assert.equal(harness.element("video-tools").hidden, true);
-  assert.equal(harness.element("video-options").hidden, true);
-  assert.equal(harness.element("video-local-note").hidden, true);
-  assert.equal(harness.element("file-info").hidden, false);
-  assert.equal(harness.element("filename").textContent, "photo.jpg");
-  assert.equal(harness.element("file-details").textContent, "640 × 480 px · 1.0 KiB");
-  assert.equal(harness.element("result-card").hidden, true);
-  assert.equal(harness.element("result-image-panel").hidden, false);
-  assert.equal(harness.element("result-video-panel").hidden, true);
-  assert.equal(harness.element("result-state").hidden, false);
-  assert.equal(harness.element("video-result-state").hidden, true);
-  assert.equal(harness.element("predict").disabled, false);
-  assert.equal(harness.element("video-analyze").disabled, true);
-  assert.equal(harness.element("result-heading-title").textContent, "识别结果");
-  assert.equal(harness.element("result-heading-icon").getAttribute("href"), "#i-goggles-check");
-  assert.equal(predictCalls, 0);
-  assert.equal(videoPostCalls, 0);
-
   harness.element("predict").click();
   await harness.flush();
-  assert.equal(predictCalls, 1);
-  assert.equal(harness.element("result-card").hidden, false);
-  assert.equal(harness.element("result-image-panel").hidden, false);
-  assert.equal(harness.element("result-video-panel").hidden, true);
-  assert.equal(harness.element("result-title").textContent, "已佩戴护目镜");
-  assert.equal(harness.element("result-state").textContent, "识别完成");
-  assert.equal(harness.element("video-result-title").textContent, "");
-  assert.equal(harness.element("result-heading-title").textContent, "识别结果");
-  const imagePreviewURL = harness.createdUrls[0].url;
-  const imageDownloadURL = harness.element("download").href;
-  assert.ok(imagePreviewURL.startsWith("blob:test-"));
-  assert.ok(imageDownloadURL.startsWith("blob:test-"));
-
-  await harness.selectVideo();
-  assert.equal(videoPostCalls, 0);
-  assert.equal(harness.element("workspace").dataset.kind, "video");
-  assert.equal(harness.element("image-preview").hidden, true);
-  assert.equal(harness.element("video-preview").hidden, false);
-  assert.equal(harness.element("image-tools").hidden, true);
-  assert.equal(harness.element("video-tools").hidden, false);
-  assert.equal(harness.element("video-options").hidden, false);
-  assert.equal(harness.element("video-local-note").hidden, false);
-  assert.equal(harness.element("file-info").hidden, false);
-  assert.equal(harness.element("filename").textContent, "clip.mp4");
-  assert.match(harness.element("file-details").textContent, /10 秒 · 640 × 360 px/);
-  assert.equal(harness.element("result-card").hidden, true);
-  assert.equal(harness.element("result-image-panel").hidden, true);
-  assert.equal(harness.element("result-video-panel").hidden, false);
-  assert.equal(harness.element("result-title").textContent, "");
+  assert.equal(harness.element("result-zone").dataset.state, "error");
+  assert.equal(harness.element("result-title").textContent, "本次未完成识别");
+  assert.match(harness.element("result-description").textContent, /识别结果格式无效/);
+  assert.equal(harness.element("scores").hidden, true);
   assert.equal(harness.element("download").hidden, true);
-  assert.equal(harness.element("download").getAttribute("href"), null);
-  assert.equal(harness.element("video-result-title").textContent, "");
-  assert.equal(harness.element("result-state").hidden, true);
-  assert.equal(harness.element("video-result-state").hidden, false);
-  assert.equal(harness.element("predict").disabled, true);
-  assert.equal(harness.element("video-analyze").disabled, false);
-  assert.equal(harness.element("result-heading-title").textContent, "视频分析结果");
-  assert.equal(harness.element("result-heading-icon").getAttribute("href"), "#i-video");
-  assert.ok(harness.revokedUrls.includes(imagePreviewURL));
-  assert.ok(harness.revokedUrls.includes(imageDownloadURL));
-  assert.equal(predictCalls, 1);
-  const videoPreviewURL = harness.element("video-player").src;
-  assert.ok(videoPreviewURL.startsWith("blob:test-"));
-
-  harness.element("video-analyze").click();
-  await harness.flush();
-  assert.equal(videoPostCalls, 1);
-  assert.equal(harness.element("result-card").hidden, false);
-  assert.equal(harness.element("result-image-panel").hidden, true);
-  assert.equal(harness.element("result-video-panel").hidden, false);
-  assert.equal(harness.element("video-result-title").textContent, "全程佩戴");
-  assert.equal(harness.element("video-result-state").textContent, "分析完成");
-  assert.equal(harness.element("result-state").textContent, "");
-  assert.equal(harness.element("video-analyze-text").textContent, "再次分析");
-  assert.equal(harness.element("result-title").textContent, "");
-  const videoDownloadURL = harness.element("video-download").href;
-  assert.ok(videoDownloadURL.startsWith("blob:test-"));
-
-  await harness.selectImage({ name: "second.png", type: "image/png", size: 2048 });
-  assert.equal(harness.element("workspace").dataset.kind, "image");
-  assert.equal(harness.element("image-preview").hidden, false);
-  assert.equal(harness.element("video-preview").hidden, true);
-  assert.equal(harness.element("image-tools").hidden, false);
-  assert.equal(harness.element("video-tools").hidden, true);
-  assert.equal(harness.element("video-options").hidden, true);
-  assert.equal(harness.element("video-local-note").hidden, true);
-  assert.equal(harness.element("result-card").hidden, true);
-  assert.equal(harness.element("result-video-panel").hidden, true);
-  assert.equal(harness.element("result-image-panel").hidden, false);
-  assert.equal(harness.element("video-result-title").textContent, "");
-  assert.equal(harness.element("video-download").hidden, true);
-  assert.equal(harness.element("filename").textContent, "second.png");
   assert.equal(harness.element("predict").disabled, false);
-  assert.equal(harness.element("video-analyze").disabled, true);
-  assert.equal(predictCalls, 1);
-  assert.equal(videoPostCalls, 1);
-  assert.ok(harness.revokedUrls.includes(videoPreviewURL));
-  assert.ok(harness.revokedUrls.includes(videoDownloadURL));
-  assert.equal(harness.element("video-player").src, "");
-
   harness.element("predict").click();
   await harness.flush();
-  assert.equal(predictCalls, 2);
+  assert.equal(harness.element("result-zone").dataset.state, "positive");
   assert.equal(harness.element("result-title").textContent, "已佩戴护目镜");
-  assert.equal(harness.element("result-card").hidden, false);
-});
-
-test("selecting a video while image prediction is pending aborts it and ignores late results", async () => {
-  const metadata = videoMetadata();
-  let resolvePredict = null;
-  let predictCalls = 0;
-  let videoPostCalls = 0;
-  const harness = createHarness({
-    metadata,
-    fetchHandler(record) {
-      if (record.url === "/api/models") return jsonResponse(200, metadata);
-      if (record.url === "/api/predict" && record.method === "POST") {
-        predictCalls += 1;
-        return new Promise((resolve) => {
-          resolvePredict = resolve;
-        });
-      }
-      if (record.url.startsWith("/api/video?") && record.method === "POST") {
-        videoPostCalls += 1;
-        return jsonResponse(202, { task_id: "task-video-1", status: "succeeded", result: VIDEO_RESULT });
-      }
-      throw new Error(`unexpected ${record.method} ${record.url}`);
-    },
-  });
-  await harness.flush();
-  await harness.selectImage();
-  harness.element("predict").click();
-  await harness.flush();
-  const predictCall = harness.fetchCalls.find((call) => call.url === "/api/predict");
-  assert.ok(predictCall);
-  assert.equal(predictCall.signal.aborted, false);
-  assert.equal(harness.element("result-card").hidden, false);
-  assert.equal(harness.element("result-zone").dataset.state, "busy");
-
-  await harness.selectVideo();
-  assert.equal(predictCall.signal.aborted, true);
-  assert.equal(predictCalls, 1);
-  assert.equal(videoPostCalls, 0);
-  assert.equal(harness.element("workspace").dataset.kind, "video");
-  assert.equal(harness.element("image-tools").hidden, true);
-  assert.equal(harness.element("video-tools").hidden, false);
-  assert.equal(harness.element("result-card").hidden, true);
-  assert.equal(harness.element("result-title").textContent, "");
-  assert.equal(harness.element("video-result-title").textContent, "");
-
-  resolvePredict(jsonResponse(200, PREDICTION));
-  await harness.flush();
-  assert.equal(harness.element("result-card").hidden, true);
-  assert.equal(harness.element("result-title").textContent, "");
-  assert.equal(harness.element("video-result-title").textContent, "");
-  assert.equal(harness.element("workspace").dataset.kind, "video");
-  assert.equal(harness.element("video-analyze").disabled, false);
-  assert.equal(predictCalls, 1);
-  assert.equal(videoPostCalls, 0);
-
-  harness.element("video-analyze").click();
-  await harness.flush();
-  assert.equal(videoPostCalls, 1);
-  assert.equal(harness.element("video-result-title").textContent, "全程佩戴");
-  assert.equal(harness.element("result-card").hidden, false);
-});
-
-test("switching file type during active video analysis cancels the server task and stops polling", async () => {
-  const metadata = videoMetadata();
-  let videoPostCalls = 0;
-  let pollCalls = 0;
-  let deleteCalls = 0;
-  let predictCalls = 0;
-  const harness = createHarness({
-    metadata,
-    fetchHandler(record) {
-      if (record.url === "/api/models") return jsonResponse(200, metadata);
-      if (record.url.startsWith("/api/video?") && record.method === "POST") {
-        videoPostCalls += 1;
-        return jsonResponse(202, { task_id: "task-live", status: "queued", queue_position: 1 });
-      }
-      if (record.url === "/api/video/task-live" && record.method === "GET") {
-        pollCalls += 1;
-        return jsonResponse(200, { task_id: "task-live", status: "queued", queue_position: 1 });
-      }
-      if (record.url === "/api/video/task-live" && record.method === "DELETE") {
-        deleteCalls += 1;
-        return jsonResponse(200, { task_id: "task-live", status: "cancelled" });
-      }
-      if (record.url === "/api/predict" && record.method === "POST") {
-        predictCalls += 1;
-        return jsonResponse(200, PREDICTION);
-      }
-      throw new Error(`unexpected ${record.method} ${record.url}`);
-    },
-  });
-  await harness.flush();
-  await harness.selectVideo();
-  const videoPreviewURL = harness.element("video-player").src;
-  harness.element("video-analyze").click();
-  await harness.flush();
-  assert.equal(videoPostCalls, 1);
-  assert.equal(harness.element("result-card").hidden, false);
-  await harness.advance(650);
-  assert.equal(pollCalls, 1);
-
-  await harness.selectImage();
-  await harness.flush();
-  assert.equal(deleteCalls, 1);
-  assert.equal(predictCalls, 0);
-  assert.equal(harness.element("workspace").dataset.kind, "image");
-  assert.equal(harness.element("image-preview").hidden, false);
-  assert.equal(harness.element("image-tools").hidden, false);
-  assert.equal(harness.element("video-preview").hidden, true);
-  assert.equal(harness.element("video-tools").hidden, true);
-  assert.equal(harness.element("video-options").hidden, true);
-  assert.equal(harness.element("result-card").hidden, true);
-  assert.equal(harness.element("video-result-title").textContent, "");
-  assert.equal(harness.element("result-title").textContent, "");
-  assert.equal(harness.element("video-player").src, "");
-  assert.ok(harness.revokedUrls.includes(videoPreviewURL));
-
-  await harness.advance(5000);
-  assert.equal(pollCalls, 1);
-  assert.equal(videoPostCalls, 1);
-  assert.equal(deleteCalls, 1);
-  assert.equal(predictCalls, 0);
-
-  harness.element("predict").click();
-  await harness.flush();
-  assert.equal(predictCalls, 1);
-  assert.equal(harness.element("result-title").textContent, "已佩戴护目镜");
-  assert.equal(harness.element("result-card").hidden, false);
-});
-
-test("explicit video cancel keeps the video preview, shows cancelled state and never auto-restarts", async () => {
-  const metadata = videoMetadata();
-  let videoPostCalls = 0;
-  let pollCalls = 0;
-  let deleteCalls = 0;
-  const harness = createHarness({
-    metadata,
-    fetchHandler(record) {
-      if (record.url === "/api/models") return jsonResponse(200, metadata);
-      if (record.url.startsWith("/api/video?") && record.method === "POST") {
-        videoPostCalls += 1;
-        return jsonResponse(202, { task_id: "task-cancel", status: "queued", queue_position: 1 });
-      }
-      if (record.url === "/api/video/task-cancel" && record.method === "GET") {
-        pollCalls += 1;
-        return jsonResponse(200, { task_id: "task-cancel", status: "queued", queue_position: 1 });
-      }
-      if (record.url === "/api/video/task-cancel" && record.method === "DELETE") {
-        deleteCalls += 1;
-        return jsonResponse(200, { task_id: "task-cancel", status: "cancelled" });
-      }
-      throw new Error(`unexpected ${record.method} ${record.url}`);
-    },
-  });
-  await harness.flush();
-  await harness.selectVideo();
-  harness.element("video-analyze").click();
-  await harness.flush();
-  await harness.advance(650);
-  assert.equal(pollCalls, 1);
-  assert.equal(harness.element("video-cancel").hidden, false);
-
-  harness.element("video-cancel").click();
-  await harness.flush();
-  assert.equal(deleteCalls, 1);
-  assert.equal(harness.element("workspace").dataset.kind, "video");
-  assert.equal(harness.element("video-preview").hidden, false);
-  assert.equal(harness.element("image-preview").hidden, true);
-  assert.equal(harness.element("result-card").hidden, false);
-  assert.equal(harness.element("result-image-panel").hidden, true);
-  assert.equal(harness.element("result-video-panel").hidden, false);
-  assert.equal(harness.element("video-result-zone").dataset.state, "cancelled");
-  assert.equal(harness.element("video-result-title").textContent, "已取消视频分析");
-  assert.equal(harness.element("video-cancel").hidden, true);
-  assert.equal(harness.element("video-analyze").disabled, false);
-  assert.equal(harness.element("video-analyze-text").textContent, "再次分析");
-
-  await harness.advance(10000);
-  assert.equal(videoPostCalls, 1);
-  assert.equal(pollCalls, 1);
-  assert.equal(deleteCalls, 1);
-
-  harness.element("video-analyze").click();
-  await harness.flush();
-  assert.equal(videoPostCalls, 2);
-});
-
-test("selecting another video while the previous task is cancelling waits for cleanup before posting", async () => {
-  const metadata = videoMetadata();
-  let videoPostCalls = 0;
-  let resolveDelete = null;
-  const order = [];
-  const harness = createHarness({
-    metadata,
-    fetchHandler(record) {
-      if (record.url === "/api/models") return jsonResponse(200, metadata);
-      if (record.url.startsWith("/api/video?") && record.method === "POST") {
-        videoPostCalls += 1;
-        order.push(`post-${videoPostCalls}`);
-        if (videoPostCalls === 1) {
-          return jsonResponse(202, { task_id: "task-old", status: "queued", queue_position: 1 });
-        }
-        return jsonResponse(202, { task_id: "task-new", status: "succeeded", result: VIDEO_RESULT });
-      }
-      if (record.url === "/api/video/task-old" && record.method === "GET") {
-        return jsonResponse(200, { task_id: "task-old", status: "queued", queue_position: 1 });
-      }
-      if (record.url === "/api/video/task-old" && record.method === "DELETE") {
-        order.push("delete-request");
-        return new Promise((resolve) => {
-          resolveDelete = () => {
-            order.push("delete-finished");
-            resolve(jsonResponse(200, { task_id: "task-old", status: "cancelled" }));
-          };
-        });
-      }
-      throw new Error(`unexpected ${record.method} ${record.url}`);
-    },
-  });
-  await harness.flush();
-  await harness.selectVideo();
-  harness.element("video-analyze").click();
-  await harness.flush();
-  assert.equal(videoPostCalls, 1);
-
-  await harness.selectVideo({ name: "next.mp4", type: "video/mp4", size: 2048 });
-  await harness.flush();
-  assert.deepEqual(order, ["post-1", "delete-request"]);
-  assert.equal(harness.element("workspace").dataset.kind, "video");
-  assert.equal(harness.element("filename").textContent, "next.mp4");
-  assert.equal(harness.element("result-card").hidden, true);
-
-  harness.element("video-analyze").click();
-  await harness.flush();
-  assert.equal(videoPostCalls, 1);
-  assert.equal(harness.element("video-analyze-text").textContent, "上传校验中…");
-
-  resolveDelete();
-  await harness.flush();
-  assert.equal(videoPostCalls, 2);
-  assert.deepEqual(order, ["post-1", "delete-request", "delete-finished", "post-2"]);
-  assert.equal(harness.element("result-card").hidden, false);
-  assert.equal(harness.element("video-result-title").textContent, "全程佩戴");
-});
-
-test("clear and pagehide release preview/result object URLs and cancel active server work", async () => {
-  const metadata = videoMetadata();
-  let deleteCalls = [];
-  const harness = createHarness({
-    metadata,
-    fetchHandler(record) {
-      if (record.url === "/api/models") return jsonResponse(200, metadata);
-      if (record.url === "/api/predict" && record.method === "POST") return jsonResponse(200, PREDICTION);
-      throw new Error(`unexpected ${record.method} ${record.url}`);
-    },
-  });
-  await harness.flush();
-  await harness.selectImage();
-  harness.element("predict").click();
-  await harness.flush();
-  const imagePreviewURL = harness.createdUrls[0].url;
-  const imageResultURL = harness.element("download").href;
-  harness.element("clear").click();
-  await harness.flush();
-  assert.equal(harness.element("workspace").dataset.kind, "empty");
-  assert.equal(harness.element("empty-preview").hidden, false);
-  assert.equal(harness.element("file-info").hidden, true);
-  assert.equal(harness.element("image-tools").hidden, true);
-  assert.equal(harness.element("result-card").hidden, true);
-  assert.equal(harness.element("error").hidden, true);
-  assert.ok(harness.revokedUrls.includes(imagePreviewURL));
-  assert.ok(harness.revokedUrls.includes(imageResultURL));
-
-  const videoHarness = createHarness({
-    metadata,
-    fetchHandler(record) {
-      if (record.url === "/api/models") return jsonResponse(200, metadata);
-      if (record.url.startsWith("/api/video?") && record.method === "POST") {
-        return jsonResponse(202, { task_id: "task-page", status: "processing", progress: { stage: "analyzing", percent: 10, sampled_frames: 1, timestamp_ms: 0, duration_ms: 10000 } });
-      }
-      if (record.url === "/api/video/task-page" && record.method === "GET") {
-        return jsonResponse(200, { task_id: "task-page", status: "processing", progress: { stage: "analyzing", percent: 10, sampled_frames: 1, timestamp_ms: 0, duration_ms: 10000 } });
-      }
-      if (record.url === "/api/video/task-page" && record.method === "DELETE") {
-        deleteCalls.push(record);
-        return jsonResponse(200, { task_id: "task-page", status: "cancelled" });
-      }
-      throw new Error(`unexpected ${record.method} ${record.url}`);
-    },
-  });
-  await videoHarness.flush();
-  await videoHarness.selectVideo();
-  const videoPreviewURL = videoHarness.element("video-player").src;
-  videoHarness.element("video-analyze").click();
-  await videoHarness.flush();
-  await videoHarness.advance(650);
-  const pollsBefore = videoHarness.fetchCalls.filter((call) => call.url === "/api/video/task-page" && call.method === "GET").length;
-  assert.equal(pollsBefore, 1);
-
-  videoHarness.dispatchWindowEvent("pagehide");
-  await videoHarness.flush();
-  assert.ok(videoHarness.revokedUrls.includes(videoPreviewURL));
-  assert.equal(videoHarness.element("video-player").src, "");
-  assert.equal(deleteCalls.length, 1);
-  assert.equal(deleteCalls[0].method, "DELETE");
-  assert.equal(deleteCalls[0].keepalive, true);
-  await videoHarness.advance(5000);
-  assert.equal(videoHarness.fetchCalls.filter((call) => call.url === "/api/video/task-page" && call.method === "GET").length, 1);
-});
-
-test("drop routes a single file by type and rejects multiple files without changing the current preview", async () => {
-  const metadata = videoMetadata();
-  const harness = createHarness({
-    metadata,
-    fetchHandler(record) {
-      if (record.url === "/api/models") return jsonResponse(200, metadata);
-      throw new Error(`unexpected ${record.method} ${record.url}`);
-    },
-  });
-  await harness.flush();
-  await harness.selectImage();
-  await harness.dropFiles([
-    { name: "one.jpg", type: "image/jpeg", size: 1024 },
-    { name: "two.mp4", type: "video/mp4", size: 1024 },
-  ]);
-  assert.equal(harness.element("error").hidden, false);
-  assert.match(harness.element("error").textContent, /每次请只放入一个图片或视频文件/);
-  assert.equal(harness.element("workspace").dataset.kind, "image");
-  assert.equal(harness.element("filename").textContent, "photo.jpg");
-  assert.equal(harness.element("image-preview").hidden, false);
-
-  await harness.dropFiles([{ name: "dropped.mp4", type: "video/mp4", size: 1024 }]);
-  await harness.advance(0);
-  await harness.flush();
-  assert.equal(harness.element("workspace").dataset.kind, "video");
-  assert.equal(harness.element("video-preview").hidden, false);
-  assert.equal(harness.element("image-preview").hidden, true);
-  assert.equal(harness.element("filename").textContent, "dropped.mp4");
-  assert.equal(harness.element("error").hidden, true);
-  assert.equal(harness.fetchCalls.filter((call) => call.url.startsWith("/api/video")).length, 0);
-});
-
-test("invalid files show recoverable errors in the unified empty state", async () => {
-  const metadata = videoMetadata();
-  const harness = createHarness({
-    metadata,
-    fetchHandler(record) {
-      if (record.url === "/api/models") return jsonResponse(200, metadata);
-      throw new Error(`unexpected ${record.method} ${record.url}`);
-    },
-  });
-  await harness.flush();
-  await harness.selectFile({ name: "notes.txt", type: "text/plain", size: 12 });
-  assert.equal(harness.element("workspace").dataset.kind, "empty");
-  assert.equal(harness.element("empty-preview").hidden, false);
-  assert.equal(harness.element("image-preview").hidden, true);
-  assert.equal(harness.element("video-preview").hidden, true);
-  assert.equal(harness.element("result-card").hidden, true);
-  assert.equal(harness.element("error").hidden, false);
-  assert.match(harness.element("error").textContent, /仅支持 JPG、PNG、BMP、WebP 图片或 MP4 短视频/);
-
-  await harness.selectImage();
-  assert.equal(harness.element("error").hidden, true);
-  assert.equal(harness.element("workspace").dataset.kind, "image");
-  assert.equal(harness.element("image-preview").hidden, false);
-  assert.equal(harness.element("predict").disabled, false);
-
-  const corruptImage = createHarness({
-    metadata,
-    imageDecodeError: true,
-    fetchHandler(record) {
-      if (record.url === "/api/models") return jsonResponse(200, metadata);
-      throw new Error(`unexpected ${record.method} ${record.url}`);
-    },
-  });
-  await corruptImage.flush();
-  await corruptImage.selectImage();
-  assert.equal(corruptImage.element("workspace").dataset.kind, "empty");
-  assert.equal(corruptImage.element("error").hidden, false);
-  assert.match(corruptImage.element("error").textContent, /图片无法预览/);
-  assert.equal(corruptImage.element("image-preview").hidden, true);
-  assert.equal(corruptImage.element("file-info").hidden, true);
-  assert.equal(corruptImage.element("result-card").hidden, true);
-  for (const item of corruptImage.createdUrls) {
-    assert.ok(corruptImage.revokedUrls.includes(item.url), item.url);
-  }
-
-  const corruptVideo = createHarness({
-    metadata,
-    videoMetadataError: true,
-    fetchHandler(record) {
-      if (record.url === "/api/models") return jsonResponse(200, metadata);
-      throw new Error(`unexpected ${record.method} ${record.url}`);
-    },
-  });
-  await corruptVideo.flush();
-  await corruptVideo.selectVideo();
-  assert.equal(corruptVideo.element("workspace").dataset.kind, "empty");
-  assert.equal(corruptVideo.element("error").hidden, false);
-  assert.match(corruptVideo.element("error").textContent, /视频无法在浏览器中预览/);
-  assert.equal(corruptVideo.element("video-preview").hidden, true);
-  assert.equal(corruptVideo.element("video-tools").hidden, true);
-  assert.equal(corruptVideo.element("video-options").hidden, true);
-  assert.equal(corruptVideo.element("file-info").hidden, true);
-  assert.equal(corruptVideo.element("result-card").hidden, true);
-  for (const item of corruptVideo.createdUrls) {
-    assert.ok(corruptVideo.revokedUrls.includes(item.url), item.url);
-  }
 });
