@@ -87,7 +87,7 @@ def partition_dev_negatives(rows: list[dict[str, str]]) -> tuple[list[dict[str, 
     return train, val, holdout
 
 
-def prepare_dataset(output: Path, *, derived_copies: bool = False) -> dict[str, object]:
+def prepare_dataset(output: Path, *, derived_copies: bool = False, hard_crops: bool = False) -> dict[str, object]:
     out = validate_cache_output(output)
     if out.exists():
         shutil.rmtree(out)
@@ -162,6 +162,41 @@ def prepare_dataset(output: Path, *, derived_copies: bool = False) -> dict[str, 
                 add_negative(row, "train", dst, name)
         shutil.rmtree(tmp)
 
+    if hard_crops:
+        import cv2
+        import numpy as np
+
+        sys.path.insert(0, str(ROOT))
+        from src.inference.goggles_geometry import scored_faces
+        from src.inference.image_io import decode_image
+
+        tmp = out / "derived_tmp"
+        tmp.mkdir(parents=True, exist_ok=True)
+        face_net = cv2.dnn.readNetFromONNX(str(ROOT / "weights/face.onnx"))
+        for row in train_neg_rows:
+            src = ROOT / row["container_path"]
+            frame = cv2.cvtColor(np.asarray(decode_image(src.read_bytes())), cv2.COLOR_RGB2BGR)
+            detections, _ = scored_faces(frame, face_net)
+            boxes = [box for box, _ in detections]
+            if not boxes:
+                continue
+            height, width = frame.shape[:2]
+            dst_scale = tmp / f"neg_train_{row['uid']}__scale075{src.suffix.lower()}"
+            small = cv2.resize(frame, (max(1, round(width * 0.75)), max(1, round(height * 0.75))), interpolation=cv2.INTER_AREA)
+            cv2.imencode(dst_scale.suffix, small)[1].tofile(str(dst_scale))
+            add_negative(row, "train", dst_scale, "scale075")
+            for index, (left, top, right, bottom) in enumerate(boxes):
+                side = 2.0 * max(right - left, bottom - top)
+                cx, cy = (left + right) / 2.0, (top + bottom) / 2.0
+                x1, y1 = max(0, round(cx - side / 2)), max(0, round(cy - side / 2))
+                x2, y2 = min(width, x1 + round(side)), min(height, y1 + round(side))
+                if x2 - x1 < 16 or y2 - y1 < 16:
+                    continue
+                dst_crop = tmp / f"neg_train_{row['uid']}__crop20_{index}{src.suffix.lower()}"
+                cv2.imencode(dst_crop.suffix, frame[y1:y2, x1:x2])[1].tofile(str(dst_crop))
+                add_negative(row, "train", dst_crop, f"crop20_{index}")
+        shutil.rmtree(tmp)
+
     by_sha: dict[str, list[dict[str, object]]] = defaultdict(list)
     for rec in records:
         by_sha[str(rec["sha256"])].append(rec)
@@ -202,6 +237,7 @@ def prepare_dataset(output: Path, *, derived_copies: bool = False) -> dict[str, 
         "exact_duplicate_groups": len(exact_dups),
         "near_duplicate_original_pairs_hamming_le_6": near,
         "derived_copies": derived_copies,
+        "hard_crops": hard_crops,
         "records": records,
         "disclaimer": "dev48 negatives are development/training data; holdout32 is untouched evaluation-only historical data, not a new blind test.",
     }
@@ -423,6 +459,7 @@ def run_train(args: argparse.Namespace) -> dict[str, object]:
         "batch": args.batch, "seed": args.seed, "lr0": args.lr0, "lrf": args.lrf,
         "weight_decay": args.weight_decay, "freeze": args.freeze, "patience": args.patience,
         "mosaic": args.mosaic, "close_mosaic": args.close_mosaic, "cos_lr": args.cos_lr,
+        "save_period": getattr(args, "save_period", -1),
         "workers": args.workers, "device": args.device, "imgsz": 640, "optimizer": "AdamW",
         "amp": True, "cache": True, "plots": False, "start": args.start,
     }
@@ -447,6 +484,7 @@ def run_train(args: argparse.Namespace) -> dict[str, object]:
         weight_decay=args.weight_decay, warmup_epochs=1.0, cos_lr=args.cos_lr,
         freeze=args.freeze, mosaic=args.mosaic, close_mosaic=args.close_mosaic,
         amp=True, cache=True, plots=False, verbose=True, deterministic=True,
+        save_period=getattr(args, "save_period", -1),
     )
     save_dir = Path(model.trainer.save_dir)
     rows = []
@@ -514,6 +552,7 @@ def main() -> None:
     prepare = sub.add_parser("prepare")
     prepare.add_argument("--output", default=str(ROOT / ".cache/dataset_work/temporary/r9_face_neg_dataset"))
     prepare.add_argument("--derived-copies", action="store_true")
+    prepare.add_argument("--hard-crops", action="store_true")
 
     recover = sub.add_parser("recover-initial")
     recover.add_argument("--onnx", default=str(ROOT / "weights/face.onnx"))
@@ -536,6 +575,7 @@ def main() -> None:
     train.add_argument("--mosaic", type=float, default=1.0)
     train.add_argument("--close-mosaic", type=int, default=10)
     train.add_argument("--cos-lr", action="store_true")
+    train.add_argument("--save-period", type=int, default=-1)
     train.add_argument("--workers", type=int, default=0)
     train.add_argument("--device", default="0")
     train.add_argument("--start", action="store_true")
@@ -546,7 +586,7 @@ def main() -> None:
 
     args = parser.parse_args()
     if args.command == "prepare":
-        print(json.dumps(prepare_dataset(Path(args.output), derived_copies=args.derived_copies), ensure_ascii=False, indent=2))
+        print(json.dumps(prepare_dataset(Path(args.output), derived_copies=args.derived_copies, hard_crops=args.hard_crops), ensure_ascii=False, indent=2))
     elif args.command == "recover-initial":
         print(json.dumps(recover_initial(Path(args.onnx), Path(args.template), Path(args.output)), ensure_ascii=False, indent=2))
     elif args.command == "train":
