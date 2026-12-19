@@ -2,14 +2,14 @@
 
 在仓库根目录使用项目 Python 环境运行。训练参数集中在 [goggles_yolo.yaml](goggles_yolo.yaml)，其中的路径相对于仓库根目录。
 
-训练第一阶段人脸框时，按[第一阶段训练说明](../docs/face_stage_training.md)准备标签后，用 `python -m scripts.train --stage face` 预检，追加 `--start` 才启动。本机参数只需填在 `local.yaml` 的 `face_train:` 中，未填写则使用内置默认值。本机 `model.face` 只负责选用已导出的兼容 ONNX，不会启动检测训练。
+训练第一阶段人脸框时，按[第一阶段训练说明](../docs/face_stage_training.md)准备标签后，用 `python -m scripts.train --stage face` 预检，追加 `--start` 才启动。本机参数只需填在 `local.yaml` 的 `face_train:` 中，未填写则使用内置默认值，但 `face_train.name` 必须显式指定固定实验名（或用 `--name`），留空或写 `auto` 会报错。本机 `model.face` 只负责选用已导出的兼容 ONNX，不会启动检测训练。
 
 ## 个人终端配置
 
 首次使用可将 [local.example.yaml](local.example.yaml) 复制为 `configs/local.yaml`（Git 忽略），把 `predict.image` 改成自己的图片路径。已有个人文件时直接编辑。YAML 中的相对路径从仓库根目录计算，Windows 路径可用正斜杠。
 
 ```powershell
-python -m scripts.train                     # 只预检，打印实际配置和输入校验值
+python -m scripts.train                     # 只预检，打印实际配置、实验名和输入校验值
 python -m scripts.train --start             # 明确启动训练
 python -m scripts.predict                   # 读取 predict.image
 python -m scripts.serve                     # 启动网页、Node 服务与常驻推理进程
@@ -23,8 +23,8 @@ python -m scripts.val --no-resize-oversize  # 临时按原图上传限制验证
 - 命令行覆盖个人 YAML。训练其余参数继承正式配置。训练和验证显式传入 `--config configs/goggles_yolo.yaml` 时跳过个人文件。没有个人文件时仍可使用下方原有命令。
 - 默认 `seed: random`。每次调用训练命令生成一次种子，短跑和正式训练共用该值。实际种子显示在启动配置、训练结束摘要和 `results/<名称>/run.json` 中。单独预检后再启动会重新抽取；要沿用预检或历史实验的种子，可传 `--seed 42`（替换为实际数值），也可在 YAML 中填写固定整数。
 - `device` 供三个命令共用，`train.device` 可单独覆盖训练设备。训练需要 CUDA，首张显卡可写 `"0"` 或 `cuda:0`。单图预测和验证未指定设备时使用 CPU。
-- 默认 `train.name: auto`。训练会检查 `results/` 和 `dataset/interim/eye_crops/`，从两处已有的最大编号往后排，如 `debug_001`、`debug_002`。预检只显示预计名称，不创建目录。正式启动时重新计算，实际名称写入 `run.json`。用 `--name trial_02` 可以为当次训练指定固定名称，已有目录不会被覆盖。
-- 自动编号只影响训练。验证、预测和网页服务仍按配置选择模型。要固定同一次实验，设置顶层 `experiment: trial_02`，它优先于 `train.name`。训练完成后推理会读取 `results/trial_02/formal/weights/best.pt`，缺失时直接报错。移除顶层 `experiment` 即可恢复自动编号。
+- 不再自动编号：默认 `train.name: null`，必须用 `--name trial_02` 或在 `configs/local.yaml` 的 `train.name` 指定固定实验名；留空或写 `auto` 会在预检时报错。预检只打印计划和实验名，不创建 `results/` 或 `dataset/interim/eye_crops/` 目录，也不会扫描已有目录递增编号。正式启动时实际名称写入 `run.json`；已有同名结果或裁片目录会报错保护，不会被覆盖。第一阶段训练和验证同理：分别用 `--stage face --name` 或 `face_train.name`、`face_val.name` 指定固定名称，留空或 `auto` 都会报错。
+- 实验名只影响训练输出目录。验证、预测和网页服务仍按配置选择模型。要固定同一次实验，设置顶层 `experiment: trial_02`，它优先于 `train.name`，但仍可被命令行 `--name` 覆盖。训练完成后推理会读取 `results/trial_02/formal/weights/best.pt`，缺失时直接报错；再次训练前请移除该行或改用新的固定实验名，避免与已有实验目录冲突。
 - 主分类权重按 `--weights`、`experiment`、`model.classifier`、发布权重的顺序选择。训练起点由 `train.initial_weights` 控制。反向排除权重即使改路径也必须匹配发布校验值。
 - `val.resize_oversize: true` 仅在开发验证时缩小超大 JPEG，原图保持不变。网页和单图预测仍按原上传限制处理。
 

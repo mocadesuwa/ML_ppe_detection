@@ -16,7 +16,7 @@
 | 识别一张图片 | `python -m scripts.predict --image "D:\照片\test.jpg"` | 输出单张图片的 JSON 结果 |
 | 批量识别 | `python -m scripts.predict --image input/` | 逐张显示结果，最后汇总数量和耗时 |
 | 使用个人配置中的图片或目录 | `python -m scripts.predict` | 读取 `predict.image` |
-| 检查训练条件 | `python -m scripts.train` | 显示配置和预计实验名，不开始训练 |
+| 检查训练条件 | `python -m scripts.train` | 显示配置和实验名，不创建目录、不开始训练 |
 | 正式训练 | `python -m scripts.train --start` | 在 CUDA 上训练并保存新实验 |
 | 验证模型 | `python -m scripts.val` | 在有标注的开发集上输出 JSON 和中文摘要 |
 
@@ -126,7 +126,7 @@ predict:
   image: input/
 
 train:
-  name: auto
+  name: trial_01  # 必填固定实验名，不能留空或写 auto
   device: "0"
   smoke_epochs: 2
   epochs: 20
@@ -138,13 +138,13 @@ val:
 
 如果使用上面的 `input/`，请在项目根目录创建该文件夹并放入照片。以后运行 `python -m scripts.predict` 即可。网页始终使用你上传的图片。`configs/local.yaml` 和 `input/` 均已加入 Git 忽略列表。
 
-命令行显式参数优先于个人配置。训练未填写的参数沿用 [goggles_yolo.yaml](configs/goggles_yolo.yaml)。训练和验证显式传入 `--config` 时会跳过个人配置。更多路径、设备和权重选项见[配置说明](configs/README.md)。
+命令行显式参数优先于个人配置。训练不再自动编号：必须在 `configs/local.yaml` 的 `train.name` 填写固定实验名，或在命令中传入 `--name <实验名>`；留空或写 `auto` 会在预检时报错。训练未填写的其他参数沿用 [goggles_yolo.yaml](configs/goggles_yolo.yaml)。训练和验证显式传入 `--config` 时会跳过个人配置。更多路径、设备和权重选项见[配置说明](configs/README.md)。
 
 ## 训练与验证
 
 ### 单独训练第一阶段（人脸定位）
 
-第一阶段和第二阶段是独立任务。要训练人脸框，请走[第一阶段训练流程](docs/face_stage_training.md)：整图预标 → 人工审核 → 单类检测训练 → ONNX 验收。默认短跑 2 轮，成功后从初始权重另跑正式训练 20 轮。本机参数在 `local.yaml` 的 `face_train:` 中覆盖。用 `python -m scripts.train --stage face` 预检，追加 `--start` 才启动。省略 `--stage`（或指定 `--stage goggles`）仍只训练眼周分类器。
+第一阶段和第二阶段是独立任务。要训练人脸框，请走[第一阶段训练流程](docs/face_stage_training.md)：整图预标 → 人工审核 → 单类检测训练 → ONNX 验收。默认短跑 2 轮，成功后从初始权重另跑正式训练 20 轮。本机参数在 `local.yaml` 的 `face_train:` 中覆盖。第一阶段同样不再自动编号：用 `--stage face --name <实验名>` 或在 `local.yaml` 的 `face_train.name` 指定固定实验名，留空或写 `auto` 会报错。用 `python -m scripts.train --stage face` 预检，追加 `--start` 才启动。省略 `--stage`（或指定 `--stage goggles`）仍只训练眼周分类器。
 
 ### 启动训练
 
@@ -162,14 +162,14 @@ python -m scripts.train --start
 
 默认先短跑 2 轮，再从同一份初始权重开始正式训练 20 轮。训练对象为眼周裁片分类器，人脸定位器保持固定。训练结束时终端会显示随机种子、耗时、裁片数量、末轮和最高验证准确率、损失以及最佳权重路径。
 
-- `name: auto` 会检查结果和裁片目录，从最大编号往后排。预检不占用编号，正式启动时重新计算。
+- 不再自动编号：必须在 `configs/local.yaml` 的 `train.name` 填写固定实验名，或用 `--name` 指定，例如 `course1000_e01_cls_20261220`；留空或写 `auto` 会在预检时报错。预检只打印计划，不创建结果或裁片目录，也不会扫描已有目录递增编号。
 - 两个阶段默认共用 `local.yaml` 顶层的 `seed`。`seed: random` 每次调用训练命令独立生成一个种子，同一次调用的 `smoke` 和 `formal` 使用同一个值。先预览、再用 `--start` 是两次调用。要锁定或复现实验，可用 `--seed 42` 覆盖配置，并保持数据和其他参数一致。
-- 要为当次训练指定名称，可加 `--name trial_01`。已有目录受保护，不会被覆盖。
+- 要为当次训练指定名称，可加 `--name trial_01`，它优先于顶层 `experiment` 和 `train.name`。已有同名目录受保护，不会被覆盖。
 
-以 `debug_001` 为例，训练后的关键文件如下：
+以 `trial_01` 为例，训练后的关键文件如下：
 
 ```text
-results/debug_001/
+results/trial_01/
 ├── run.json                 实际配置、随机种子、输入校验值和运行状态
 ├── smoke/                   短跑结果
 └── formal/
@@ -180,14 +180,14 @@ results/debug_001/
 
 ### 第一阶段人脸检测验证
 
-在 `configs/local.yaml` 的 `face_val.weights` 指定正式训练的 `best.pt`，或者在命令上加 `--weights`。
+在 `configs/local.yaml` 的 `face_val.weights` 指定正式训练的 `best.pt`，或者在命令上加 `--weights`。验证同样不再自动编号：需要用 `--name` 或在 `configs/local.yaml` 的 `face_val.name` 指定固定验证名，留空或写 `auto` 会报错。
 
 ```powershell
 python -m scripts.val --stage face
 python -m scripts.val --stage face --start
 ```
 
-不加 `--start` 只检查路径和审核记录，不创建结果目录；加了才对已审核的 `val` 原图跑人脸检测。输出的 P、R、mAP50、mAP50–95 和图表保存在 `results/face_validation/`。不会训练、跑独立测试集或替换推理权重。配置优先级：命令行 > `face_val` > 对应的 `face_train` 字段 > 默认值。详见[第一阶段工作流](docs/face_stage_training.md)。
+不加 `--start` 只检查路径和审核记录，不创建结果目录；加了才对已审核的 `val` 原图跑人脸检测。输出的 P、R、mAP50、mAP50–95 和图表保存在 `results/face_validation/<实验名>/`。不会训练、跑独立测试集或替换推理权重。配置优先级：命令行 > `face_val` > 对应的 `face_train` 字段 > 默认值。详见[第一阶段工作流](docs/face_stage_training.md)。
 
 ### 双阶段验证
 
@@ -211,14 +211,14 @@ course300 验证分区没有人工头框，终端会显示“人脸定位：无�
 
 ### 用刚训练的模型识别图片
 
-训练完成后，网页和预测不会自动切换权重。将下例中的 `debug_001` 换成终端摘要里的实际名称：
+训练完成后，网页和预测不会自动切换权重。将下例中的 `trial_01` 换成终端摘要里的实际名称：
 
 ```powershell
-python -m scripts.val --weights results/debug_001/formal/weights/best.pt
-python -m scripts.predict --weights results/debug_001/formal/weights/best.pt --image input/
+python -m scripts.val --weights results/trial_01/formal/weights/best.pt
+python -m scripts.predict --weights results/trial_01/formal/weights/best.pt --image input/
 ```
 
-要让网页也使用这份模型，在个人 YAML 顶层加入 `experiment: debug_001`，再重启 `python -m scripts.serve`。这会同时指定预测、验证和训练的实验名。下一次自动编号训练前请移除该行。选定的实验缺少权重时会报错。
+要让网页也使用这份模型，在个人 YAML 顶层加入 `experiment: trial_01`，再重启 `python -m scripts.serve`。这会同时指定预测、验证和训练的默认实验名（`--name` 仍可覆盖本次训练名称）。再次训练前请移除该行或改用新的固定实验名，避免与已有实验目录冲突。选定的实验缺少权重时会报错。
 
 ## 常见问题
 
