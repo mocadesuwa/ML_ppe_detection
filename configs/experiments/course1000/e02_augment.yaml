@@ -1,0 +1,35 @@
+﻿name: course1000_e02_augment
+stage: E02
+description: "E01 recipe plus deterministic mild offline augmentation copies on the train split only; val untouched."
+data: dataset/processed/course1000_v1_20261219_yolo
+holdout: dataset/processed/course1000_v1_20261219_yolo/holdout
+source_frozen: dataset/processed/course1000_v1_20261219
+face_weights: weights/yolov8n-face.onnx
+initial_weights: results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt
+smoke_epochs: 2
+epochs: 50
+batch: 8
+seed: 42
+device: "0"
+dataloader_workers: 4
+cache: false
+crop_geometry: production
+augment:
+  mode: offline_mild_v1
+  copies_per_train_image: 1
+  seed_from_training_seed: true
+  seed: 42
+  horizontal_flip_prob: 0.5
+  rotation_degrees: [-6.0, 6.0]
+  scale: [0.92, 1.08]
+  contrast_alpha: [0.92, 1.08]
+  brightness_delta: [-10.0, 10.0]
+  blur_prob: 0.15
+  blur_sigma: [0.3, 0.8]
+  jpeg_prob: 0.3
+  jpeg_quality: [85, 95]
+  semantic_guard: "mild geometry/light/blur/compression only; no erasing, occlusion, heavy cropping or label-changing transforms; train split only"
+hard_negative:
+  mode: none
+selection_rule: "val end-to-end correct desc, not_wearing false positives asc, wearing F1 desc, coverage decided desc, mean latency ms asc, experiment name asc"
+test_usage: "sealed final acceptance only; never used for training, hyperparameters, seed or threshold selection"

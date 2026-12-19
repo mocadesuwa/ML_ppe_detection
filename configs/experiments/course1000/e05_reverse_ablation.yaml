@@ -1,0 +1,25 @@
+name: course1000_e05_reverse_ablation
+stage: E05
+description: "Compare ordinary-eyewear reverse veto on vs off on course1000 val using the val-selected best E01-E04 classifier; no weight is retrained or modified."
+data_version: course1000_v1_20261219
+split: val
+split_roles:
+  val: development model/threshold selection
+  test: sealed final acceptance only, not used for E05
+selected_from: "E01-E04 production-compatible unified-pipeline val metrics using precommitted selection rule"
+best_candidate: course1000_e04_hard_negative
+weights: results/course1000_e04_hard_negative/formal/weights/best.pt
+weights_sha256: f0b48c361b249b99910ed1798e57f2cc5b9cf7b6cfe75e30a4d23622f731c031
+reverse_weights: weights/goggles-reverse-type.pt
+reverse_sha256: 18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626
+device: cpu
+reverse_arms:
+  - name: reverse_on
+    reverse_enabled: true
+    out: results/course1000_e05_reverse_ablation/eval_val_reverse_on
+  - name: reverse_off
+    reverse_enabled: false
+    out: results/course1000_e05_reverse_ablation/eval_val_reverse_off
+crop_geometry: production
+selection_rule: "val end-to-end correct desc, not_wearing false positives asc, wearing F1 desc, coverage decided desc, mean latency ms asc, experiment name asc"
+test_usage: "sealed final acceptance only; never used for training, hyperparameters, seed or threshold selection"

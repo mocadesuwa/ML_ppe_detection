@@ -164,12 +164,14 @@ def train(
     device: str | int,
     batch: int = 8,
     seed: int = 42,
+    workers: int = 0,
+    cache: bool | str = False,
 ) -> YOLO:
     model = cast("TrainingModel", YOLO(str(initial)))
     before = next(model.model.parameters()).detach().cpu().clone()
     model.train(
         data=str(data), epochs=epochs, batch=batch, imgsz=PATCH_SIZE, device=device,
-        project=str(output), name=name, workers=0, seed=seed, patience=epochs,
+        project=str(output), name=name, workers=workers, cache=cache, seed=seed, patience=epochs,
         amp=False, plots=False, verbose=False, erasing=0.0, auto_augment=None,
     )
     run = Path(model.trainer.save_dir)

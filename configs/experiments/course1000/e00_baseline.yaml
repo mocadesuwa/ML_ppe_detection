@@ -1,0 +1,25 @@
+name: course1000_e00_baseline
+stage: E00
+description: "Published three-weight baseline on course1000 val through the unified inference pipeline (no training)."
+data_version: course1000_v1_20261219
+split: val
+weights: weights/goggles-yolo11n-cls-course300.pt
+weights_sha256: 23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3
+face_weights: weights/yolov8n-face.onnx
+face_sha256: fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046
+reverse_weights: weights/goggles-reverse-type.pt
+reverse_sha256: 18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626
+device: cpu
+reverse_enabled: true
+crop_geometry: production
+note: >-
+  Records the released classifier, YOLOv8n-face, deterministic validity gates and ordinary-eyewear
+  reverse veto under the current unified create_inference_pipeline() code. src/inference file SHA-256
+  values are captured at evaluation time; if M3 updates inference code, re-run E00 and the final
+  candidate on the same final code before final test acceptance.
+data_boundaries:
+  course300_val_test: used for Round3 baseline, not for M4 tuning
+  course1000_val: development val
+  course1000_test: sealed final acceptance only
+  m2_dev: used for challenge rule exploration, not M4 tuning
+  m2_holdout: independent challenge acceptance, never M4 tuning
