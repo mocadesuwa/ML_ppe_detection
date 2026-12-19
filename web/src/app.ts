@@ -482,6 +482,14 @@
     }
   }
 
+  function withRecoveryHint(message: string, hint: string): string {
+    const trimmed = message.trim();
+    if (!trimmed) {
+      return hint;
+    }
+    return /[。！？.!?]$/.test(trimmed) ? trimmed + hint : `${trimmed}。${hint}`;
+  }
+
   function showError(message: string) {
     cancelRequest();
     clearResult();
@@ -647,7 +655,8 @@
         }
         element("result-state").textContent = "排队中";
         element("result-title").textContent = `前方还有 ${ahead} 个识别任务`;
-        element("result-description").textContent = "轮到你时会自动识别。最多等待 30 秒，取消排队后会保留照片。";
+        element("result-description").textContent =
+          "轮到你时会自动识别；请保持页面打开，可随时取消排队，取消后会保留照片。";
         updateControls();
       } catch {
         // A failed status lookup must not interrupt the original prediction.
@@ -689,15 +698,25 @@
       receivedResponse = true;
       if (response.status === 503 || response.status === 429) {
         const limited = response.status === 429;
-        const detail = limited ? null : await response.json().catch(() => null);
+        const detail: { error?: unknown } | null = limited
+          ? null
+          : await response.json().catch(() => null) as { error?: unknown } | null;
         if (current === requestId) {
           setConnection(true, serviceName + "已连接");
           setResultState("error");
           setResultTone("warn");
           element("result-state").textContent = "请稍候";
-          element("result-title").textContent = limited ? "请求过于频繁" : "识别服务繁忙";
-          const message = limited ? "同一网络请求较多，请稍后重新识别。" : detail?.error;
-          element("result-description").textContent = (message || "请稍后重新识别。") + " 当前图片已保留。";
+          const serverError = detail && typeof detail.error === "string" ? detail.error.trim() : "";
+          element("result-title").textContent = limited
+            ? "请求过于频繁"
+            : /超时|已超过/.test(serverError) ? "排队超时" : "识别服务繁忙";
+          const message = limited
+            ? "同一网络请求较多，请稍后重新识别。"
+            : serverError || "当前识别服务繁忙，请稍后重新识别。";
+          element("result-description").textContent = withRecoveryHint(
+            message,
+            "当前图片已保留，可稍后点击“重新识别”。",
+          );
         }
         return;
       }
@@ -721,7 +740,7 @@
         clearResult();
         connectionError = !receivedResponse && error instanceof TypeError;
         const message = connectionError
-          ? "无法连接识别服务。请检查网络，点击“重新连接”后再试。"
+          ? "无法连接识别服务或请求超时。请检查网络，点击“重新连接”后再试。"
           : error instanceof SyntaxError
             ? "服务返回内容无法读取，请稍后点击“重新识别”。"
             : failure.message || "本次识别失败，请稍后再试。";
@@ -1700,7 +1719,9 @@
         }
         consecutiveFailures += 1;
         if (consecutiveFailures >= 3) {
-          const networkError = new TypeError("视频任务状态查询中断。");
+          const networkError = Object.assign(new Error("视频任务状态查询中断。"), {
+            connectionLost: true,
+          });
           throw networkError;
         }
         continue;
@@ -1781,8 +1802,12 @@
       }
       setConnection(true, serviceName + "已连接");
       if (!response.ok) {
-        const message = errorMessageFromPayload(parsed.value, `视频分析请求失败（HTTP ${response.status}）。`);
-        failVideoRun(runId, "未能开始视频分析", message);
+        const baseMessage = errorMessageFromPayload(parsed.value, `视频分析请求失败（HTTP ${response.status}）。`);
+        const busy = response.status === 503 || response.status === 429;
+        const message = busy
+          ? withRecoveryHint(baseMessage, "当前视频已保留，可稍后点击“再次分析”。")
+          : baseMessage;
+        failVideoRun(runId, busy ? "视频分析服务繁忙" : "未能开始视频分析", message);
         return;
       }
       if (!parsed.ok || !parsed.value || typeof parsed.value !== "object" || Array.isArray(parsed.value)) {
@@ -1813,11 +1838,13 @@
       if (failure.name === "AbortError") {
         return;
       }
-      const connectionIssue = error instanceof TypeError && !(failure.message && /[\u4e00-\u9fff]/.test(failure.message));
+      const lostConnection = (failure as { connectionLost?: boolean }).connectionLost === true;
+      const connectionIssue = lostConnection
+        || (error instanceof TypeError && !(failure.message && /[\u4e00-\u9fff]/.test(failure.message)));
       const message = connectionIssue
         ? taskCreated
           ? "无法连接本机识别服务，视频任务状态查询中断。"
-          : "无法连接本机识别服务，请检查服务是否运行后重试。"
+          : "无法连接本机识别服务或上传超时，请检查服务是否运行后重试。"
         : failure.message || "视频分析失败，请稍后重试。";
       failVideoRun(runId, taskCreated ? "视频分析未完成" : "未能开始视频分析", message);
       if (connectionIssue) {

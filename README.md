@@ -26,7 +26,7 @@
 
 [下载项目 ZIP](https://github.com/mocadesuwa/ML_ppe_detection/archive/refs/heads/main.zip) 并解压，或克隆仓库。打开能同时看到 `README.md`、`scripts/`、`src/` 和 `configs/` 的文件夹。在资源管理器地址栏输入 `powershell` 并回车，后面的命令都在这里执行。
 
-**源码不包含模型权重和训练数据。** 只做识别时，将下列三个标准名文件放入项目根目录的 `weights/`。旧版 MobileNet 分类权重无法用于当前推理流程。
+**源码不包含模型权重和训练数据。** 只做识别时，将下列三个标准名文件放入项目根目录的 `weights/`，并保留 `weights/manifest.json` 与 `weights/README.md`。演示/服务只使用这一套固定模型与单套常驻管线（无模型选择/切换 UI、无多模型或 S2 加载）。旧版 MobileNet 分类权重无法用于当前推理流程。
 
 | 文件名 | 用途 | SHA-256 |
 | --- | --- | --- |
@@ -36,7 +36,9 @@
 
 `weights/face.onnx` 可从 [deepghs/yolo-face 的 model.onnx](https://huggingface.co/deepghs/yolo-face/resolve/f021c3c2ca45fff1a575b5925c3a9d3ef1eb4a43/yolov8n-face/model.onnx) 下载后按标准名保存。两份本项目分类权重尚未公开发布，请联系维护者获取可分发的版本，不要使用旧 Release 的权重替代。
 
-现役三份权重的发布版本、字节数、回滚与候选登记见 [weights/README.md](weights/README.md) 与 [weights/manifest.json](weights/manifest.json)。旧文件名 `yolov8n-face.onnx`、`goggles-yolo11n-cls-course300.pt` 和 `goggles-reverse-type.pt` 作为兼容别名保留（与标准名同字节、同 SHA-256）；冻结实验、历史复现与[生产发布记录](docs/releases/production-2026-12-16.md)中的原文件名仍对应同一 SHA-256，无需改名或删除。
+现役单一演示模型为 `course300-20261216`（`course300_20261216`，默认 CPU），三份权重的 SHA-256、字节数、线程配置、离线归档与回滚步骤见 [weights/README.md](weights/README.md) 与 [weights/manifest.json](weights/manifest.json)。
+
+**演示 `weights/` 目录只保留上述三个标准权重、`manifest.json` 和 `README.md`（可含 `.gitkeep`）。** 旧文件名别名副本（`yolov8n-face.onnx`、`goggles-yolo11n-cls-course300.pt`、`goggles-reverse-type.pt`）、回滚分类权重（`goggles-yolo11n-cls-reverse-v1.pt`）及未用基础权重（`yolo11n.pt`、`yolo26n.pt`）已离线归档到 `.archive/weights/offline/`（含 `CHECKSUMS.json` 与恢复/回滚方法），默认入口不加载；旧名参数仍会映射到标准名并校验 SHA，冻结 `configs/experiments/**`、历史复现与[生产发布记录](docs/releases/production-2026-12-16.md)中的原文件名可按归档说明显式恢复，不破坏可复现性。未选模型候选/历史实验（如 E06、S2 集成）只保留在 `results/` 离线证据中，不进入 `weights/`、不自动升级。演示与 100 人并发/容量边界、风险与运行指南见 [docs/round7-demo-guide.md](docs/round7-demo-guide.md) 和 [Round 7 交付报告](docs/reports/round7-delivery.md)。
 
 ```powershell
 Get-FileHash .\weights\face.onnx, .\weights\goggles.pt, .\weights\reverse.pt -Algorithm SHA256

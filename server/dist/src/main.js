@@ -16,10 +16,10 @@ function usage() {
     return [
         "用法：node server/dist/src/main.js [选项]",
         "",
-        "  --device <cpu|0>       推理设备；普通模式默认 0，预览模式默认 cpu",
+        "  --device <cpu|0>       推理设备；Round 7 演示配置固定为 CPU，默认 cpu",
         "  --port <0-65535>       监听端口（默认 8765；0 表示自动分配）",
         "  --python <path>        项目 Python 解释器（默认 .venv 中的解释器）",
-        "  --server-preview       预览模式，默认使用 CPU",
+        "  --server-preview       预览模式（默认即 CPU；保留该开关兼容旧命令）",
         "  --open-browser         就绪后打开本机页面",
         "  --local-config         让推理进程使用个人配置中的模型和实验",
         "  --help                 显示本帮助",
@@ -88,7 +88,9 @@ function parseArgs(argv) {
         throw new Error(`找不到项目 Python 环境：${resolvedPython}`);
     }
     return {
-        device: device ?? (serverPreview ? "cpu" : "0"),
+        // Round 7 fixes the demo configuration to CPU; direct Node launches must
+        // not silently drift to CUDA when --device is omitted.
+        device: device ?? "cpu",
         port,
         python: resolvedPython,
         serverPreview,

@@ -21,12 +21,22 @@ import {
 } from "./protocol";
 import { VideoTaskManager, VideoTaskSnapshot } from "./video-tasks";
 
+export interface ImageQueueOptions {
+  /** Admitted requests (uploading + waiting + executing); defaults to 100. */
+  maxAdmitted?: number;
+  /** Total declared image bytes reserved across admitted requests; defaults to 128 MiB. */
+  maxBufferedBytes?: number;
+  /** Maximum queue wait after upload completes before a 503; defaults to 60 seconds. */
+  queueTimeoutMs?: number;
+}
+
 export interface DemoServerOptions {
   application: DemoApplication;
   staticRoot: string;
   serverPreview: boolean;
   video?: VideoBackend;
   videoTempParent?: string;
+  imageQueue?: ImageQueueOptions;
   log?: (message: string) => void;
 }
 
@@ -60,8 +70,36 @@ const UPLOAD_TIMEOUT_MS = 15_000;
 // dropped without buffering once this cap or the timeout above is reached.
 const MAX_REJECT_DRAIN_BYTES = VIDEO_MAX_UPLOAD_BYTES + 1024 * 1024;
 
-const MAX_WAITING = 10;
-const QUEUE_TIMEOUT_MS = 30_000;
+// Allow a burst of about 100 simultaneous demo submissions (uploading + waiting
+// + executing). Memory is bounded independently by the declared bytes reserved
+// at admission time; excess requests are rejected before their body is buffered.
+const MAX_ADMITTED_IMAGES = 100;
+const MAX_BUFFERED_IMAGE_BYTES = 128 * 1024 * 1024;
+const QUEUE_TIMEOUT_MS = 60_000;
+const QUEUE_FULL_ERROR = "识别队列已满，请稍后重新识别。";
+const IMAGE_BYTES_FULL_ERROR = "当前排队图片过多，请稍后重新识别。";
+
+interface ImageQueueLimits {
+  maxAdmitted: number;
+  maxBufferedBytes: number;
+  queueTimeoutMs: number;
+}
+
+interface ImageAdmission {
+  bytes: number;
+  released: boolean;
+}
+
+type ImageAdmissionResult =
+  | { ok: true; admission: ImageAdmission }
+  | { ok: false; error: string };
+
+function queueTimeoutError(timeoutMs: number): string {
+  const duration = timeoutMs % 1000 === 0
+    ? `${timeoutMs / 1000} 秒`
+    : `${timeoutMs} 毫秒`;
+  return `排队已超过 ${duration}，请稍后重新识别。`;
+}
 
 interface PredictionJob {
   id?: string;
@@ -69,9 +107,33 @@ interface PredictionJob {
 }
 
 class PredictionQueue {
-  // Include incomplete uploads in the memory bound, but only schedule complete images.
-  admitted = 0;
+  private admitted = 0;
+  private bufferedBytes = 0;
   private readonly jobs: PredictionJob[] = [];
+
+  constructor(private readonly limits: ImageQueueLimits) {}
+
+  /** Reserve one admitted slot and the declared image bytes before reading the body. */
+  tryAdmit(bytes: number): ImageAdmissionResult {
+    if (this.admitted >= this.limits.maxAdmitted) {
+      return { ok: false, error: QUEUE_FULL_ERROR };
+    }
+    if (this.bufferedBytes + bytes > this.limits.maxBufferedBytes) {
+      return { ok: false, error: IMAGE_BYTES_FULL_ERROR };
+    }
+    this.admitted += 1;
+    this.bufferedBytes += bytes;
+    return { ok: true, admission: { bytes, released: false } };
+  }
+
+  release(admission: ImageAdmission): void {
+    if (admission.released) {
+      return;
+    }
+    admission.released = true;
+    this.admitted -= 1;
+    this.bufferedBytes -= admission.bytes;
+  }
 
   position(id: string): number {
     return this.jobs.findIndex((job) => job.id === id);
@@ -91,19 +153,27 @@ class PredictionQueue {
     this.jobs.push(job);
     if (this.jobs.length > 1) {
       const ready = await new Promise<boolean>((resolve) => {
+        let settled = false;
         const finish = (start: boolean): void => {
+          if (settled) {
+            return;
+          }
+          settled = true;
           clearTimeout(timer);
           response.off("close", cancel);
           if (!start) {
-            this.jobs.splice(this.jobs.indexOf(job), 1);
+            const index = this.jobs.indexOf(job);
+            if (index !== -1) {
+              this.jobs.splice(index, 1);
+            }
           }
           resolve(start);
         };
         const cancel = (): void => finish(false);
         const timer = setTimeout(() => {
-          cancel();
-          sendJson(response, 503, { error: "排队已超过 30 秒，请稍后重新识别。" });
-        }, QUEUE_TIMEOUT_MS);
+          finish(false);
+          sendJson(response, 503, { error: queueTimeoutError(this.limits.queueTimeoutMs) });
+        }, this.limits.queueTimeoutMs);
         response.once("close", cancel);
         job.start = () => finish(true);
       });
@@ -118,7 +188,10 @@ class PredictionQueue {
       }
     } finally {
       // Never promote a waiter until Python has finished the previous frame.
-      this.jobs.shift();
+      const index = this.jobs.indexOf(job);
+      if (index !== -1) {
+        this.jobs.splice(index, 1);
+      }
       this.jobs[0]?.start();
     }
   }
@@ -132,7 +205,11 @@ class ClientAbortError extends Error {
 }
 
 export function createDemoServer(options: DemoServerOptions): DemoServer {
-  const queue = new PredictionQueue();
+  const queue = new PredictionQueue({
+    maxAdmitted: options.imageQueue?.maxAdmitted ?? MAX_ADMITTED_IMAGES,
+    maxBufferedBytes: options.imageQueue?.maxBufferedBytes ?? MAX_BUFFERED_IMAGE_BYTES,
+    queueTimeoutMs: options.imageQueue?.queueTimeoutMs ?? QUEUE_TIMEOUT_MS,
+  });
   const videoTasks = options.video
     ? new VideoTaskManager({
       backend: options.video,
@@ -291,16 +368,16 @@ async function handlePost(
     return;
   }
 
-  if (queue.admitted >= MAX_WAITING + 1) {
-    rejectJson(request, response, 503, { error: "识别队列已满，请稍后重新识别。" });
+  const admitted = queue.tryAdmit(length);
+  if (!admitted.ok) {
+    rejectJson(request, response, 503, { error: admitted.error });
     return;
   }
 
-  queue.admitted += 1;
   try {
     await predictUpload(request, response, options, queue, length, maxUploadBytes);
   } finally {
-    queue.admitted -= 1;
+    queue.release(admitted.admission);
   }
 }
 
@@ -315,7 +392,10 @@ async function predictUpload(
   const uploadTimer = setTimeout(() => request.destroy(), UPLOAD_TIMEOUT_MS);
   let content: Buffer;
   try {
-    content = await readBody(request, length, maxUploadBytes);
+    // The byte budget reserved at admission is the declared Content-Length.
+    // Never buffer more than that declared length (also bounded by the global
+    // upload cap) so a mismatched stream cannot overrun the queue budget.
+    content = await readBody(request, length, Math.min(maxUploadBytes, length));
   } catch (error) {
     if (error instanceof ClientAbortError) {
       return;

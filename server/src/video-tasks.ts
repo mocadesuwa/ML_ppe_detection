@@ -75,6 +75,11 @@ export interface RegisterVideoTaskInput {
   options: VideoAnalysisOptions;
 }
 
+// Keep only the most recent terminal task records (including their results) so
+// finished videos cannot grow the in-memory Map without bound. Active and queued
+// tasks are never evicted.
+const MAX_TERMINAL_TASKS = 16;
+
 const INITIAL_PROGRESS = (durationMs: number): VideoProgressEvent => ({
   stage: "queued",
   percent: 0,
@@ -92,6 +97,7 @@ export class VideoTaskManager {
   private active: TaskRecord | null = null;
   private readonly queue: TaskRecord[] = [];
   private readonly tasks = new Map<string, TaskRecord>();
+  private readonly terminalOrder: string[] = [];
   private activeUploads = 0;
   private readonly uploadWaiters: Array<() => void> = [];
   private shuttingDown = false;
@@ -368,10 +374,29 @@ export class VideoTaskManager {
         this.active = null;
       }
       record.handle = null;
+      this.recordTerminal(record);
       record.resolveTerminal();
       this.dispatch();
     })();
     return record.finishPromise;
+  }
+
+  private recordTerminal(record: TaskRecord): void {
+    this.terminalOrder.push(record.id);
+    while (this.terminalOrder.length > MAX_TERMINAL_TASKS) {
+      const oldestId = this.terminalOrder.shift();
+      if (oldestId === undefined) {
+        break;
+      }
+      const oldest = this.tasks.get(oldestId);
+      if (oldest && this.isTerminalStatus(oldest.status)) {
+        this.tasks.delete(oldestId);
+      }
+    }
+  }
+
+  private isTerminalStatus(status: VideoTaskStatus): boolean {
+    return status === "succeeded" || status === "failed" || status === "cancelled";
   }
 
   private async removeDirectory(directory: string): Promise<void> {

@@ -1,6 +1,6 @@
 # 本机识别服务（Node.js + TypeScript）
 
-Node 提供 HTTP、静态文件和进程管理，常驻 Python 子进程复用双阶段 YOLO 管线、Pillow、OpenCV 和 Ultralytics 完成模型推理。网页不再提供 Windows 桌面启动器或应用启动 CMD；部署方式、反向代理与资源占用见 [网页服务部署](../deploy/README.md)。
+Node 提供 HTTP、静态文件和进程管理，常驻 Python 子进程复用双阶段 YOLO 管线、Pillow、OpenCV 和 Ultralytics 完成模型推理。网页不再提供 Windows 桌面启动器或应用启动 CMD；部署方式、反向代理与资源占用见 [网页服务部署](../deploy/README.md)。Round 7 本机演示固定单一模型 `course300-20261216`（CPU、单 worker、单常驻管线，无模型选择）；操作步骤见 [Round 7 演示操作指南](../docs/round7-demo-guide.md)。
 
 ## 环境与构建
 
@@ -26,8 +26,8 @@ npm start -- --device cpu --open-browser
 
 默认参数：
 
-- 按 `weights/manifest.json` 校验并加载项目 `weights/` 下的现役三份标准权重：`weights/face.onnx`、`weights/goggles.pt` 和 `weights/reverse.pt`（SHA-256 与版本见 [weights/README.md](../weights/README.md)）。旧文件名作为兼容别名保留；回滚主分类权重仍保留为 `weights/goggles-yolo11n-cls-reverse-v1.pt`（回滚名，非现役生产权重）。
-- 普通模式默认 GPU 0，加 `--server-preview` 时默认 CPU。
+- 按 `weights/manifest.json` 校验并加载项目 `weights/` 下的现役三份标准权重：`weights/face.onnx`、`weights/goggles.pt` 和 `weights/reverse.pt`（SHA-256 与版本见 [weights/README.md](../weights/README.md)）。演示目录只保留这三份标准名权重与清单/说明；旧文件名别名、回滚分类权重与未用基础权重已离线归档保留（仅供历史复现），不参与运行加载。服务端只按标准名加载。
+- Round 7 固定演示配置默认设备为 `cpu`（普通模式与 `--server-preview` 均默认 CPU；`python -m scripts.serve` 按本机配置/回退 CPU）。显式 `--device 0` 仅作通用兼容覆盖，不属本轮冻结的 CPU 演示配置。
 - 默认端口 `8765`；`--port 0` 自动分配。服务只监听 `127.0.0.1`。
 - `--device`、`--python` 可覆盖默认值。
 - 就绪后只在成功握手并监听后输出：
@@ -37,7 +37,7 @@ npm start -- --device cpu --open-browser
 示例：
 
 ```bash
-npm start -- --device 0
+npm start -- --device cpu
 npm start -- --server-preview --port 0
 npm start -- --python .venv/Scripts/python.exe
 ```
@@ -47,12 +47,13 @@ Python 环境缺失、权重缺失或与 `weights/manifest.json` 校验不一致
 ## 行为约定
 
 - 静态资源映射 `web/dist` 下十个路径：`/`（`index.html`）、`/favicon.svg`、`/theme.js`、`/model-status.js`、`/wenkai-ui.woff2`、`/video-logic.js`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`；未登记路径返回 404。
-- `GET /api/models` 返回模型清单、8 MiB 上限、`server_preview` 与视频能力 `video`。每次请求优先通过 worker 的 `metadata` op 取最新运行时元数据并刷新缓存，无此能力时回退握手元数据。`models[0]` 在既有 `id`、`name`、`run_name`、`note` 外新增字符串字段 `version`、`training_dataset`、`device` 和 `status`（来自 `weights/manifest.json` 与实际加载状态，不包含本机路径）：生产版本为 `course300-20261216`、训练集为 `course300_20261216`，未登记自定义权重为 `unregistered`；`device` 为分类器实际运行设备（`cpu` 或 `cuda:N`，人脸定位与反向排除仍为 CPU）；`status` 为 `standby`（权重已校验、模型待懒加载）、`loaded`（加载成功）或 `error`（加载失败）。
+- `GET /api/models` 返回模型清单、8 MiB 上限、`server_preview` 与视频能力 `video`。每次请求优先通过 worker 的 `metadata` op 取最新运行时元数据并刷新缓存，无此能力时回退握手元数据。`models[0]` 在既有 `id`、`name`、`run_name`、`note` 外新增字符串字段 `version`、`training_dataset`、`device` 和 `status`（来自 `weights/manifest.json` 与实际加载状态，不包含本机路径）：生产版本为 `course300-20261216`、训练集为 `course300_20261216`，未登记自定义权重为 `unregistered`；`device` 为分类器实际运行设备（`cpu` 或 `cuda:N`，人脸定位与反向排除仍为 CPU）；`status` 为 `standby`（权重已校验、模型待懒加载）、`loaded`（加载成功）或 `error`（加载失败）。固定演示配置只返回 `yolo_two_stage`，不提供模型选择界面。
 - `POST /api/predict` 接受原始图片字节，`X-Model-Id` 缺省为 `yolo_two_stage`，其他模型 ID 返回 422；上传只在内存中传输，不写入训练数据或临时图片。
 - Host 必须是 `127.0.0.1:<端口>` 或 `localhost:<端口>`；跨源 Origin、未知路径、超限/空正文、分块传输、损坏图片和未知模型沿用原状态码与中文错误。
-- 每个服务进程同时接收最多 11 个请求（含上传中），按图片接收完成顺序逐张推理，最多 10 张等待。队列已满或等待超过 30 秒返回 HTTP 503。等待期间断开连接即移出队列。
+- 每个服务进程最多同时准入 100 个图片请求（含上传中、排队中与推理中），按图片接收完成顺序逐张推理；已准入请求声明的图片字节合计不超过 128 MiB，超出时在读取正文前直接返回 HTTP 503。队列满返回「识别队列已满，请稍后重新识别。」，字节背压满返回「当前排队图片过多，请稍后重新识别。」；上传完成后排队等待超过 60 秒返回「排队已超过 60 秒，请稍后重新识别。」。等待期间断开连接即移出队列并释放名额与字节额度。
 - 网页为每次上传生成随机的 `X-Queue-Id` 请求头。用同一请求头访问 `GET /api/queue` 获取 `ahead`，正数为前方任务数，0 表示推理中，未入队或已结束时为 null。重复的在队编号返回 409。原 POST 可省略编号，结果只通过原连接返回。
-- 上传在 Node 服务收到请求后限时 15 秒。上传中断会释放名额，已经交给 Python 的推理则保留名额直到处理结束。
+- 上传在 Node 服务收到请求后限时 15 秒。上传中断会释放名额与字节额度，已经交给 Python 的推理则保留名额直到处理结束。被拒绝的连接在排空剩余请求体后关闭（排空限时 15 秒、上限 101 MiB）。
+- 视频分析同时最多 1 个活动任务 + 2 个排队任务（上传预约计入名额），满额返回 HTTP 503「视频分析队列已满，请稍后再试。」；仅保留最近 16 条终态任务记录。
 
 ## Worker 协议与生命周期
 
@@ -66,7 +67,7 @@ Node 以固定参数启动 `python -X utf8 -u -m src.backend.inference_worker`�
 
 响应同样是长度前缀帧：`ready` 携带模型元数据，`result` 携带请求 ID 与预测正文，`metadata_result` 携带请求 ID、状态码与最新元数据，`video_probe_result`、`video_progress`、`video_result`、`video_cancelled` 对应视频流程，`error` 携带请求 ID、状态码和消息。worker 只向 stderr 写日志，Node 转发到服务日志。启动握手成功且 HTTP 监听完成后才打印就绪行。
 
-关闭时先拒绝待处理请求并停止接收连接，再关闭管道、按进程树终止自己启动的 Python（Windows 使用 `taskkill /T`，因为项目 `.venv` 的 `python.exe` 会再启动实际解释器），最后释放端口。worker 意外退出会使待处理请求失败并停止 Node 服务，需要用户重新启动；本阶段不自动重启。
+关闭时先拒绝待处理请求并停止接收连接，再关闭管道、按进程树终止自己启动的 Python（Windows 使用 `taskkill /T`，因为项目 `.venv` 的 `python.exe` 会再启动实际解释器），并取消视频任务、清理临时目录，最后释放端口。worker 意外退出会使待处理请求失败并停止 Node 服务，需要用户重新启动；本阶段不自动重启。
 
 ## 测试与本地证据
 
@@ -76,9 +77,9 @@ cd .. && .venv/Scripts/python.exe -m unittest tests.test_inference_worker -v
 .venv/Scripts/python.exe tests/run_regression.py
 ```
 
-Node 测试覆盖十个静态路径（含 `/model-status.js`）与响应头、Host/Origin、上传限制与错误、模型选择、元数据字段与刷新、排队顺序、结果归属、满队拒绝和取消、上传和推理期间的连接中断、服务关闭、worker 请求关联、`metadata` op 和错误。Python 测试覆盖帧边界、损坏帧、截断正文、错误状态、`metadata` op 与连续请求。
+Node 测试覆盖十个静态路径（含 `/model-status.js`）与响应头、Host/Origin、上传限制与错误、模型选择、元数据字段与刷新、排队顺序、结果归属、100 个准入名额与字节背压、排队超时、满队拒绝和取消、上传和推理期间的连接中断、服务关闭、worker 请求关联、`metadata` op 和错误。Python 测试覆盖帧边界、损坏帧、截断正文、错误状态、`metadata` op 与连续请求。
 
-常驻服务的实机验证与回退步骤见[部署说明](../deploy/README.md)。
+常驻服务的实机验证与回退步骤见[部署说明](../deploy/README.md)；演示操作、100 人情景与故障处理见 [Round 7 演示操作指南](../docs/round7-demo-guide.md)。
 
 ## 未包含
 

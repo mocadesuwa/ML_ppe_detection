@@ -438,7 +438,7 @@ def serve(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--device", default="0", help="Inference device (default: GPU 0)")
+    parser.add_argument("--device", default="cpu", help="Inference device (Round 7 demo default: cpu)")
     parser.add_argument("--local-config", action="store_true", help="Use personal model settings")
     args = parser.parse_args()
 
@@ -455,7 +455,7 @@ def main() -> int:
             local = load_local()
             if "experiment" in local:
                 log_message(f"当前实验：{local['experiment']}")
-            yolo = inference_pipeline(local, args.device, None)
+            yolo = inference_pipeline(local, args.device, None, require_release=True)
             log_message(f"人脸定位：{yolo.face_weights}")
             log_message(f"佩戴分类：{yolo.classifier_weights}")
             log_message(f"反向排除：{yolo.reverse_weights}")

@@ -8,6 +8,10 @@ const node_os_1 = require("node:os");
 const node_path_1 = require("node:path");
 const application_1 = require("./application");
 const protocol_1 = require("./protocol");
+// Keep only the most recent terminal task records (including their results) so
+// finished videos cannot grow the in-memory Map without bound. Active and queued
+// tasks are never evicted.
+const MAX_TERMINAL_TASKS = 16;
 const INITIAL_PROGRESS = (durationMs) => ({
     stage: "queued",
     percent: 0,
@@ -24,6 +28,7 @@ class VideoTaskManager {
     active = null;
     queue = [];
     tasks = new Map();
+    terminalOrder = [];
     activeUploads = 0;
     uploadWaiters = [];
     shuttingDown = false;
@@ -279,10 +284,27 @@ class VideoTaskManager {
                 this.active = null;
             }
             record.handle = null;
+            this.recordTerminal(record);
             record.resolveTerminal();
             this.dispatch();
         })();
         return record.finishPromise;
+    }
+    recordTerminal(record) {
+        this.terminalOrder.push(record.id);
+        while (this.terminalOrder.length > MAX_TERMINAL_TASKS) {
+            const oldestId = this.terminalOrder.shift();
+            if (oldestId === undefined) {
+                break;
+            }
+            const oldest = this.tasks.get(oldestId);
+            if (oldest && this.isTerminalStatus(oldest.status)) {
+                this.tasks.delete(oldestId);
+            }
+        }
+    }
+    isTerminalStatus(status) {
+        return status === "succeeded" || status === "failed" || status === "cancelled";
     }
     async removeDirectory(directory) {
         try {

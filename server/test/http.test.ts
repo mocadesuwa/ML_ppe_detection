@@ -16,7 +16,7 @@ import {
   VideoAnalysisOptions,
   VideoBackend,
 } from "../src/application";
-import { createDemoServer, DemoServer } from "../src/http";
+import { createDemoServer, DemoServer, ImageQueueOptions } from "../src/http";
 import { InferenceWorker } from "../src/inference-worker";
 import {
   ModelsMetadata,
@@ -71,12 +71,14 @@ async function startServer(
   serverPreview = false,
   video?: VideoBackend,
   staticRoot = STATIC_ROOT,
+  imageQueue?: ImageQueueOptions,
 ): Promise<RunningServer> {
   const server = createDemoServer({
     application,
     staticRoot,
     serverPreview,
     video,
+    imageQueue,
     log: () => undefined,
   });
   await new Promise<void>((resolveListen, rejectListen) => {
@@ -611,7 +613,7 @@ test("returns the original status codes for empty, oversized, chunked and bad re
 });
 
 async function waitForPosition(port: number, id: string, expected: number | null) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
     const status = await requestServer(port, "GET", "/api/queue", undefined, { "X-Queue-Id": id });
     if (json(status).ahead === expected) {
       return;
@@ -621,7 +623,7 @@ async function waitForPosition(port: number, id: string, expected: number | null
   assert.fail(`Expected ${id} to have ${expected} ahead`);
 }
 
-test("runs one prediction and ten waiters in FIFO order with isolated results", async () => {
+test("runs one prediction and ten waiters in FIFO order with isolated results (injected cap)", async () => {
   let finish!: () => void;
   const gate = new Promise<void>((resolve) => {
     finish = resolve;
@@ -634,7 +636,7 @@ test("runs one prediction and ten waiters in FIFO order with isolated results", 
     await gate;
     return predict(modelId, content);
   };
-  const running = await startServer(application);
+  const running = await startServer(application, false, undefined, STATIC_ROOT, { maxAdmitted: 11 });
   try {
     const requests: Promise<Response>[] = [];
     const ids = Array.from({ length: 11 }, (_, index) => `photo-${index}`);
@@ -710,6 +712,257 @@ test("canceling a waiter updates positions and a failed prediction releases the 
     assert.equal((await first).status, 422);
     assert.equal((await next).status, 200);
     assert.deepEqual(calls, ["first", "next"]);
+  } finally {
+    finish();
+    await running.close();
+  }
+});
+
+test("default limits admit 100 near-simultaneous images in FIFO order with isolated results", async () => {
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const calls: string[] = [];
+  const application = new FakeApplication();
+  const predict = application.predict;
+  application.predict = async (modelId, content) => {
+    calls.push(content.toString());
+    await gate;
+    return predict(modelId, content);
+  };
+  const running = await startServer(application);
+  try {
+    const ids = Array.from({ length: 100 }, (_, index) => `photo-${index}`);
+    const payloads = ids.map((id) => Buffer.from(`payload-${id}`));
+    const requests = ids.map((id, index) => requestServer(
+      running.port, "POST", "/api/predict", payloads[index], { "X-Queue-Id": id },
+    ));
+    let positions: Array<number | null> = [];
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
+      positions = await Promise.all(ids.map(async (id) => {
+        const response = await requestServer(running.port, "GET", "/api/queue", undefined, {
+          "X-Queue-Id": id,
+        });
+        assert.equal(response.status, 200);
+        return json(response).ahead as number | null;
+      }));
+      if (positions.every((position) => position !== null)) {
+        break;
+      }
+      await delay(10);
+    }
+    assert.ok(positions.every((position) => position !== null), "not all 100 requests were queued");
+    const numericPositions = positions as number[];
+    assert.deepEqual(
+      [...numericPositions].sort((left, right) => left - right),
+      Array.from({ length: 100 }, (_, index) => index),
+    );
+    const orderedIds = ids
+      .map((id, index) => ({ id, position: numericPositions[index] }))
+      .sort((left, right) => left.position - right.position)
+      .map(({ id }) => id);
+    assert.deepEqual(calls, [`payload-${orderedIds[0]}`]);
+
+    const overflow = await requestServer(
+      running.port, "POST", "/api/predict", Buffer.from("overflow"),
+    );
+    assert.equal(overflow.status, 503);
+    assert.deepEqual(json(overflow), { error: "识别队列已满，请稍后重新识别。" });
+
+    finish();
+    const responses = await Promise.all(requests);
+    assert.deepEqual(calls, orderedIds.map((id) => `payload-${id}`));
+    for (const [index, response] of responses.entries()) {
+      assert.equal(response.status, 200, ids[index]);
+      assert.equal(
+        json(response).source_sha256,
+        createHash("sha256").update(payloads[index]).digest("hex"),
+      );
+    }
+    await waitForPosition(running.port, ids[0], null);
+    assert.equal((await requestServer(running.port, "POST", "/api/predict", Buffer.from("retry"))).status, 200);
+  } finally {
+    finish();
+    await running.close();
+  }
+});
+
+test("byte budget rejects excess image buffers with 503 JSON and drains slow uploads", async () => {
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const application = new FakeApplication();
+  const predict = application.predict;
+  application.predict = async (modelId, content) => {
+    await gate;
+    return predict(modelId, content);
+  };
+  const running = await startServer(application, false, undefined, STATIC_ROOT, {
+    maxAdmitted: 100,
+    maxBufferedBytes: 100 * 1024,
+  });
+  try {
+    const holder = requestServer(running.port, "POST", "/api/predict", Buffer.alloc(64 * 1024, 1), {
+      "X-Queue-Id": "holder",
+    });
+    await waitForPosition(running.port, "holder", 0);
+    const slow = await slowRejectingPost(running.port, "/api/predict", 64 * 1024, {
+      "Content-Type": "image/png",
+    });
+    assertDrainedJsonRejection(slow, 503, "当前排队图片过多，请稍后重新识别。");
+    assert.equal(slow.sent, 64 * 1024);
+    assert.equal(slow.written, 64 * 1024);
+    const normal = await requestServer(
+      running.port, "POST", "/api/predict", Buffer.alloc(64 * 1024, 2),
+    );
+    assert.equal(normal.status, 503);
+    assert.deepEqual(json(normal), { error: "当前排队图片过多，请稍后重新识别。" });
+    finish();
+    assert.equal((await holder).status, 200);
+    const retry = await requestServer(
+      running.port, "POST", "/api/predict", Buffer.alloc(64 * 1024, 3),
+    );
+    assert.equal(retry.status, 200);
+  } finally {
+    finish();
+    await running.close();
+  }
+});
+
+test("a waiting image times out with 503, frees its position and lets the queue advance", async () => {
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const calls: string[] = [];
+  const application = new FakeApplication();
+  const predict = application.predict;
+  application.predict = async (modelId, content) => {
+    calls.push(content.toString());
+    await gate;
+    return predict(modelId, content);
+  };
+  const running = await startServer(application, false, undefined, STATIC_ROOT, {
+    maxAdmitted: 2,
+    queueTimeoutMs: 300,
+  });
+  try {
+    const first = requestServer(running.port, "POST", "/api/predict", Buffer.from("first"), {
+      "X-Queue-Id": "first",
+    });
+    await waitForPosition(running.port, "first", 0);
+    const expiring = requestServer(running.port, "POST", "/api/predict", Buffer.from("expiring"), {
+      "X-Queue-Id": "expiring",
+    });
+    await waitForPosition(running.port, "expiring", 1);
+    const timedOut = await expiring;
+    assert.equal(timedOut.status, 503);
+    assert.deepEqual(json(timedOut), { error: "排队已超过 300 毫秒，请稍后重新识别。" });
+    await waitForPosition(running.port, "expiring", null);
+    const next = requestServer(running.port, "POST", "/api/predict", Buffer.from("next"), {
+      "X-Queue-Id": "next",
+    });
+    await waitForPosition(running.port, "next", 1);
+    assert.deepEqual(calls, ["first"]);
+    finish();
+    assert.equal((await first).status, 200);
+    assert.equal((await next).status, 200);
+    assert.deepEqual(calls, ["first", "next"]);
+  } finally {
+    finish();
+    await running.close();
+  }
+});
+
+test("disconnecting a waiting client frees its position and byte budget immediately", async () => {
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const calls: string[] = [];
+  const application = new FakeApplication();
+  const predict = application.predict;
+  application.predict = async (modelId, content) => {
+    calls.push(content.toString());
+    await gate;
+    return predict(modelId, content);
+  };
+  const holderPayload = "h".repeat(32);
+  const waiterPayload = "w".repeat(32);
+  const thirdPayload = "t".repeat(32);
+  const running = await startServer(application, true, undefined, STATIC_ROOT, {
+    maxAdmitted: 3,
+    maxBufferedBytes: 64,
+  });
+  const url = `http://127.0.0.1:${running.port}/api/predict`;
+  try {
+    const holder = requestServer(running.port, "POST", "/api/predict", Buffer.from(holderPayload), {
+      "X-Queue-Id": "holder",
+    });
+    await waitForPosition(running.port, "holder", 0);
+    const controller = new AbortController();
+    const waiter = fetch(url, {
+      method: "POST",
+      body: waiterPayload,
+      headers: { "X-Queue-Id": "waiter" },
+      signal: controller.signal,
+    });
+    await waitForPosition(running.port, "waiter", 1);
+    const budgetFull = await requestServer(
+      running.port, "POST", "/api/predict", Buffer.from(thirdPayload), { "X-Queue-Id": "third" },
+    );
+    assert.equal(budgetFull.status, 503);
+    assert.deepEqual(json(budgetFull), { error: "当前排队图片过多，请稍后重新识别。" });
+    controller.abort();
+    await assert.rejects(waiter, { name: "AbortError" });
+    await waitForPosition(running.port, "waiter", null);
+    const third = requestServer(running.port, "POST", "/api/predict", Buffer.from(thirdPayload), {
+      "X-Queue-Id": "third",
+    });
+    await waitForPosition(running.port, "third", 1);
+    finish();
+    assert.equal((await holder).status, 200);
+    assert.equal((await third).status, 200);
+    assert.deepEqual(calls, [holderPayload, thirdPayload]);
+    await waitForPosition(running.port, "third", null);
+  } finally {
+    finish();
+    await running.close();
+  }
+});
+
+test("duplicate waiting queue ids return 409 without leaking admission capacity", async () => {
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const application = new FakeApplication();
+  const predict = application.predict;
+  application.predict = async (modelId, content) => {
+    await gate;
+    return predict(modelId, content);
+  };
+  const running = await startServer(application, false, undefined, STATIC_ROOT, { maxAdmitted: 2 });
+  try {
+    const first = requestServer(running.port, "POST", "/api/predict", Buffer.from("first"), {
+      "X-Queue-Id": "same",
+    });
+    await waitForPosition(running.port, "same", 0);
+    const duplicate = await requestServer(
+      running.port, "POST", "/api/predict", Buffer.from("duplicate"), { "X-Queue-Id": "same" },
+    );
+    assert.equal(duplicate.status, 409);
+    assert.deepEqual(json(duplicate), { error: "重复的排队编号，请重新识别。" });
+    const second = requestServer(running.port, "POST", "/api/predict", Buffer.from("second"), {
+      "X-Queue-Id": "other",
+    });
+    await waitForPosition(running.port, "other", 1);
+    finish();
+    assert.equal((await first).status, 200);
+    assert.equal((await second).status, 200);
   } finally {
     finish();
     await running.close();
@@ -1332,6 +1585,69 @@ test("video task creation reports progress and result, hides temp paths and clea
     assert.equal(customBody.segments[1].end_ms, 5000);
     assert.equal(customBody.overall.status, "not_wearing_segment");
     assert.deepEqual(readdirSync(tempRoot), []);
+  } finally {
+    await running.close();
+    await manager.shutdown();
+  }
+});
+
+test("video manager keeps only a bounded window of terminal tasks without dropping active or queued work", async () => {
+  const video = new FakeVideoBackend();
+  const running = await startServer(new FakeApplication(), false, video);
+  const manager = managerOf(running);
+  try {
+    const completedIds: string[] = [];
+    for (let index = 0; index < 20; index += 1) {
+      const created = await postVideo(running.port);
+      assert.equal(created.status, 202);
+      const taskId = String(json(created).task_id);
+      video.emitResult(taskId, videoResultFixture());
+      const finished = await waitForTask(running.port, taskId, (body) => body.status === "succeeded");
+      assert.equal(finished.status, "succeeded");
+      assert.ok(finished.result);
+      completedIds.push(taskId);
+    }
+    for (const evictedId of completedIds.slice(0, 4)) {
+      const evicted = await requestServer(running.port, "GET", `/api/video/${evictedId}`);
+      assert.equal(evicted.status, 404);
+    }
+    for (const retainedId of completedIds.slice(4)) {
+      const retained = await requestServer(running.port, "GET", `/api/video/${retainedId}`);
+      assert.equal(retained.status, 200);
+      const body = json(retained);
+      assert.equal(body.status, "succeeded");
+      assert.ok(body.result);
+    }
+
+    const active = json(await postVideo(running.port));
+    const activeId = String(active.task_id);
+    assert.equal(active.status, "processing");
+    const queuedA = json(await postVideo(running.port));
+    const queuedB = json(await postVideo(running.port));
+    const queuedAId = String(queuedA.task_id);
+    const queuedBId = String(queuedB.task_id);
+    assert.equal(queuedA.status, "queued");
+    assert.equal(queuedB.status, "queued");
+    assert.equal((await requestServer(running.port, "GET", `/api/video/${activeId}`)).status, 200);
+    assert.equal(
+      json(await requestServer(running.port, "GET", `/api/video/${queuedAId}`)).status,
+      "queued",
+    );
+    assert.equal(
+      json(await requestServer(running.port, "GET", `/api/video/${queuedBId}`)).status,
+      "queued",
+    );
+
+    video.emitResult(activeId, videoResultFixture());
+    const activeDone = await waitForTask(running.port, activeId, (body) => body.status === "succeeded");
+    assert.equal(activeDone.status, "succeeded");
+    assert.equal((await requestServer(running.port, "GET", `/api/video/${completedIds[4]}`)).status, 404);
+    assert.equal((await requestServer(running.port, "GET", `/api/video/${completedIds[5]}`)).status, 200);
+    const promoted = json(await requestServer(running.port, "GET", `/api/video/${queuedAId}`));
+    assert.equal(promoted.status, "processing");
+    const stillQueued = json(await requestServer(running.port, "GET", `/api/video/${queuedBId}`));
+    assert.equal(stillQueued.status, "queued");
+    assert.equal(stillQueued.queue_position, 1);
   } finally {
     await running.close();
     await manager.shutdown();

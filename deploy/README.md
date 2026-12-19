@@ -1,6 +1,6 @@
 # 网页服务部署、接口与资源占用
 
-识别页面没有桌面客户端：Node.js 服务提供 HTTP、静态文件与进程管理，常驻 Python 子进程负责模型推理。Python 环境、依赖和模型安装仍按 [README](../README.md) 完成，本页说明构建产物、启动停止、本机接口、回环访问、反向代理与资源占用。
+识别页面没有桌面客户端：Node.js 服务提供 HTTP、静态文件与进程管理，常驻 Python 子进程负责模型推理。Python 环境、依赖和模型安装仍按 [README](../README.md) 完成，本页说明构建产物、启动停止、本机接口、回环访问、反向代理与资源占用。Round 7 本机演示固定单一模型 `course300-20261216`（CPU、单 worker、单常驻管线），启动检查、三情景与故障处理见 [Round 7 演示操作指南](../docs/round7-demo-guide.md)。
 
 ## 服务目录与请求路径
 
@@ -18,7 +18,7 @@
 
 - 新装推荐 Node.js 24 LTS（本机以 v24.16.0、npm 11.13.0 验证）；代码兼容下限仍是 20。
 - 项目 Python 环境含 PyTorch、Ultralytics、OpenCV 和 Pillow。
-- 将三份已核对的标准名权重 `weights/face.onnx`、`weights/goggles.pt`、`weights/reverse.pt` 放入项目 `weights/`，SHA-256 与版本以 [weights/manifest.json](../weights/manifest.json) 和 [weights/README.md](../weights/README.md) 为准（旧文件名 `yolov8n-face.onnx`、`goggles-yolo11n-cls-course300.pt`、`goggles-reverse-type.pt` 作为兼容别名保留，同字节同 SHA-256；回滚主分类权重仍为 `weights/goggles-yolo11n-cls-reverse-v1.pt`，非现役）。
+- 将三份已核对的标准名权重 `weights/face.onnx`、`weights/goggles.pt`、`weights/reverse.pt` 放入项目 `weights/`，SHA-256 与版本以 [weights/manifest.json](../weights/manifest.json) 和 [weights/README.md](../weights/README.md) 为准。演示目录只保留这三份标准名权重与清单/说明；旧文件名别名、回滚分类权重与未用基础权重已离线归档保留（仅供历史复现），不参与运行加载，服务端只按标准名加载。
 - `web/dist` 与 `server/dist/src` 是随源码提交的构建产物，直接运行不需要 npm 安装。只有修改 `web/src` 或 `server/src` 时才需要构建，命令见 [web/README](../web/README.md) 与 [server/README](../server/README.md)。
 
 ## 启动与停止
@@ -42,19 +42,19 @@ node server/dist/src/main.js --device cpu --port 8765
 Local goggles demo: http://127.0.0.1:8765
 ```
 
-浏览器打开该地址即可上传单人原图。停止时在运行窗口按 Ctrl+C（Windows 与 Linux 均可），Linux 下也可向 Node 进程发送 SIGTERM；服务会拒绝待处理请求、停止监听、结束自己启动的 Python 进程并释放端口。
+浏览器打开该地址即可上传单人原图。停止时在运行窗口按 Ctrl+C（Windows 与 Linux 均可），Linux 下也可向 Node 进程发送 SIGTERM；服务会拒绝待处理请求、停止监听、结束自己启动的 Python 进程、取消并清理视频任务临时目录并释放端口。
 
 常用参数：
 
-- `--device cpu` 使用 CPU（无 GPU 的服务器）；本机 GPU 可省略并使用默认 GPU 0。
-- `--server-preview` 默认使用 CPU。每进程串行推理，按上传完成顺序最多排队 10 张，上传中和处理中合计不超过 11 个请求。队列已满或等待超过 30 秒返回 HTTP 503。网页显示前方任务数，取消排队后保留图片。
+- `--device cpu` 使用 CPU；Round 7 固定演示中直接运行 Node 时省略 `--device` 也默认 CPU（建议仍显式写出 `--device cpu` 与冻结配置一致；显式 `--device 0` 仅作兼容覆盖，不属本轮演示配置）。
+- `--server-preview` 默认使用 CPU。每进程单 worker 串行推理：最多同时准入 100 个图片请求（含上传中、排队中与推理中），已准入请求声明的图片字节合计不超过 128 MiB；队列满（「识别队列已满，请稍后重新识别。」）、字节背压满（「当前排队图片过多，请稍后重新识别。」）在上传前即返回 HTTP 503；上传完成后排队等待超过 60 秒返回「排队已超过 60 秒，请稍后重新识别。」。网页显示前方任务数并提供繁忙/排队超时提示，取消排队后保留图片。
 - `--port 0` 自动分配端口，实际地址见就绪行；`--open-browser` 就绪后打开浏览器。
 - `--python <path>` 指定 Python 解释器。已有部署命令可继续传入 `--yolo --no-candidate`。
 - 完整列表：`node server/dist/src/main.js --help`。
 
-反向代理需转发 `GET /api/queue` 和 `X-Queue-Id` 请求头，并在用户断开时关闭上游请求。读取超时需覆盖排队和推理。若代理对 `POST /api/predict` 按 IP 限流，共用同一出口的用户可能在入队前收到 HTTP 429。
+反向代理需转发 `GET /api/queue` 和 `X-Queue-Id` 请求头，并在用户断开时关闭上游请求。读取超时需覆盖上传 15 秒、排队最长 60 秒和推理。若代理对 `POST /api/predict` 按 IP 限流，共用同一出口的用户可能在入队前收到 HTTP 429。
 
-首次请求需要加载模型，可能等待数秒到十几秒；之后同一进程复用模型。服务不写入上传图片，也不保存识别结果。
+首次请求需要加载模型，可能等待数秒到十几秒；之后同一进程复用单一常驻管线。服务不写入上传图片，也不保存识别结果；视频临时目录按任务隔离并在完成、失败、取消或关闭时清理。
 
 双阶段 YOLO 使用单人整图。YOLOv8n-face 在 CPU 上定位；常规定位没找到脸时可做旋转等补检。确认唯一可靠的人脸后，裁剪眼周交给使用 `--device` 的 YOLO11n-cls。最高分低于 0.70 时，主分类器初判为无法判断。对初判佩戴或低分拒判，普通眼镜反向排除可在两个裁剪均给出足够证据时改判未佩戴；不会将结果升为佩戴。辅助排除运行在 CPU，分类分数未经概率校准。历史结果仅供实验对照，不代表发布版准确率。
 
@@ -69,13 +69,13 @@ curl.exe --data-binary "@photo.jpg" http://127.0.0.1:8765/api/predict
 
 将 `photo.jpg` 换成单人原图。接口默认使用 `yolo_two_stage`，也接受显式指定该 ID。请求其他模型返回 HTTP 422。
 
-`GET /api/models` 的 `models[0]` 除既有 `id`、`name`、`run_name`、`note` 外，还返回来自 `weights/manifest.json` 与实际加载状态的 `version`、`training_dataset`、`device`、`status`（字符串，不含本机路径）：生产版本为 `course300-20261216`、训练集为 `course300_20261216`，未登记自定义权重为 `unregistered`；运行设备为 `cpu` 或 `cuda:N`；状态为 `standby`（待加载）、`loaded`（已加载）或 `error`（加载失败）。服务通过 worker 的 `metadata` op 取最新元数据并刷新缓存；网页首屏展示模型版本、训练集、运行设备、状态四项，并在连接、图片识别完成和视频分析完成后静默刷新 `/api/models`，缺失字段不导致页面崩溃也不展示本机路径。
+`GET /api/models` 的 `models` 在固定演示配置下只有 `id` 为 `yolo_two_stage` 的一项（即 `models[0]`）。该项除既有 `id`、`name`、`run_name`、`note` 外，还返回来自 `weights/manifest.json` 与实际加载状态的 `version`、`training_dataset`、`device`、`status`（字符串，不含本机路径）：生产版本为 `course300-20261216`、训练集为 `course300_20261216`，未登记自定义权重为 `unregistered`；运行设备为 `cpu` 或 `cuda:N`；状态为 `standby`（待加载）、`loaded`（已加载）或 `error`（加载失败）。服务通过 worker 的 `metadata` op 取最新元数据并刷新缓存；网页首屏展示模型版本、训练集、运行设备、状态四项，并在连接、图片识别完成和视频分析完成后静默刷新 `/api/models`，缺失字段不导致页面崩溃也不展示本机路径。页面不提供模型选择界面。
 
 页面使用十个静态路径：`/`（`index.html`）、`/favicon.svg`、`/theme.js`、`/model-status.js`、`/wenkai-ui.woff2`、`/video-logic.js`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`，均由 `web/dist` 提供。页面图标是 `web/dist/favicon.svg`，不另设 `favicon.ico`；浏览器请求图标时使用 HTML 中登记的这个路径。
 
 ## 反向代理与外部入口
 
-服务只监听 `127.0.0.1`，并逐请求校验 Host 与 Origin：Host 必须是 `127.0.0.1:<端口>` 或 `localhost:<端口>`，Origin 必须缺省或正好是 `http://<Host>`。这样其他网页不能借用户的浏览器访问本机服务。需要局域网或公网入口时，由反向代理把这两个头改写成服务期望的值；不要为方便访问而放宽服务端校验。
+服务只监听 `127.0.0.1`，并逐请求校验 Host 与 Origin：Host 必须是 `127.0.0.1:<端口>` 或 `localhost:<端口>`，Origin 必须缺省或正好是 `http://<Host>`。这样其他网页不能借用户的浏览器访问本机服务。需要局域网或公网入口时，由反向代理把这两个头改写成服务期望的值；不要为方便访问而放宽服务端校验。本轮 Round 7 仅做本机回环演示，不执行远程部署；下方反向代理、SSH 隧道与云端记录为既有运维参考，不构成本轮部署授权。
 
 nginx 示例（把域名和 Origin 白名单同时替换为实际站点；先校验外部请求，再转发到回环端口）：
 
@@ -130,7 +130,7 @@ ssh -N -L 127.0.0.1:8765:127.0.0.1:8765 用户名@服务器公网IP
 
 上述数字来自旧的 Python HTTP 服务。阶段 2 对照显示 Node 服务的整棵进程树比它多一个 Node 进程和 Windows `conhost`：CPU 峰值 RSS 多约 82 MiB、私有提交多约 31 MiB；GPU 峰值 RSS 多约 98 MiB、私有提交多约 57 MiB。部署到 2 GB 主机时应按 Node 服务预留内存，并计入排队图片的内存开销，完整图片正文最多占 88 MiB，另有接收缓冲和推理开销。
 
-以上结果支持单用户、小头像推理；未硬限整机内存，未覆盖多用户并发上传。
+以上结果支持单用户、小头像推理；未硬限整机内存，未覆盖多用户并发上传（上述旧数值仅保留为历史参考）。Round 7 单机 100 会话/100 并发提交实测与稳妥演示方式见 [Round 7 演示操作指南](../docs/round7-demo-guide.md)。
 
 ### Ubuntu Server 24.04 云端试部署
 
@@ -147,7 +147,7 @@ cd ML_ppe_detection
 python3 -m venv .venv
 .venv/bin/python -m pip install --no-cache-dir torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cpu
 .venv/bin/python -m pip install --no-cache-dir ultralytics==8.4.174
-# 按 README 将三份标准名权重复制到 weights/ 并核对摘要（期望值见 weights/manifest.json 与 weights/README.md；旧文件名作为同 SHA 兼容别名保留）
+# 按 README 将三份标准名权重复制到 weights/ 并核对摘要（期望值见 weights/manifest.json 与 weights/README.md；演示目录仅保留标准名权重与清单说明，旧别名/回滚权重离线归档不参与加载）
 sha256sum weights/face.onnx weights/goggles.pt weights/reverse.pt
 node server/dist/src/main.js --server-preview --device cpu --port 8765
 ```
@@ -182,7 +182,7 @@ systemd 记录的服务内存峰值约 674 MiB（同一 Python 入口），核�
 
 ## 限制
 
-- 服务一次只加载一套模型组合，不自动重启；Python worker 意外退出时 Node 服务停止并释放端口，需要重新启动。
-- 预览模式的单请求占用、普通模式的并发关联与进程清理由 Node 测试和阶段 2 实测覆盖；本轮未重新测量并发吞吐或准确率。
+- 服务固定加载单一模型与单套常驻管线（三份标准权重），不自动重启；Python worker 意外退出时 Node 服务停止并释放端口，需要重新启动。
+- 预览模式的单请求占用、普通模式的并发关联与进程清理由 Node 测试和阶段 2 实测覆盖；Round 7 的 100 会话/100 并发提交实测、单管线容量与稳妥演示方式见 [Round 7 演示操作指南](../docs/round7-demo-guide.md)，本页旧资源数值仅保留为历史参考。
 - 反向代理的 Host/Origin 约定在本机验证过，云端常驻服务通过回环入口验证。公网 nginx 入口尚未实测。
 - 不提供应用打包、Windows 桌面启动器或安装程序；浏览器直接访问服务地址即可。
