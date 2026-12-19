@@ -13,8 +13,6 @@ class InferenceWorker {
     decoder = new protocol_1.FrameDecoder();
     pending = new Map();
     metadataPending = new Map();
-    probePending = new Map();
-    videoPending = new Map();
     exitPromise;
     readyPromise;
     resolveReady;
@@ -160,154 +158,6 @@ class InferenceWorker {
             }
         });
     }
-    probeVideo(path, signal) {
-        if (this.closed || !this.metadataValue) {
-            return Promise.reject(new application_1.ApplicationError(500, "识别服务已停止，请重新启动。"));
-        }
-        if (signal?.aborted) {
-            return Promise.reject(new Error("请求已中断。"));
-        }
-        const id = (0, node_crypto_1.randomUUID)();
-        return new Promise((resolve, reject) => {
-            const cleanup = () => {
-                signal?.removeEventListener("abort", onAbort);
-            };
-            const onAbort = () => {
-                const entry = this.probePending.get(id);
-                if (!entry) {
-                    return;
-                }
-                this.probePending.delete(id);
-                entry.cleanup();
-                reject(new Error("请求已中断。"));
-            };
-            this.probePending.set(id, { resolve, reject, cleanup });
-            signal?.addEventListener("abort", onAbort, { once: true });
-            try {
-                this.child.stdin.write((0, protocol_1.encodeJsonFrame)({ op: "video_probe", id, video_path: path }), (error) => {
-                    if (!error) {
-                        return;
-                    }
-                    const entry = this.probePending.get(id);
-                    if (entry) {
-                        this.probePending.delete(id);
-                        entry.cleanup();
-                        entry.reject(new application_1.ApplicationError(500, "无法向识别进程发送请求。"));
-                    }
-                    this.failAll(new application_1.ApplicationError(500, "识别进程连接已中断。"));
-                    this.killChild();
-                });
-            }
-            catch (error) {
-                const entry = this.probePending.get(id);
-                if (entry) {
-                    this.probePending.delete(id);
-                    entry.cleanup();
-                }
-                reject(new application_1.ApplicationError(500, `无法向识别进程发送请求：${error.message}`));
-            }
-        });
-    }
-    startVideoAnalysis(id, path, options, handlers) {
-        if (this.closed || !this.metadataValue) {
-            throw new application_1.ApplicationError(500, "识别服务已停止，请重新启动。");
-        }
-        if (this.videoPending.has(id)) {
-            throw new application_1.ApplicationError(500, "视频分析任务编号重复。");
-        }
-        let resolveSettled;
-        const settled = new Promise((resolve) => {
-            resolveSettled = resolve;
-        });
-        const entry = { handlers, settled, resolveSettled, cancelSent: false };
-        this.videoPending.set(id, entry);
-        const frame = (0, protocol_1.encodeJsonFrame)({
-            op: "video",
-            id,
-            video_path: path,
-            sample_fps: options.sampleFps,
-            method: options.method,
-        });
-        try {
-            this.child.stdin.write(frame, (error) => {
-                if (!error) {
-                    return;
-                }
-                const current = this.videoPending.get(id);
-                if (current) {
-                    this.videoPending.delete(id);
-                    this.invokeVideoError(current, new application_1.ApplicationError(500, "无法向识别进程发送请求。"));
-                    current.resolveSettled();
-                }
-                this.failAll(new application_1.ApplicationError(500, "识别进程连接已中断。"));
-                this.killChild();
-            });
-        }
-        catch (error) {
-            this.log(`worker: cannot send video request: ${error.message}`);
-            setImmediate(() => {
-                this.failAll(new application_1.ApplicationError(500, "无法向识别进程发送请求。"));
-                this.killChild();
-            });
-        }
-        return {
-            id,
-            cancel: () => this.cancelVideo(id),
-        };
-    }
-    cancelVideo(id) {
-        const entry = this.videoPending.get(id);
-        if (!entry) {
-            return Promise.resolve();
-        }
-        if (entry.cancelSent) {
-            return entry.settled;
-        }
-        entry.cancelSent = true;
-        if (this.closed || this.child.stdin.destroyed) {
-            return entry.settled;
-        }
-        try {
-            this.child.stdin.write((0, protocol_1.encodeJsonFrame)({ op: "video_cancel", id }), (error) => {
-                if (!error) {
-                    return;
-                }
-                this.log(`worker: cannot send video cancel: ${error.message}`);
-                this.failAll(new application_1.ApplicationError(500, "无法向识别进程发送请求。"));
-                this.killChild();
-            });
-        }
-        catch (error) {
-            this.log(`worker: cannot send video cancel: ${error.message}`);
-            this.failAll(new application_1.ApplicationError(500, "无法向识别进程发送请求。"));
-            this.killChild();
-        }
-        return entry.settled;
-    }
-    invokeVideoError(entry, error) {
-        try {
-            entry.handlers.onError(error);
-        }
-        catch (callbackError) {
-            this.log(`worker: video error handler failed: ${callbackError.message}`);
-        }
-    }
-    settleVideo(id, action) {
-        const entry = this.videoPending.get(id);
-        if (!entry) {
-            return;
-        }
-        this.videoPending.delete(id);
-        try {
-            action(entry);
-        }
-        catch (callbackError) {
-            this.log(`worker: video handler failed: ${callbackError.message}`);
-        }
-        finally {
-            entry.resolveSettled();
-        }
-    }
     /** Synchronous best-effort cleanup for process exit hooks. */
     terminate() {
         this.closing = true;
@@ -398,57 +248,6 @@ class InferenceWorker {
             this.settle(message.id, (entry) => entry.resolve(prediction));
             return;
         }
-        if (message.type === "video_probe_result") {
-            if (typeof message.id !== "string" || message.status !== 200
-                || !(0, protocol_1.isVideoProbeInfo)(message.metadata)) {
-                this.fatal(new application_1.ApplicationError(500, "识别进程返回了无效的视频信息。"));
-                return;
-            }
-            const metadata = message.metadata;
-            const entry = this.probePending.get(message.id);
-            if (!entry) {
-                return;
-            }
-            this.probePending.delete(message.id);
-            entry.cleanup();
-            entry.resolve(metadata);
-            return;
-        }
-        if (message.type === "video_progress") {
-            if (typeof message.id !== "string" || !(0, protocol_1.isVideoProgressEvent)(message.event)) {
-                this.fatal(new application_1.ApplicationError(500, "识别进程返回了无效的视频进度。"));
-                return;
-            }
-            const entry = this.videoPending.get(message.id);
-            if (!entry) {
-                return;
-            }
-            try {
-                entry.handlers.onProgress(message.event);
-            }
-            catch (callbackError) {
-                this.log(`worker: video progress handler failed: ${callbackError.message}`);
-            }
-            return;
-        }
-        if (message.type === "video_result") {
-            if (typeof message.id !== "string" || message.status !== 200
-                || !(0, protocol_1.isVideoAnalysisResult)(message.body)) {
-                this.fatal(new application_1.ApplicationError(500, "识别进程返回了无效的视频结果。"));
-                return;
-            }
-            const body = message.body;
-            this.settleVideo(message.id, (entry) => entry.handlers.onResult(body));
-            return;
-        }
-        if (message.type === "video_cancelled") {
-            if (typeof message.id !== "string") {
-                this.fatal(new application_1.ApplicationError(500, "识别进程返回了无效的取消消息。"));
-                return;
-            }
-            this.settleVideo(message.id, (entry) => entry.handlers.onCancelled());
-            return;
-        }
         if (message.type === "error") {
             if (typeof message.id !== "string" || typeof message.status !== "number"
                 || typeof message.error !== "string"
@@ -464,21 +263,10 @@ class InferenceWorker {
                 predictionEntry.reject(error);
                 return;
             }
-            const probeEntry = this.probePending.get(message.id);
-            if (probeEntry) {
-                this.probePending.delete(message.id);
-                probeEntry.cleanup();
-                probeEntry.reject(error);
-                return;
-            }
             const metadataEntry = this.metadataPending.get(message.id);
             if (metadataEntry) {
                 this.metadataPending.delete(message.id);
                 metadataEntry.reject(error);
-                return;
-            }
-            if (this.videoPending.has(message.id)) {
-                this.settleVideo(message.id, (entry) => entry.handlers.onError(error));
                 return;
             }
             return;
@@ -540,16 +328,6 @@ class InferenceWorker {
         for (const [id, entry] of this.metadataPending) {
             this.metadataPending.delete(id);
             entry.reject(error);
-        }
-        for (const [id, entry] of this.probePending) {
-            this.probePending.delete(id);
-            entry.cleanup();
-            entry.reject(error);
-        }
-        for (const [id, entry] of this.videoPending) {
-            this.videoPending.delete(id);
-            this.invokeVideoError(entry, error);
-            entry.resolveSettled();
         }
     }
     fatal(error) {

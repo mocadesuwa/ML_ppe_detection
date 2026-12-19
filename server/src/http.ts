@@ -1,25 +1,11 @@
 import { createServer, IncomingMessage, Server, ServerResponse } from "node:http";
-import { createWriteStream } from "node:fs";
-import { open, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
 
 import {
   ApplicationError,
   DemoApplication,
-  VideoAnalysisOptions,
-  VideoBackend,
 } from "./application";
-import {
-  VIDEO_DEFAULT_METHOD,
-  VIDEO_DEFAULT_SAMPLE_FPS,
-  VIDEO_MAX_SAMPLE_FPS,
-  VIDEO_MAX_UPLOAD_BYTES,
-  VIDEO_METHODS,
-  videoCapabilities,
-} from "./protocol";
-import { VideoTaskManager, VideoTaskSnapshot } from "./video-tasks";
 
 export interface ImageQueueOptions {
   /** Admitted requests (uploading + waiting + executing); defaults to 100. */
@@ -34,15 +20,11 @@ export interface DemoServerOptions {
   application: DemoApplication;
   staticRoot: string;
   serverPreview: boolean;
-  video?: VideoBackend;
-  videoTempParent?: string;
   imageQueue?: ImageQueueOptions;
   log?: (message: string) => void;
 }
 
-export interface DemoServer extends Server {
-  videoTasks?: VideoTaskManager;
-}
+export interface DemoServer extends Server {}
 
 const STATIC_FILES = new Map<string, { filename: string; contentType: string }>([
   ["/", { filename: "index.html", contentType: "text/html; charset=utf-8" }],
@@ -50,7 +32,6 @@ const STATIC_FILES = new Map<string, { filename: string; contentType: string }>(
   ["/theme.js", { filename: "theme.js", contentType: "text/javascript; charset=utf-8" }],
   ["/model-status.js", { filename: "model-status.js", contentType: "text/javascript; charset=utf-8" }],
   ["/wenkai-ui.woff2", { filename: "wenkai-ui.woff2", contentType: "font/woff2" }],
-  ["/video-logic.js", { filename: "video-logic.js", contentType: "text/javascript; charset=utf-8" }],
   ["/app.js", { filename: "app.js", contentType: "text/javascript; charset=utf-8" }],
   ["/style.css", { filename: "style.css", contentType: "text/css; charset=utf-8" }],
   ["/training.js", { filename: "training.js", contentType: "text/javascript; charset=utf-8" }],
@@ -68,7 +49,7 @@ const SECURITY_HEADERS = {
 const UPLOAD_TIMEOUT_MS = 15_000;
 // Bound the bytes discarded after an early rejection; the request is still
 // dropped without buffering once this cap or the timeout above is reached.
-const MAX_REJECT_DRAIN_BYTES = VIDEO_MAX_UPLOAD_BYTES + 1024 * 1024;
+const MAX_REJECT_DRAIN_BYTES = 100 * 1024 * 1024 + 1024 * 1024;
 
 // Allow a burst of about 100 simultaneous demo submissions (uploading + waiting
 // + executing). Memory is bounded independently by the declared bytes reserved
@@ -210,22 +191,9 @@ export function createDemoServer(options: DemoServerOptions): DemoServer {
     maxBufferedBytes: options.imageQueue?.maxBufferedBytes ?? MAX_BUFFERED_IMAGE_BYTES,
     queueTimeoutMs: options.imageQueue?.queueTimeoutMs ?? QUEUE_TIMEOUT_MS,
   });
-  const videoTasks = options.video
-    ? new VideoTaskManager({
-      backend: options.video,
-      tempParent: options.videoTempParent,
-      log: options.log,
-    })
-    : undefined;
   const server: DemoServer = createServer((request, response) => {
-    void handleRequest(request, response, options, server, queue, videoTasks);
+    void handleRequest(request, response, options, server, queue);
   });
-  if (videoTasks) {
-    server.videoTasks = videoTasks;
-    server.on("close", () => {
-      void videoTasks.shutdown();
-    });
-  }
   server.on("clientError", (_error, socket) => {
     socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
   });
@@ -238,7 +206,6 @@ async function handleRequest(
   options: DemoServerOptions,
   server: Server,
   queue: PredictionQueue,
-  videoTasks?: VideoTaskManager,
 ): Promise<void> {
   try {
     const port = serverPort(server);
@@ -247,15 +214,15 @@ async function handleRequest(
       return;
     }
     if (request.method === "GET") {
-      await handleGet(request, response, options, queue, videoTasks);
+      await handleGet(request, response, options, queue);
       return;
     }
     if (request.method === "POST") {
-      await handlePost(request, response, options, queue, videoTasks);
+      await handlePost(request, response, options, queue);
       return;
     }
     if (request.method === "DELETE") {
-      await handleDelete(request, response, videoTasks);
+      sendJson(response, 404, { error: "接口不存在。" });
       return;
     }
     rejectJson(request, response, 404, { error: "页面不存在。" });
@@ -275,7 +242,6 @@ async function handleGet(
   response: ServerResponse,
   options: DemoServerOptions,
   queue: PredictionQueue,
-  videoTasks?: VideoTaskManager,
 ): Promise<void> {
   const path = requestPath(request);
   if (path === "/api/queue") {
@@ -297,26 +263,7 @@ async function handleGet(
     sendJson(response, 200, {
       ...metadata,
       server_preview: options.serverPreview,
-      video: videoTasks ? videoCapabilities() : null,
     });
-    return;
-  }
-  if (path.startsWith("/api/video/")) {
-    if (!videoTasks) {
-      sendJson(response, 404, { error: "接口不存在。" });
-      return;
-    }
-    const taskId = path.slice("/api/video/".length);
-    if (!isValidTaskId(taskId)) {
-      sendJson(response, 404, { error: "未找到视频分析任务。" });
-      return;
-    }
-    const task = videoTasks.getTask(taskId);
-    if (!task) {
-      sendJson(response, 404, { error: "未找到视频分析任务。" });
-      return;
-    }
-    sendJson(response, 200, task);
     return;
   }
   const file = STATIC_FILES.get(path);
@@ -338,13 +285,8 @@ async function handlePost(
   response: ServerResponse,
   options: DemoServerOptions,
   queue: PredictionQueue,
-  videoTasks?: VideoTaskManager,
 ): Promise<void> {
   const path = requestPath(request);
-  if (path === "/api/video") {
-    await handleVideoPost(request, response, options, videoTasks);
-    return;
-  }
   if (path !== "/api/predict") {
     rejectJson(request, response, 404, { error: "接口不存在。" });
     return;
@@ -419,226 +361,10 @@ async function predictUpload(
   await queue.run(queueId, response, () => predictImage(request, response, options, content));
 }
 
-async function handleVideoPost(
-  request: IncomingMessage,
-  response: ServerResponse,
-  options: DemoServerOptions,
-  manager?: VideoTaskManager,
-): Promise<void> {
-  if (!manager || !options.video) {
-    rejectJson(request, response, 501, { error: "视频分析未启用。" });
-    return;
-  }
-  const backend = options.video;
-  if (request.headers["transfer-encoding"]) {
-    rejectJson(request, response, 400, { error: "请提交完整的视频文件。" });
-    return;
-  }
-  const contentType = request.headers["content-type"];
-  if (typeof contentType === "string" && contentType.trim()) {
-    const mime = contentType.split(";")[0].trim().toLowerCase();
-    if (mime !== "video/mp4" && mime !== "application/octet-stream") {
-      rejectJson(request, response, 415, { error: "仅支持MP4视频，请上传有效的MP4文件。" });
-      return;
-    }
-  }
-  const rawLength = request.headers["content-length"];
-  const length = typeof rawLength === "string" && /^[0-9]+$/.test(rawLength)
-    ? Number(rawLength) : Number.NaN;
-  if (!Number.isSafeInteger(length) || length <= 0) {
-    rejectJson(request, response, 400, { error: "请选择要分析的MP4视频文件。" });
-    return;
-  }
-  if (length > VIDEO_MAX_UPLOAD_BYTES) {
-    rejectJson(request, response, 413, { error: "视频文件不能超过100MB。" });
-    return;
-  }
-  let analysisOptions: VideoAnalysisOptions;
-  try {
-    analysisOptions = parseVideoOptions(request);
-  } catch (error) {
-    if (error instanceof ApplicationError) {
-      rejectJson(request, response, error.status, { error: error.message });
-      return;
-    }
-    throw error;
-  }
-  if (!manager.tryReserveUpload()) {
-    rejectJson(request, response, 503, { error: "视频分析队列已满，请稍后再试。" });
-    return;
-  }
-  let reserved = true;
-  let upload: { directory: string; filePath: string } | null = null;
-  try {
-    upload = manager.createUploadDirectory();
-    await receiveVideoFile(request, upload.filePath, length);
-    if (response.destroyed) {
-      throw new ClientAbortError();
-    }
-    if (!(await hasMp4FtypHeader(upload.filePath))) {
-      throw new ApplicationError(415, "仅支持MP4视频，请上传有效的MP4文件。", "unsupported_container");
-    }
-    const video = await backend.probeVideo(upload.filePath);
-    if (response.destroyed) {
-      throw new ClientAbortError();
-    }
-    const snapshot = manager.registerTask({
-      directory: upload.directory,
-      filePath: upload.filePath,
-      video,
-      options: analysisOptions,
-    });
-    upload = null;
-    reserved = false;
-    sendJson(response, 202, snapshot);
-  } catch (error) {
-    if (upload) {
-      await manager.discardDirectory(upload.directory);
-      upload = null;
-    }
-    if (reserved) {
-      manager.releaseUploadReservation();
-      reserved = false;
-    }
-    if (error instanceof ClientAbortError) {
-      return;
-    }
-    if (response.destroyed || response.writableEnded) {
-      return;
-    }
-    if (error instanceof ApplicationError) {
-      sendJson(response, error.status, errorBody(error));
-      return;
-    }
-    options.log?.(`http: video upload failed: ${(error as Error).message}`);
-    sendJson(response, 500, { error: "视频分析失败，请检查服务窗口中的提示。" });
-  }
-}
-
-async function handleDelete(
-  request: IncomingMessage,
-  response: ServerResponse,
-  manager?: VideoTaskManager,
-): Promise<void> {
-  const path = requestPath(request);
-  if (!path.startsWith("/api/video/") || !manager) {
-    sendJson(response, 404, { error: "接口不存在。" });
-    return;
-  }
-  const taskId = path.slice("/api/video/".length);
-  if (!isValidTaskId(taskId)) {
-    sendJson(response, 404, { error: "未找到视频分析任务。" });
-    return;
-  }
-  const task: VideoTaskSnapshot | null = await manager.cancelTask(taskId);
-  if (!task) {
-    sendJson(response, 404, { error: "未找到视频分析任务。" });
-    return;
-  }
-  sendJson(response, 200, task);
-}
-
-function errorBody(error: ApplicationError): Record<string, unknown> {
-  return {
-    error: error.message,
-    ...(error.code ? { code: error.code } : {}),
-  };
-}
-
 function requestPath(request: IncomingMessage): string {
   const raw = request.url ?? "";
   const index = raw.indexOf("?");
   return index >= 0 ? raw.slice(0, index) : raw;
-}
-
-function isValidTaskId(value: string): boolean {
-  return /^[A-Za-z0-9_-]{1,128}$/.test(value);
-}
-
-function parseVideoOptions(request: IncomingMessage): VideoAnalysisOptions {
-  let url: URL;
-  try {
-    url = new URL(request.url ?? "", "http://127.0.0.1");
-  } catch {
-    throw new ApplicationError(400, "请求参数无效。");
-  }
-  const rawFps = url.searchParams.get("sample_fps");
-  let sampleFps = VIDEO_DEFAULT_SAMPLE_FPS;
-  if (rawFps !== null) {
-    const trimmed = rawFps.trim();
-    if (!/^[0-9]+(\.[0-9]+)?$/.test(trimmed)) {
-      throw new ApplicationError(422, "采样帧率需为大于0且不超过30的数字。");
-    }
-    sampleFps = Number(trimmed);
-    if (!Number.isFinite(sampleFps) || sampleFps <= 0 || sampleFps > VIDEO_MAX_SAMPLE_FPS) {
-      throw new ApplicationError(422, "采样帧率需为大于0且不超过30的数字。");
-    }
-  }
-  const rawMethod = url.searchParams.get("method");
-  let method: string = VIDEO_DEFAULT_METHOD;
-  if (rawMethod !== null) {
-    if (!(VIDEO_METHODS as readonly string[]).includes(rawMethod)) {
-      throw new ApplicationError(
-        422,
-        `不支持的时序聚合方法：${rawMethod}；可选值为 ${VIDEO_METHODS.join("、")}。`,
-      );
-    }
-    method = rawMethod;
-  }
-  return { sampleFps, method };
-}
-
-async function hasMp4FtypHeader(filePath: string): Promise<boolean> {
-  const handle = await open(filePath, "r");
-  try {
-    const buffer = Buffer.alloc(64);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    return bytesRead >= 12 && buffer.subarray(4, 8).toString("latin1") === "ftyp";
-  } finally {
-    await handle.close();
-  }
-}
-
-async function receiveVideoFile(
-  request: IncomingMessage,
-  filePath: string,
-  expectedLength: number,
-): Promise<void> {
-  let total = 0;
-  const limiter = new Transform({
-    transform(chunk: Buffer, _encoding, callback) {
-      total += chunk.length;
-      if (total > VIDEO_MAX_UPLOAD_BYTES) {
-        callback(new ApplicationError(413, "视频文件不能超过100MB。"));
-        return;
-      }
-      if (total > expectedLength) {
-        callback(new ApplicationError(422, "视频上传数据长度与声明不一致。"));
-        return;
-      }
-      callback(null, chunk);
-    },
-    flush(callback) {
-      if (total !== expectedLength) {
-        callback(new ApplicationError(422, "视频上传不完整。"));
-        return;
-      }
-      callback();
-    },
-  });
-  const timer = setTimeout(() => {
-    request.destroy(new Error("视频上传超时。"));
-  }, UPLOAD_TIMEOUT_MS);
-  try {
-    await pipeline(request, limiter, createWriteStream(filePath, { flags: "wx" }));
-  } catch (error) {
-    if (error instanceof ApplicationError) {
-      throw error;
-    }
-    throw new ClientAbortError();
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 async function predictImage(

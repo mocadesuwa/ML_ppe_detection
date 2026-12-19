@@ -154,7 +154,6 @@ async function main() {
             await closed;
         }
         await worker.close();
-        await server?.videoTasks?.shutdown();
         process.exitCode = code;
     };
     worker = new inference_worker_1.InferenceWorker({
@@ -191,7 +190,6 @@ async function main() {
             application: worker,
             staticRoot: (0, node_path_1.join)(ROOT, "web", "dist"),
             serverPreview: options.serverPreview,
-            video: worker,
             log,
         });
         await listen(server, options.port);

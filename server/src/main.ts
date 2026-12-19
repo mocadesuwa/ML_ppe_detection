@@ -172,7 +172,6 @@ async function main(): Promise<void> {
       await closed;
     }
     await worker.close();
-    await server?.videoTasks?.shutdown();
     process.exitCode = code;
   };
 
@@ -212,7 +211,6 @@ async function main(): Promise<void> {
       application: worker,
       staticRoot: join(ROOT, "web", "dist"),
       serverPreview: options.serverPreview,
-      video: worker,
       log,
     });
     await listen(server, options.port);
