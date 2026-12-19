@@ -121,8 +121,8 @@ def run_face_validation(
     record: dict[str, object] = {
         "stage": "face", "split": "val", "images": len(images(data.parent / "images" / "val")),
         "weights": str(weights), "weights_sha256": sha256(weights), "data": str(data),
-        "device": device, "imgsz": imgsz, "batch": batch, "workers": workers,
-        "results": str(target),
+        "source": str(source), "name": name, "device": device, "imgsz": imgsz,
+        "batch": batch, "workers": workers, "results": str(target),
     }
     if not start:
         print(json.dumps(record, ensure_ascii=False, indent=2), flush=True)
