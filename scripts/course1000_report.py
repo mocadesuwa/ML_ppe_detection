@@ -1,4 +1,12 @@
-"""Generate Round4 M4 evidence reports from saved experiment outputs (read-only on results)."""
+"""Generate historical Round4 M4 evidence reports without rebuilding old dataset trees.
+
+Default invocation is a dry-run (no files written). Writing requires an explicit
+``--output-dir``; inside the repository only ``.cache/dataset_work/validation/report_test/``
+is allowed, and an explicit path outside the repository is also allowed. Legacy
+old-tree defaults are disabled; historical evidence/crops may be supplied
+explicitly or resolved from new metadata, or through ``--legacy-reproduction``.
+Old agent output trees are never rebuilt or written by this generator.
+"""
 from __future__ import annotations
 
 import argparse
@@ -23,45 +31,169 @@ from scripts.course1000_experiments import (
     src_inference_hashes,
 )
 from src.common import PathMappingError, project_path, resolve_data_path, sha256, write_json
+from src.dataset_layout import (
+    DatasetLayoutError,
+    load_versions,
+    lookup_versions_ref,
+    new_layout_present,
+    resolve_new_data_path,
+)
 
 ROOT = project_path(".")
-EV_REL = "dataset/interim/codebuddy1/round4/M4_train"
-CROPS_REL = "dataset/interim/eye_crops"
 RES = ROOT / "results"
 SRC_FINAL_NET = "db7a3d18918cc21a79d737018f8219eb547b20fb843c82d3d965fad4751b3a47"
 SRC_M3_CANDIDATE = "be158287b2759853475b641e6384bf3a846b900de5f751504ffbc4fddd1cf2eb"
+# Explicit historical-reproduction-only logical paths (never active defaults).
+REPRO_EVIDENCE_LOGICAL = "dataset/interim/codebuddy1/round4/M4_train"
+REPRO_CROPS_LOGICAL = "dataset/interim/eye_crops"
+REPORT_OUTPUT_ALLOWED_REL = ".cache/dataset_work/validation/report_test"
+DRY_RUN = True
+OUT: Path | None = None
+PLANNED_OUTPUTS: list[str] = []
 
 
 def load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _guard_output_dir(path: Path) -> Path:
+def _guard_output_dir(path: Path, *, root: Path | None = None) -> Path:
+    """Allow only new validation report output or an explicit path outside the repo."""
+    base = (root or ROOT).resolve()
     resolved = path.resolve()
-    for forbidden in (".archive", "dataset/raw", "dataset/processed"):
-        root = project_path(forbidden).resolve()
-        if resolved == root or root in resolved.parents:
-            raise ValueError(f"Report output dir must not be inside {forbidden}: {resolved}")
-    return resolved
+    try:
+        resolved.relative_to(base)
+    except ValueError:
+        return resolved
+    allowed = (base / REPORT_OUTPUT_ALLOWED_REL).resolve()
+    if resolved == allowed or allowed in resolved.parents:
+        return resolved
+    raise ValueError(
+        "Report output inside the repository is only allowed under "
+        f"{REPORT_OUTPUT_ALLOWED_REL}/ (never dataset/interim, .archive, results or .cache elsewhere): {resolved}"
+    )
 
 
-def _resolve_read(relative: str) -> Path:
+def _emit_json(name: str, value: Any) -> None:
+    if DRY_RUN:
+        PLANNED_OUTPUTS.append(name)
+        return
+    if OUT is None:
+        raise RuntimeError("Report output directory was not initialized")
+    write_json(OUT / name, value)
+
+
+def _emit_text(name: str, text: str) -> None:
+    if DRY_RUN:
+        PLANNED_OUTPUTS.append(name)
+        return
+    if OUT is None:
+        raise RuntimeError("Report output directory was not initialized")
+    (OUT / name).write_text(text, encoding="utf-8")
+
+
+def _legacy_resolve_read(relative: str) -> Path:
+    """Explicit historical reproduction through old path_map/direct old path only."""
+    try:
+        return resolve_data_path(relative, legacy_reproduction=True)  # type: ignore[call-arg]
+    except TypeError:
+        # Pre-integration compatibility: old resolve_data_path has no kwarg yet.
+        return resolve_data_path(relative)
+    except PathMappingError:
+        raise
+
+
+def _resolve_read(relative: str, *, legacy_reproduction: bool = False) -> Path:
+    if legacy_reproduction:
+        return _legacy_resolve_read(relative)
     try:
         return resolve_data_path(relative)
     except PathMappingError:
         return ROOT / relative
 
 
+def _metadata_dir_alias(keys: tuple[str, ...]) -> Path | None:
+    if not new_layout_present(ROOT):
+        return None
+    try:
+        versions = load_versions(ROOT)
+    except DatasetLayoutError:
+        return None
+    for key in keys:
+        alias = lookup_versions_ref(versions, key)
+        if not alias:
+            continue
+        try:
+            candidate = resolve_new_data_path(alias, root=ROOT, versions=versions, expect="dir")
+        except DatasetLayoutError:
+            candidate_path = Path(alias)
+            if candidate_path.is_absolute():
+                candidate = candidate_path.resolve()
+            else:
+                candidate = (ROOT / alias).resolve()
+            if not candidate.is_dir():
+                continue
+        return candidate
+    return None
+
+
+def _resolve_default_evidence_root(legacy_reproduction: bool) -> Path | None:
+    explicit = _metadata_dir_alias(("m4_train_evidence", "evidence_m4_train", "m4_train", "m4_evidence"))
+    if explicit is not None:
+        return explicit
+    if legacy_reproduction:
+        probes = ("manifest_audit.json", "e06_multiseed_summary.json", "start_sha_manifest.json")
+        for probe in probes:
+            try:
+                return _legacy_resolve_read(f"{REPRO_EVIDENCE_LOGICAL}/{probe}").parent
+            except (PathMappingError, OSError):
+                continue
+    return None
+
+
+def _resolve_default_crops_root(legacy_reproduction: bool) -> Path | None:
+    explicit = _metadata_dir_alias(("eye_crops", "m4_eye_crops", "eye_crops_root", "legacy_eye_crops"))
+    if explicit is not None:
+        return explicit
+    if legacy_reproduction:
+        probes = (
+            "course1000_e01_baseline/crop_build_record.json",
+            "course1000_e01_baseline/crop_manifest.json",
+        )
+        for probe in probes:
+            try:
+                return _legacy_resolve_read(f"{REPRO_CROPS_LOGICAL}/{probe}").parent.parent
+            except (PathMappingError, OSError):
+                continue
+    return None
+
+
 def _resolve_evidence_file(relative: str, evidence_root: Path | None) -> Path:
-    if evidence_root is not None:
-        return evidence_root / relative
-    return _resolve_read(f"{EV_REL}/{relative}")
+    if evidence_root is None:
+        raise RuntimeError("Historical M4 evidence root is not configured; pass --evidence-dir")
+    return evidence_root / relative
 
 
 def _resolve_crops_file(relative: str, crops_root: Path | None) -> Path:
-    if crops_root is not None:
-        return crops_root / relative
-    return _resolve_read(f"{CROPS_REL}/{relative}")
+    if crops_root is None:
+        raise RuntimeError("Historical eye-crops root is not configured; pass --crops-root")
+    return crops_root / relative
+
+
+def _training_manifest_hashes() -> tuple[str, str]:
+    """Read frozen/derived manifest SHA-256 from saved training run metadata."""
+    run_path = RES / TRAIN_NAMES[0] / "run.json"
+    if run_path.is_file():
+        run = load_json(run_path)
+        shas = run.get("sha256") if isinstance(run, dict) else {}
+        if isinstance(shas, dict):
+            frozen = shas.get("frozen_manifest")
+            derived = shas.get("derived_manifest")
+            if isinstance(frozen, str) and isinstance(derived, str):
+                return frozen, derived
+    raise FileNotFoundError(
+        "Cannot derive frozen/derived manifest SHA-256 from saved run.json; "
+        "historical dataset paths are no longer active defaults"
+    )
 
 
 def compact(metrics: dict[str, Any]) -> dict[str, Any]:
@@ -169,20 +301,71 @@ def changed_rows(pred_a_path: Path, pred_b_path: Path) -> list[dict[str, Any]]:
 
 
 def main(argv: list[str] | None = None) -> None:
+    global DRY_RUN, OUT, PLANNED_OUTPUTS
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--evidence-dir", help="Read-only M4 evidence root (default: resolve old M4_train via path_map)")
-    parser.add_argument("--crops-root", help="Read-only crop root (default: resolve dataset/interim/eye_crops via path_map)")
-    parser.add_argument("--output-dir", help="Writable report output dir; required when old M4_train is archived/missing")
+    parser.add_argument(
+        "--evidence-dir",
+        help=(
+            "Read-only historical M4 evidence root. Default: resolve a new metadata mapping; "
+            "otherwise require explicit input (old interim default is disabled)."
+        ),
+    )
+    parser.add_argument(
+        "--crops-root",
+        help=(
+            "Read-only historical eye-crops root. Default: resolve a new metadata mapping; "
+            "otherwise require explicit input (old interim default is disabled)."
+        ),
+    )
+    parser.add_argument(
+        "--output-dir",
+        help=(
+            "Writable report output directory. Omit for default dry-run (no writes). "
+            f"Inside the repo only {REPORT_OUTPUT_ALLOWED_REL}/ is allowed; explicit outside path allowed."
+        ),
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate inputs and compute the report in memory without writing files (default when --output-dir omitted)",
+    )
+    parser.add_argument(
+        "--legacy-reproduction",
+        action="store_true",
+        help="Explicitly allow historical path_map/direct old paths for default evidence/crops resolution only",
+    )
     args = parser.parse_args(argv)
-    evidence_root = project_path(args.evidence_dir) if args.evidence_dir else None
-    crops_root = project_path(args.crops_root) if args.crops_root else None
-    if args.output_dir:
-        OUT = _guard_output_dir(project_path(args.output_dir))
-    elif (ROOT / EV_REL).is_dir():
-        OUT = _guard_output_dir(ROOT / EV_REL)
-    else:
-        raise SystemExit("Old M4_train evidence dir is missing/archived; pass explicit --output-dir (never inside .archive/dataset/raw/dataset/processed)")
-    OUT.mkdir(parents=True, exist_ok=True)
+    DRY_RUN = args.dry_run or args.output_dir is None
+    PLANNED_OUTPUTS = []
+    OUT = None
+    if args.output_dir is not None:
+        try:
+            guarded = _guard_output_dir(project_path(args.output_dir))
+        except ValueError as error:
+            parser.error(str(error))
+        if not DRY_RUN:
+            guarded.mkdir(parents=True, exist_ok=True)
+            OUT = guarded
+    evidence_root = (
+        project_path(args.evidence_dir)
+        if args.evidence_dir
+        else _resolve_default_evidence_root(args.legacy_reproduction)
+    )
+    if evidence_root is None:
+        raise SystemExit(
+            "Historical M4 evidence root is not configured: pass --evidence-dir "
+            "(or provide a new metadata mapping; old interim default disabled)"
+        )
+    crops_root = (
+        project_path(args.crops_root)
+        if args.crops_root
+        else _resolve_default_crops_root(args.legacy_reproduction)
+    )
+    if crops_root is None:
+        raise SystemExit(
+            "Historical eye-crops root is not configured: pass --crops-root "
+            "(or provide a new metadata mapping; old interim default disabled)"
+        )
     provenance_meta_path = _resolve_evidence_file("provenance_remediation/clean_rerun_metadata.json", evidence_root)
     comparison_path = _resolve_evidence_file("provenance_remediation/old_vs_clean_comparison.json", evidence_root)
     regression_meta_path = _resolve_evidence_file("provenance_remediation/regression_metadata.json", evidence_root)
@@ -281,7 +464,7 @@ def main(argv: list[str] | None = None) -> None:
             "reasons": decoded_metrics["reasons"],
         },
     }
-    write_json(OUT / "test_error_analysis.json", test_error_analysis)
+    _emit_json("test_error_analysis.json", test_error_analysis)
 
     train_meta: dict[str, Any] = {}
     for name in TRAIN_NAMES:
@@ -317,8 +500,7 @@ def main(argv: list[str] | None = None) -> None:
             "results_train_log": f"results/{name}/train.log",
         }
 
-    sha_source = sha256(ROOT / SOURCE_FROZEN / "manifest.json")
-    sha_derived = sha256(ROOT / DATA / "manifest.json")
+    sha_source, sha_derived = _training_manifest_hashes()
     training_provenance: dict[str, Any] = {}
     for name in TRAIN_NAMES:
         run = load_json(RES / name / "run.json")
@@ -423,7 +605,7 @@ def main(argv: list[str] | None = None) -> None:
             },
         },
     }
-    write_json(OUT / "experiment_comparison.json", comparison)
+    _emit_json("experiment_comparison.json", comparison)
 
     lines: list[str] = []
     lines.append("# Round4 M4 训练与模型选择｜实验对比表")
@@ -751,7 +933,7 @@ def main(argv: list[str] | None = None) -> None:
         f"覆盖增加 {ef['coverage']['decided']-e0['coverage']['decided']} 例。"
     )
     lines.append("")
-    (OUT / "experiment_comparison.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _emit_text("experiment_comparison.md", "\n".join(lines) + "\n")
 
     # Derive progress numbers from loaded evidence rather than hardcoding literals.
     m_e00 = all_eval["E00_final_code"]["metrics"]
@@ -1065,7 +1247,7 @@ def main(argv: list[str] | None = None) -> None:
             "M2 dev/holdout not used; course300 val/test not used for M4 tuning; M4's own course1000 test evaluation occurred once after precommit (see cross-group M3 test access limitation above).",
         ],
     }
-    write_json(OUT / "progress.json", progress)
+    _emit_json("progress.json", progress)
 
     best = {
         "generated_at_beijing": beijing_now(),
@@ -1197,7 +1379,7 @@ def main(argv: list[str] | None = None) -> None:
             "copy of best_candidate.json is left unchanged as historical artifact outside remediation write scope."
         ),
     }
-    write_json(OUT / "best_candidate.json", best)
+    _emit_json("best_candidate.json", best)
     # NOTE: results/course1000_e06_seed123/best_candidate.json is an original historical copy and is not
     # rewritten here (remediation write scope is M4_train metadata/reports + new clean rerun dirs only).
 
@@ -1338,10 +1520,10 @@ def main(argv: list[str] | None = None) -> None:
         "- **独立复核（verify_M4_results）确认项**：独立重算核心指标 0 差异；7 次训练真实；选模 E04/seed123 与 precommit 早于 M4 唯一 eval_test；独立新推理在净代码 db7a 下对 seed123 val/test、E00 val、E04 val 150+150 行全字段一致；回归 142 OK。",
         "- **剩余限制**：最终模型 test 未达建议目标、不发布/不复制到 `weights/`；course1000 无人工头框无 IoU；三张 >8MiB test 上传契约拒收同时列 150/147 分母；M2 dev 已见训练、M2 holdout 仍独立；所有结论仅针对静态单人图片护目镜识别。",
     ]
-    (OUT / "REPORT.md").write_text("\n".join(report_lines) + "\n", encoding="utf-8")
+    _emit_text("REPORT.md", "\n".join(report_lines) + "\n")
 
     # environment + weights merged manifest requested by task
-    write_json(OUT / "environment_weights_sha.json", {
+    _emit_json("environment_weights_sha.json", {
         "generated_at_beijing": beijing_now(),
         "environment": environment_info(),
         "start_sha_manifest": load_json(_resolve_evidence_file("start_sha_manifest.json", evidence_root)),
@@ -1388,7 +1570,22 @@ def main(argv: list[str] | None = None) -> None:
         "- [ ] 检查 `REPORT.md`、`progress.json`、`best_candidate.json`、`experiment_comparison.md/json`、`test_error_analysis.json`、`commands.log`（含追加更正）、`PROGRESS.md`、`provenance_remediation/`（REPORT/clean_rerun_metadata/old_vs_clean_comparison/run_regression.log/commands_clean_rerun.log/corrigendum/gpu_status/superseded_original_files）齐全且字段分母/错误/provenance/限制如实；`e06_multiseed_summary.json` 数值未变仅补 provenance；`final_selection_precommit.json` 历史文件未改写；确认未修改 docs/、src/inference/、src/video/、web/、server/、configs/local.yaml、冻结源与 weights/。",
         "- [ ] 设备说明：原 M4 评估与本次干净补跑均 CPU（同设备可比，meta/predictions 验证）；GPU 优先指令到达时补跑已完成（未中断）；剩余报告/测试 CPU-only 限线程；后续 GPU 可用任务优先 `cuda:0` 并记录显存/负载。",
     ]
-    (OUT / "INDEPENDENT_REVIEW_CHECKLIST.md").write_text("\n".join(checklist) + "\n", encoding="utf-8")
+    _emit_text("INDEPENDENT_REVIEW_CHECKLIST.md", "\n".join(checklist) + "\n")
+    if DRY_RUN:
+        print(
+            json.dumps(
+                {
+                    "dry_run": True,
+                    "wrote": [],
+                    "planned_outputs": PLANNED_OUTPUTS,
+                    "evidence_root": str(evidence_root),
+                    "crops_root": str(crops_root),
+                    "output_dir": str(OUT) if OUT is not None else None,
+                },
+                ensure_ascii=False,
+            ),
+            flush=True,
+        )
 
 
 if __name__ == "__main__":

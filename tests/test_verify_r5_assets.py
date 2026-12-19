@@ -1,11 +1,12 @@
-"""Unit tests for the read-only Round5 asset/version verifier (R5-08).
+"""Unit tests for the DS-REF-01 aligned Round5 asset/version verifier.
 
 All fixtures use disposable temporary directories with synthetic files,
-manifests, configs and weights; no real frozen data or production weights are
-read or modified by these tests.
+manifests, metadata, configs and weights; no real frozen data or production
+weights are read or modified by these tests.
 """
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import tempfile
@@ -17,6 +18,10 @@ from scripts import verify_r5_assets as v
 
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _sha_file(path: Path) -> str:
+    return _sha(path.read_bytes())
 
 
 class VerifyR5AssetsTests(unittest.TestCase):
@@ -103,31 +108,476 @@ class VerifyR5AssetsTests(unittest.TestCase):
         result = v.check_release_weights(self.root, expected=specs)
         self.assertTrue(any("weight_missing" in issue for issue in result["issues"]))
 
-    # -- 2. frozen metadata ------------------------------------------------
+    # -- 2. explicit frozen metadata helper --------------------------------
 
     def test_frozen_metadata_sha_mismatch_and_missing(self) -> None:
         first = b"manifest-content"
         second = b"index-content"
-        self.write("dataset/processed/course1000_v1_20261219/manifest.json", first)
-        self.write("dataset/processed/course1000_v1_20261219/index.csv", second)
+        self.write("dataset/metadata/snapshots/course1000_manifest.json", first)
+        self.write("dataset/metadata/snapshots/course1000_index.csv", second)
         specs = [
-            {"name": "manifest", "path": "dataset/processed/course1000_v1_20261219/manifest.json", "sha256": _sha(first)},
-            {"name": "index", "path": "dataset/processed/course1000_v1_20261219/index.csv", "sha256": _sha(second)},
+            {"name": "manifest", "path": "dataset/metadata/snapshots/course1000_manifest.json", "sha256": _sha(first)},
+            {"name": "index", "path": "dataset/metadata/snapshots/course1000_index.csv", "sha256": _sha(second)},
         ]
         result = v.check_frozen_metadata(self.root, expected=specs)
         self.assertTrue(result["ok"], result["issues"])
         self.assertEqual(result["details"]["matched"], 2)
 
-        self.write("dataset/processed/course1000_v1_20261219/manifest.json", b"changed")
+        self.write("dataset/metadata/snapshots/course1000_manifest.json", b"changed")
         result = v.check_frozen_metadata(self.root, expected=specs)
         self.assertFalse(result["ok"])
         self.assertTrue(any("frozen_sha_mismatch" in issue for issue in result["issues"]))
 
-        (self.root / "dataset/processed/course1000_v1_20261219/index.csv").unlink()
+        (self.root / "dataset/metadata/snapshots/course1000_index.csv").unlink()
         result = v.check_frozen_metadata(self.root, expected=specs)
         self.assertTrue(any("frozen_file_missing" in issue for issue in result["issues"]))
 
-    # -- 3. path_map -------------------------------------------------------
+    # -- new physical layout fixture ---------------------------------------
+
+    def _new_layout_fixture(self, *, resolver_limit: int = 10) -> dict:
+        """Create a synthetic target dataset tree with valid metadata/manifests."""
+        dataset = self.root / "dataset"
+        for directory in (
+            "originals/images",
+            "goggles/train/wearing",
+            "goggles/train/not_wearing",
+            "goggles/val/wearing",
+            "goggles/val/not_wearing",
+            "goggles/test/wearing",
+            "goggles/test/not_wearing",
+            "faces/images/train",
+            "faces/images/val",
+            "faces/images/test",
+            "faces/labels/train",
+            "faces/labels/val",
+            "faces/labels/test",
+            "challenge/non_human",
+            "challenge/eyewear",
+            "challenge/low_quality",
+            "challenge/occlusion",
+            "videos",
+        ):
+            directory_path = dataset / directory
+            directory_path.mkdir(parents=True, exist_ok=True)
+            (directory_path / "placeholder.bin").write_bytes(b"placeholder")
+        self.write("dataset/README.md", "# Synthetic DS-REF-01 dataset\n")
+        self.write("dataset/originals/sources.csv", "uid,source_url,license,credit\n")
+        self.write("dataset/originals/licenses.json", json.dumps({"entries": []}))
+        self.write(
+            "dataset/faces/data.yaml",
+            "path: .\ntrain: images/train\nval: images/val\ntest: images/test\n"
+            "names:\n  0: wearing_goggles\n  1: not_wearing_goggles\n",
+        )
+        self.write("dataset/videos/annotations.json", json.dumps({"clips": []}))
+        self.write("dataset/metadata/statistics.json", json.dumps({"course1000": {"total": 1000}}))
+        self.write("dataset/metadata/exclusions.csv", "uid,reason\n")
+        self.write(
+            "dataset/metadata/versions.json",
+            json.dumps(
+                {
+                    "schema_version": "dataset_versions_v1",
+                    "active": {
+                        "course1000": "course1000_v1_20261219",
+                        "challenge200": "challenge200_m2_20261219",
+                    },
+                    "editions": {
+                        "course1000_v1_20261219": {"split": "goggles"},
+                        "challenge200_m2_20261219": {"split": "challenge"},
+                    },
+                }
+            ),
+        )
+
+        # Synthetic goggles manifest: 1000 rows, 450/550, 700/150/150, 922 groups, 0 cross-split.
+        split_specs = [
+            ("train", "wearing", 323),
+            ("train", "not_wearing", 377),
+            ("val", "wearing", 61),
+            ("val", "not_wearing", 89),
+            ("test", "wearing", 66),
+            ("test", "not_wearing", 84),
+        ]
+        # Group counts: train 646 (54 duplicated), val 138 (12 duplicated), test 138 (12 duplicated).
+        group_duplicates = {"train": 54, "val": 12, "test": 12}
+        split_rows = {"train": 700, "val": 150, "test": 150}
+        group_needed = {split: count - group_duplicates[split] for split, count in split_rows.items()}
+        split_row_index = {"train": 0, "val": 0, "test": 0}
+        goggles_rows = []
+        row_index = 0
+        for split, label, count in split_specs:
+            for _ in range(count):
+                local_index = split_row_index[split]
+                group_index = local_index if local_index < group_needed[split] else local_index - group_needed[split]
+                group = f"{split}_group_{group_index:04d}"
+                split_row_index[split] += 1
+                relative = f"dataset/goggles/{split}/{label}/img_{row_index:04d}.jpg"
+                goggles_rows.append(
+                    {
+                        "uid": f"g{row_index:04d}",
+                        "key": f"key:g{row_index:04d}",
+                        "display_path": relative,
+                        "display_sha256_expected": "0" * 64,
+                        "display_bytes_expected": "0",
+                        "split": split,
+                        "label": label,
+                        "group": group,
+                        "group_key": group,
+                    }
+                )
+                row_index += 1
+        goggles_sample_indices = set(v._select_indices(len(goggles_rows), resolver_limit))
+        for position in goggles_sample_indices:
+            payload = f"goggles-{position:04d}".encode("utf-8")
+            target = self.write(goggles_rows[position]["display_path"], payload)
+            goggles_rows[position]["display_sha256_expected"] = _sha(payload)
+            goggles_rows[position]["display_bytes_expected"] = str(len(payload))
+        # Keep SHA values valid even for unsampled rows (paths need not exist when sampling).
+        for position, row in enumerate(goggles_rows):
+            if position not in goggles_sample_indices:
+                payload = f"goggles-{position:04d}".encode("utf-8")
+                row["display_sha256_expected"] = _sha(payload)
+                row["display_bytes_expected"] = str(len(payload))
+        goggles_path = self.write(
+            "dataset/goggles/manifest.csv",
+            self._csv_text(
+                [
+                    "uid",
+                    "key",
+                    "split",
+                    "label",
+                    "group",
+                    "group_key",
+                    "display_path",
+                    "display_sha256_expected",
+                    "display_bytes_expected",
+                ],
+                goggles_rows,
+            ),
+        )
+        self.write(
+            "dataset/goggles/groups.json",
+            json.dumps(
+                {
+                    "summary": {
+                        "total_records": 1000,
+                        "total_groups": 922,
+                        "cross_split_groups": 0,
+                    },
+                    "groups": {},
+                }
+            ),
+        )
+
+        # Synthetic challenge manifest: 200 challenge + 1 fixed regression.
+        challenge_rows = []
+        challenge_specs = [
+            ("dev", "unable_to_determine", 65),
+            ("dev", "not_wearing", 45),
+            ("dev", "wearing", 10),
+            ("holdout", "unable_to_determine", 50),
+            ("holdout", "not_wearing", 25),
+            ("holdout", "wearing", 5),
+        ]
+        challenge_index = 0
+        for split, label, count in challenge_specs:
+            for _ in range(count):
+                relative = f"dataset/challenge/non_human/challenge_{challenge_index:04d}.png"
+                challenge_rows.append(
+                    {
+                        "uid": f"ch{challenge_index:04d}",
+                        "role": "challenge",
+                        "container_path": relative,
+                        "sha256": "0" * 64,
+                        "bytes": "0",
+                        "split": split,
+                        "expected_label": label,
+                        "challenge_category": "cartoon_game",
+                        "group": f"ch_group_{challenge_index:04d}",
+                    }
+                )
+                challenge_index += 1
+        challenge_rows.append(
+            {
+                "uid": "M2-FIXED-SUNFLOWER-01",
+                "role": "fixed_regression",
+                "container_path": "dataset/challenge/non_human/fixed_sunflower.png",
+                "sha256": "0" * 64,
+                "bytes": "0",
+                "split": "not_applicable_fixed_regression",
+                "expected_label": "unable_to_determine",
+                "challenge_category": "fixed_regression_sunflower",
+                "group": "fixed_regression_sunflower_substitute",
+            }
+        )
+        challenge_sample_indices = set(v._select_indices(len(challenge_rows), resolver_limit))
+        for position, row in enumerate(challenge_rows):
+            payload = f"challenge-{position:04d}".encode("utf-8")
+            if position in challenge_sample_indices:
+                self.write(row["container_path"], payload)
+            row["sha256"] = _sha(payload)
+            row["bytes"] = str(len(payload))
+        self.write(
+            "dataset/challenge/manifest.csv",
+            self._csv_text(
+                [
+                    "uid",
+                    "role",
+                    "container_path",
+                    "sha256",
+                    "bytes",
+                    "split",
+                    "expected_label",
+                    "challenge_category",
+                    "group",
+                ],
+                challenge_rows,
+            ),
+        )
+
+        # Self-verifying checksums metadata for key files.
+        checksum_paths = [
+            "metadata/versions.json",
+            "metadata/statistics.json",
+            "metadata/exclusions.csv",
+            "goggles/manifest.csv",
+            "goggles/groups.json",
+            "challenge/manifest.csv",
+            "faces/data.yaml",
+            "README.md",
+        ]
+        self.write(
+            "dataset/metadata/checksums.json",
+            json.dumps(
+                {
+                    "schema_version": "dataset_checksums_v1",
+                    "algorithm": "sha256",
+                    "files": {relative: _sha_file(dataset / relative) for relative in checksum_paths},
+                }
+            ),
+        )
+        return {
+            "goggles_rows": goggles_rows,
+            "challenge_rows": challenge_rows,
+            "goggles_path": goggles_path,
+        }
+
+    @staticmethod
+    def _csv_text(fieldnames: list[str], rows: list[dict[str, str]]) -> str:
+        import io
+
+        output = io.StringIO(newline="")
+        writer = csv.DictWriter(output, fieldnames=fieldnames, lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+        return output.getvalue()
+
+    def test_new_layout_structure_metadata_and_manifest_checks_pass(self) -> None:
+        self._new_layout_fixture(resolver_limit=10)
+        structure = v.verify_physical_structure(self.root)
+        self.assertTrue(structure["ok"], structure["issues"])
+        self.assertEqual(structure["details"]["max_directory_depth"], 3)
+        metadata = v.verify_new_metadata(self.root)
+        self.assertTrue(metadata["ok"], metadata["issues"])
+        self.assertGreaterEqual(metadata["details"]["checksum_verified"], 8)
+        goggles = v.verify_goggles_manifest(self.root, resolver_limit=10)
+        self.assertTrue(goggles["ok"], goggles["issues"])
+        self.assertEqual(goggles["details"]["groups_count"], 922)
+        self.assertEqual(goggles["details"]["cross_split_group_count"], 0)
+        challenge = v.verify_challenge_manifest(self.root, resolver_limit=10)
+        self.assertTrue(challenge["ok"], challenge["issues"])
+        self.assertEqual(challenge["details"]["challenge_count"], 200)
+        self.assertEqual(challenge["details"]["fixed_regression_count"], 1)
+
+    def test_new_layout_rejects_legacy_hidden_empty_depth_and_missing_entries(self) -> None:
+        self._new_layout_fixture(resolver_limit=5)
+        # Extra legacy root tree.
+        self.write("dataset/raw/old.jpg", b"old")
+        result = v.verify_physical_structure(self.root)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("unexpected_root_entry: raw" in issue for issue in result["issues"]))
+        (self.root / "dataset/raw/old.jpg").unlink()
+        (self.root / "dataset/raw").rmdir()
+
+        # Hidden entry.
+        self.write("dataset/metadata/.hidden.tmp", b"x")
+        result = v.verify_physical_structure(self.root)
+        self.assertTrue(any("hidden_entry_in_new_structure" in issue for issue in result["issues"]))
+        (self.root / "dataset/metadata/.hidden.tmp").unlink()
+
+        # Empty directory and over-depth directory.
+        (self.root / "dataset/challenge/eyewear/empty_dir").mkdir()
+        deep = self.root / "dataset/metadata/a/b/c"
+        deep.mkdir(parents=True)
+        result = v.verify_physical_structure(self.root)
+        self.assertTrue(any("empty_directory_in_new_structure" in issue for issue in result["issues"]))
+        self.assertTrue(any("directory_depth_exceeded" in issue for issue in result["issues"]))
+
+    def test_new_metadata_rejects_checksum_tamper_legacy_paths_and_missing_files(self) -> None:
+        self._new_layout_fixture(resolver_limit=5)
+        # Tamper a file covered by checksums.json.
+        self.write("dataset/README.md", "changed\n")
+        result = v.verify_new_metadata(self.root)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("checksum_sha_mismatch" in issue for issue in result["issues"]))
+
+        # Checksum entry pointing at a legacy tree must fail as unsafe.
+        self.write(
+            "dataset/metadata/checksums.json",
+            json.dumps({"files": {"dataset/processed/course1000/manifest.json": "0" * 64}}),
+        )
+        result = v.verify_new_metadata(self.root)
+        self.assertTrue(any("checksum_path_unsafe" in issue for issue in result["issues"]))
+
+        # Missing checked file and invalid versions schema.
+        self.write(
+            "dataset/metadata/checksums.json",
+            json.dumps({"files": {"metadata/versions.json": "0" * 64}}),
+        )
+        self.write("dataset/metadata/versions.json", json.dumps({"active": {}}))
+        result = v.verify_new_metadata(self.root)
+        self.assertTrue(any("versions_schema_missing" in issue for issue in result["issues"]))
+        self.assertTrue(any("checksum_sha_mismatch" in issue for issue in result["issues"]) or any("checksum_file_missing" in issue for issue in result["issues"]))
+        (self.root / "dataset/metadata/versions.json").unlink()
+        result = v.verify_new_metadata(self.root)
+        self.assertTrue(any("new_metadata_file_missing: metadata/versions.json" in issue for issue in result["issues"]))
+
+    def test_new_manifest_checks_reject_tamper_legacy_paths_and_bad_counts(self) -> None:
+        fixture = self._new_layout_fixture(resolver_limit=10)
+        # Tamper a sampled file -> size/sha mismatch.
+        first_path = self.root / fixture["goggles_rows"][0]["display_path"]
+        original = first_path.read_bytes()
+        first_path.write_bytes(original + b"x")
+        result = v.verify_goggles_manifest(self.root, resolver_limit=10)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("size_mismatch" in issue for issue in result["issues"]))
+        self.assertTrue(any("sha_mismatch" in issue for issue in result["issues"]))
+        first_path.write_bytes(original)
+
+        # Legacy manifest path must be rejected.
+        rows = fixture["goggles_rows"]
+        rows[0]["display_path"] = "dataset/processed/course1000_v1_20261219/" + Path(rows[0]["display_path"]).name
+        self.write("dataset/goggles/manifest.csv", self._csv_text(list(rows[0].keys()), rows))
+        result = v.verify_goggles_manifest(self.root, resolver_limit=10)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("path_resolution_failed" in issue for issue in result["issues"]))
+        self.assertIn("Legacy/archive/cache path is forbidden", json.dumps(result["details"], ensure_ascii=False) + json.dumps(result["issues"], ensure_ascii=False))
+
+        # Missing sampled path and bad count.
+        rows[0]["display_path"] = "dataset/goggles/train/wearing/missing.jpg"
+        self.write("dataset/goggles/manifest.csv", self._csv_text(list(rows[0].keys()), rows[:-1]))
+        result = v.verify_goggles_manifest(self.root, resolver_limit=10)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("goggles_record_count_mismatch" in issue for issue in result["issues"]))
+        self.assertTrue(any("manifest_path_missing" in issue or "path_resolution_failed" in issue for issue in result["issues"]))
+
+        # Challenge fixed regression row removal must be detected.
+        challenge_rows = fixture["challenge_rows"]
+        self.write(
+            "dataset/challenge/manifest.csv",
+            self._csv_text(list(challenge_rows[0].keys()), challenge_rows[:-1]),
+        )
+        result = v.verify_challenge_manifest(self.root, resolver_limit=10)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("challenge_fixed_regression_count_mismatch" in issue for issue in result["issues"]))
+        self.assertTrue(any("challenge_record_count_mismatch" in issue for issue in result["issues"]))
+
+    def test_new_metadata_target_files_schema_and_draft_finalization(self) -> None:
+        self._new_layout_fixture(resolver_limit=5)
+        dataset = self.root / "dataset"
+        target_paths = [
+            "dataset/README.md",
+            "dataset/metadata/versions.json",
+            "dataset/metadata/statistics.json",
+            "dataset/metadata/exclusions.csv",
+            "dataset/goggles/manifest.csv",
+            "dataset/goggles/groups.json",
+            "dataset/challenge/manifest.csv",
+            "dataset/faces/data.yaml",
+        ]
+        target_files = []
+        for rel in target_paths:
+            target_files.append(
+                {
+                    "target_path": rel,
+                    "required": True,
+                    "status": "generated_verified",
+                    "sha256": _sha_file(self.root / rel),
+                    "bytes": (self.root / rel).stat().st_size,
+                }
+            )
+        target_files.append(
+            {
+                "target_path": "dataset/metadata/checksums.json",
+                "required": True,
+                "status": "self_reference_excluded",
+                "sha256": None,
+                "bytes": None,
+            }
+        )
+        final_checksums = {
+            "schema": "ds_ref01_dataset_checksums_v1",
+            "draft": False,
+            "status": "final",
+            "hash_algorithm": "SHA-256",
+            "target_files": target_files,
+        }
+        self.write("dataset/metadata/checksums.json", json.dumps(final_checksums))
+        result = v.verify_new_metadata(self.root)
+        self.assertTrue(result["ok"], result["issues"])
+        self.assertEqual(result["details"]["checksum_verified"], len(target_paths))
+
+        # A pending required target must not pass silently.
+        pending = json.loads(json.dumps(final_checksums))
+        pending["target_files"][0]["sha256"] = None
+        pending["target_files"][0]["status"] = "pending_target_generation"
+        self.write("dataset/metadata/checksums.json", json.dumps(pending))
+        result = v.verify_new_metadata(self.root)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("checksums_target_sha_missing_or_pending" in issue for issue in result["issues"]))
+        self.assertTrue(any("checksums_target_status_not_verified" in issue for issue in result["issues"]))
+
+        # Draft metadata must be finalized after switch.
+        pending["draft"] = True
+        pending["status"] = "draft_pending_switch"
+        self.write("dataset/metadata/checksums.json", json.dumps(pending))
+        result = v.verify_new_metadata(self.root)
+        self.assertTrue(any("checksums_is_draft_not_final" in issue for issue in result["issues"]))
+        self.assertTrue(any("checksums_status_not_final" in issue for issue in result["issues"]))
+
+    def test_new_metadata_switcher_files_checksum_schema(self) -> None:
+        self._new_layout_fixture(resolver_limit=5)
+        checksum_paths = [
+            "README.md",
+            "metadata/versions.json",
+            "metadata/statistics.json",
+            "metadata/exclusions.csv",
+            "goggles/manifest.csv",
+            "goggles/groups.json",
+            "challenge/manifest.csv",
+            "faces/data.yaml",
+        ]
+        payload = {
+            "schema": "dataset_checksums_v1",
+            "generated_at_beijing": "2026-12-19T13:00:00+08:00",
+            "path_base": "project_root",
+            "algorithm": "sha256",
+            "counts": {"files": len(checksum_paths), "bytes": 0},
+            "files": {
+                rel: {
+                    "sha256": _sha_file(self.root / "dataset" / rel),
+                    "bytes": (self.root / "dataset" / rel).stat().st_size,
+                    "mode": "generate",
+                }
+                for rel in checksum_paths
+            },
+        }
+        self.write("dataset/metadata/checksums.json", json.dumps(payload))
+        result = v.verify_new_metadata(self.root)
+        self.assertTrue(result["ok"], result["issues"])
+        self.assertEqual(result["details"]["checksum_entries"], len(checksum_paths))
+        self.assertEqual(result["details"]["checksum_verified"], len(checksum_paths))
+
+    # -- legacy path_map helpers (reproduction compatibility) --------------
 
     def test_path_map_missing(self) -> None:
         result = v.verify_path_map(self.root)
@@ -186,110 +636,6 @@ class VerifyR5AssetsTests(unittest.TestCase):
         with self.assertRaises(v.VerificationError):
             v.resolve_logical_path(self.root, {"entries": [], "prefix_maps": []}, "../outside.jpg")
         _ = stable
-
-    def test_path_map_status_sha_counts_and_prefix_target(self) -> None:
-        payload = b"x"
-        entry = self.map_entry("old/a.jpg", "dataset/raw/originals/a.jpg", sha=_sha(payload), size=1)
-        self.write("dataset/raw/originals/a.jpg", payload)
-        path = self.write_map([entry], prefix_maps=[{"prefix": "dataset/interim/gone", "target_prefix": ".archive/gone", "exclude": []}])
-        # Prefix target missing when requested.
-        result = v.verify_path_map(self.root, check_prefix_targets=True)
-        self.assertFalse(result["ok"])
-        self.assertTrue(any("prefix_target_missing" in issue for issue in result["issues"]))
-        # Status/not_applied/dry_run/SHA/count mismatches.
-        result = v.verify_path_map(self.root, expected_sha="0" * 64)
-        self.assertTrue(any("path_map_sha_mismatch" in issue for issue in result["issues"]))
-        self.write_map([entry], status="planned", counts={"entries": 99})
-        result = v.verify_path_map(self.root, expected_counts={"entries": 1})
-        self.assertFalse(result["ok"])
-        self.assertTrue(any("status_not_applied" in issue for issue in result["issues"]))
-        self.assertTrue(any("declared_entries_mismatch" in issue for issue in result["issues"]))
-        self.assertTrue(any("count_mismatch" in issue for issue in result["issues"]))
-        _ = path
-
-    # -- mapped manifest resolver -----------------------------------------
-
-    def test_mapped_manifest_resolution_sample_and_mismatches(self) -> None:
-        alpha = b"alpha"
-        beta = b"beta"
-        gamma = b"gamma"
-        self.write("dataset/raw/originals/a.jpg", alpha)
-        self.write("dataset/processed/keep.jpg", beta)
-        self.write(".archive/2026-12-19-r5-dataset-regroup/dataset/interim/x/c.dat", gamma)
-        entries = [
-            self.map_entry(
-                "dataset/interim/old/a.jpg",
-                "dataset/raw/originals/a.jpg",
-                sha=_sha(alpha),
-                size=len(alpha),
-                legacy_paths=["dataset/interim/old/a.jpg"],
-            )
-        ]
-        prefix_maps = [
-            {
-                "prefix": "dataset/interim/x",
-                "target_prefix": ".archive/2026-12-19-r5-dataset-regroup/dataset/interim/x",
-                "mode": "archive",
-                "exclude": [],
-            }
-        ]
-        self.write_map(entries, prefix_maps=prefix_maps)
-        path_map = json.loads((self.root / "dataset/path_map.v1.json").read_text(encoding="utf-8"))
-        manifest = {
-            "records": [
-                {"uid": "r1", "path": "dataset/interim/old/a.jpg", "sha256": _sha(alpha), "bytes": len(alpha), "split": "train", "label": "wearing"},
-                {"uid": "r2", "path": "dataset/processed/keep.jpg", "sha256": _sha(beta), "bytes": len(beta), "split": "val", "label": "not_wearing"},
-            ],
-            "fixed_regression_items": [
-                {"uid": "r3", "path": "dataset/interim/x/c.dat", "sha256": _sha(gamma), "bytes": len(gamma), "split": "test"}
-            ],
-        }
-        self.write("dataset/processed/course1000_v1_20261219/manifest.json", json.dumps(manifest))
-        result = v.verify_mapped_manifest(
-            self.root,
-            path_map,
-            manifest_rel="dataset/processed/course1000_v1_20261219/manifest.json",
-            extra_records_key="fixed_regression_items",
-            expected_count=3,
-        )
-        self.assertTrue(result["ok"], result["issues"])
-        self.assertEqual(result["details"]["checked_records"], 3)
-        self.assertEqual(result["details"]["resolved_samples"][0]["resolved_path"], "dataset/raw/originals/a.jpg")
-        self.assertEqual(result["details"]["resolved_samples"][1]["resolved_path"], "dataset/processed/keep.jpg")
-        self.assertIn("dataset/interim/x/c.dat", json.dumps(result["details"]))
-
-        # Deterministic sample mode checks only N records.
-        result = v.verify_mapped_manifest(
-            self.root,
-            path_map,
-            manifest_rel="dataset/processed/course1000_v1_20261219/manifest.json",
-            extra_records_key="fixed_regression_items",
-            resolver_limit=2,
-        )
-        self.assertTrue(result["ok"], result["issues"])
-        self.assertEqual(result["details"]["checked_records"], 2)
-        self.assertTrue(result["details"]["sampling_truncated"])
-
-        # Tampered file content -> size/SHA mismatch; missing file -> missing.
-        self.write("dataset/raw/originals/a.jpg", b"z")
-        result = v.verify_mapped_manifest(
-            self.root,
-            path_map,
-            manifest_rel="dataset/processed/course1000_v1_20261219/manifest.json",
-            extra_records_key="fixed_regression_items",
-        )
-        self.assertFalse(result["ok"])
-        self.assertTrue(any("size_mismatch" in issue for issue in result["issues"]))
-        self.assertTrue(any("sha_mismatch" in issue for issue in result["issues"]))
-        (self.root / "dataset/processed/keep.jpg").unlink()
-        result = v.verify_mapped_manifest(
-            self.root,
-            path_map,
-            manifest_rel="dataset/processed/course1000_v1_20261219/manifest.json",
-            extra_records_key="fixed_regression_items",
-        )
-        self.assertTrue(any("path_resolution_failed" in issue for issue in result["issues"]))
-        self.assertGreaterEqual(result["details"]["missing_count"], 1)
 
     # -- 4. M4 candidate ---------------------------------------------------
 
@@ -388,77 +734,51 @@ class VerifyR5AssetsTests(unittest.TestCase):
         )
         for filename in v.REQUIRED_COURSE1000_CONFIGS:
             stem = filename[:-5]
-            stage = "E" + stem.split("_", 1)[0][1:]
-            name = "course1000_" + stem
-            text = f"name: {name}\nstage: {stage}\n"
-            if stage == "E06":
-                seed = int(stem.rsplit("seed", 1)[1])
-                text += f"seed: {seed}\n"
+            if filename == "e07_augment_r5.yaml":
+                text = (
+                    "name: course1000_r5_e07_augment_v1_s42\n"
+                    "stage: E07\n"
+                    "experiment_id: E07\n"
+                    "seed: 42\n"
+                )
+            else:
+                stage = "E" + stem.split("_", 1)[0][1:]
+                name = "course1000_" + stem
+                text = f"name: {name}\nstage: {stage}\n"
+                if stage == "E06":
+                    seed = int(stem.rsplit("seed", 1)[1])
+                    text += f"seed: {seed}\n"
             self.write(f"configs/experiments/course1000/{filename}", text)
-
-    def write_r5_evidence(self, *, selected_e08: bool = False, draft_name: str | None = None) -> None:
-        draft_name = draft_name or "course1000_r5_e07_augment_v1_s42"
-        self.write(
-            "dataset/interim/codebuddy1/round5/R5_05_06_training/configs_drafts/e07_augment_r5.yaml",
-            "\n".join(
-                [
-                    f"name: {draft_name}",
-                    "stage: E07",
-                    "experiment_id: E07",
-                    "seed: 42",
-                    "draft_only: true",
-                    "planned_seed_names:",
-                    '  "42": course1000_r5_e07_augment_v1_s42',
-                    '  "123": course1000_r5_e07_augment_v1_s123',
-                    '  "777": course1000_r5_e07_augment_v1_s777',
-                ]
-            )
-            + "\n",
-        )
-        self.write(
-            "dataset/interim/codebuddy1/round5/R5_05_06_training/progress.json",
-            json.dumps(
-                {
-                    "confirmed_decisions_and_data_dependencies": {
-                        "E08": {
-                            "selected": selected_e08,
-                            "status": "hold_do_not_run",
-                            "gpu_hours": 0,
-                        }
-                    }
-                }
-            ),
-        )
 
     def test_missing_config_and_explicit_name_validation(self) -> None:
         self.write_valid_configs()
-        result = v.check_configs(self.root, r5_evidence_rel=None)
+        result = v.check_configs(self.root)
         self.assertTrue(result["ok"], result["issues"])
 
         # Missing required config fails.
         (self.root / "configs/experiments/course1000/e03_tight_crop.yaml").unlink()
-        result = v.check_configs(self.root, r5_evidence_rel=None)
+        result = v.check_configs(self.root)
         self.assertFalse(result["ok"])
         self.assertTrue(any("required_config_missing" in issue for issue in result["issues"]))
 
         # Experimental names must be explicit: auto/debug is rejected.
         self.write_valid_configs()
         self.write("configs/experiments/course1000/e01_baseline.yaml", "name: auto\nstage: E01\n")
-        result = v.check_configs(self.root, r5_evidence_rel=None)
+        result = v.check_configs(self.root)
         self.assertFalse(result["ok"])
         self.assertTrue(any("auto_or_debug" in issue for issue in result["issues"]))
 
         # Base/local config auto names are rejected too.
         self.write_valid_configs()
         self.write("configs/local.example.yaml", "train:\n  name: auto\n")
-        result = v.check_configs(self.root, r5_evidence_rel=None)
+        result = v.check_configs(self.root)
         self.assertFalse(result["ok"])
         self.assertTrue(any("local.example.yaml.train.name" in issue for issue in result["issues"]))
 
         # Duplicate experiment name is rejected.
         self.write_valid_configs()
         self.write("configs/experiments/course1000/e02_augment.yaml", "name: course1000_e01_baseline\nstage: E02\n")
-        result = v.check_configs(self.root, r5_evidence_rel=None)
+        result = v.check_configs(self.root)
         self.assertFalse(result["ok"])
         self.assertTrue(any("config_name_duplicate" in issue for issue in result["issues"]))
 
@@ -468,7 +788,7 @@ class VerifyR5AssetsTests(unittest.TestCase):
             "configs/experiments/course1000/e08_crop_hold.yaml",
             "name: course1000_e08_crop_hold\nstage: E08\n",
         )
-        result = v.check_configs(self.root, r5_evidence_rel=None)
+        result = v.check_configs(self.root)
         self.assertFalse(result["ok"])
         self.assertTrue(any("e08_must_not_be_selected" in issue for issue in result["issues"]))
 
@@ -492,25 +812,22 @@ class VerifyR5AssetsTests(unittest.TestCase):
         parsed = v.validate_r5_experiment_name("course1000_r5_e08_crop_v2_s42", allow_e08=True)
         self.assertEqual(parsed["stage"], "E08")
 
-    def test_r5_draft_config_and_e08_not_selected_progress(self) -> None:
+    def test_active_e07_config_and_e08_not_selected(self) -> None:
         self.write_valid_configs()
-        self.write_r5_evidence()
         result = v.check_configs(self.root)
         self.assertTrue(result["ok"], result["issues"])
         self.assertFalse(result["details"]["e08_selected"])
-        self.assertEqual(result["details"]["r5_checks"]["e08_decision"]["selected"], False)
+        self.assertEqual(result["details"]["r5_checks"]["active_e07"]["name"], "course1000_r5_e07_augment_v1_s42")
+        self.assertFalse(result["details"]["r5_checks"]["e08_selected"])
 
-        # Draft using E08 / auto name fails.
-        self.write_r5_evidence(draft_name="course1000_r5_e08_crop_v2_s42")
+        # E07 seed suffix mismatch fails.
+        self.write(
+            "configs/experiments/course1000/e07_augment_r5.yaml",
+            "name: course1000_r5_e07_augment_v1_s42\nstage: E07\nexperiment_id: E07\nseed: 123\n",
+        )
         result = v.check_configs(self.root)
         self.assertFalse(result["ok"])
-        self.assertTrue(any("r5_draft_name_invalid" in issue for issue in result["issues"]))
-
-        # Progress claiming E08 selected fails.
-        self.write_r5_evidence(selected_e08=True)
-        result = v.check_configs(self.root)
-        self.assertFalse(result["ok"])
-        self.assertTrue(any("r5_e08_not_selected_check_failed" in issue for issue in result["issues"]))
+        self.assertTrue(any("r5_config_seed_suffix_mismatch" in issue for issue in result["issues"]))
 
     # -- 7. dry-run / output guard ----------------------------------------
 
@@ -522,7 +839,6 @@ class VerifyR5AssetsTests(unittest.TestCase):
             skip_git=True,
             skip_resolver=True,
             check_release_docs=False,
-            r5_evidence_rel=None,
         )
         self.assertEqual(written, [])
         self.assertEqual(manifest["schema"], v.SCHEMA_VERSION)
@@ -531,9 +847,19 @@ class VerifyR5AssetsTests(unittest.TestCase):
 
         allowed = v.resolve_output_dir(self.root, v.DEFAULT_OUTPUT_DIR_REL)
         self.assertTrue(str(allowed).replace("\\", "/").endswith(v.DEFAULT_OUTPUT_DIR_REL))
+        self.assertTrue(v.DEFAULT_OUTPUT_DIR_REL.startswith(".cache/dataset_work/validation/"))
         external = self.base / "external-report"
         self.assertEqual(v.resolve_output_dir(self.root, external), external.resolve())
-        for bad in ("dataset/other", "docs/out", "weights", "results/out", "scripts/out"):
+        for bad in (
+            "dataset/other",
+            "dataset/interim/old/dir",
+            "docs/out",
+            "weights",
+            "results/out",
+            "scripts/out",
+            ".cache/other",
+            ".archive/out",
+        ):
             with self.assertRaises(ValueError, msg=bad):
                 v.resolve_output_dir(self.root, bad)
 
@@ -545,7 +871,11 @@ class VerifyR5AssetsTests(unittest.TestCase):
         self.assertEqual(parsed["schema"], v.SCHEMA_VERSION)
         self.assertIn("overall_status", parsed)
         self.assertIn("code_version", parsed)
-        self.assertIn("Round5 R5-08", (external / "asset_version_report.md").read_text(encoding="utf-8"))
+        report_text = (external / "asset_version_report.md").read_text(encoding="utf-8")
+        self.assertIn("Round5 R5-08", report_text)
+        self.assertIn("新物理目录布局与元数据", report_text)
+        self.assertNotIn("dataset/interim/codebuddy1/round5/R5_08_engineering", report_text)
+        self.assertNotIn("R5_05_06_training", report_text)
 
 
 if __name__ == "__main__":

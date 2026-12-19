@@ -1,20 +1,29 @@
-"""Read-only Round5 asset/version verification for R5-08.
+"""Read-only Round5 asset/version verification aligned with DS-REF-01 layout.
 
 Checks:
-1. Released/rollback production weights exist and match the SHA-256 values fixed
-   in the production release records.
-2. Frozen course1000/challenge/yolo key metadata files match fixed SHA-256 values.
-3. ``dataset/path_map.v1.json`` is applied, has the expected SHA/counts and safe
-   unique paths; course1000 (1000) and challenge (201) logical paths resolve
-   through the map and match manifest size/SHA-256.
-4. The M4 candidate weight ``d863...`` is present under ``results/`` and absent
+1. Released/rollback production weights exist and match fixed SHA-256 values in
+   the production release records.
+2. The formal dataset root follows the new physical layout: only README.md and
+   the allowed business directories, directory depth <= 3, no reparse points,
+   no empty directories and no legacy/agent trees.
+3. New metadata (``metadata/versions.json``, ``statistics.json``,
+   ``checksums.json``, ``exclusions.csv``) exists, parses and self-verifies:
+   every checksum entry must resolve inside the new dataset tree and match its
+   declared SHA-256/size.
+4. ``goggles/manifest.csv`` preserves 1000 records (450/550, 700/150/150, 922
+   groups, zero cross-split groups) and ``challenge/manifest.csv`` preserves
+   201 physical items (200 challenge + 1 fixed regression, dev 120/holdout 80).
+   Manifest paths are project-relative new-layout paths resolved directly
+   without ``path_map``, archive or cache fallbacks, and match SHA-256/size.
+5. The M4 candidate weight ``d863...`` is present under ``results/`` and absent
    from ``weights/``.
-5. Protected data/weights/results paths are ignored and not tracked/staged in Git.
-6. Experiment configs use explicit names (no auto/debug/E08); Round5 names follow
+6. Protected data/weights/results paths are ignored and not tracked/staged in Git.
+7. Experiment configs use explicit names (no auto/debug/E08); Round5 names follow
    the ``course1000_r5_eXX..._s<seed>`` convention.
-7. A machine-readable manifest/report can be generated. The default invocation is
-   read-only; writing requires ``--output-dir`` and is restricted to the
-   ``round5/R5_08_engineering/`` directory or an explicit path outside the repo.
+8. A machine-readable manifest/report can be generated. The default invocation is
+   read-only; writing requires ``--output-dir`` and inside the repository is
+   restricted to ``.cache/dataset_work/validation/verify_r5_assets/`` (or an
+   explicit path outside the repo).
 
 This script never writes dataset/weights/results/docs/tracked files and does not
 run training, GPU work, inference or dataset evaluation.
@@ -22,8 +31,10 @@ run training, GPU work, inference or dataset evaluation.
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -33,12 +44,135 @@ from pathlib import Path
 from typing import Any
 
 TOOL_NAME = "scripts/verify_r5_assets.py"
-TOOL_VERSION = "1.0"
+TOOL_VERSION = "1.1"
 SCHEMA_VERSION = "r5_08_asset_version_manifest_v1"
 BEIJING_TZ = timezone(timedelta(hours=8))
 
-DEFAULT_OUTPUT_DIR_REL = "dataset/interim/codebuddy1/round5/R5_08_engineering"
-DEFAULT_R5_EVIDENCE_REL = "dataset/interim/codebuddy1/round5/R5_05_06_training"
+DATASET_REL = "dataset"
+DEFAULT_OUTPUT_DIR_REL = ".cache/dataset_work/validation/verify_r5_assets"
+ALLOWED_OUTPUT_PREFIX_REL = ".cache/dataset_work/validation"
+NEW_LAYOUT_ROOT_FILE = "README.md"
+NEW_LAYOUT_ALLOWED_ROOT = (
+    NEW_LAYOUT_ROOT_FILE,
+    "originals",
+    "goggles",
+    "faces",
+    "challenge",
+    "videos",
+    "metadata",
+)
+NEW_LAYOUT_REQUIRED_ROOT = (
+    NEW_LAYOUT_ROOT_FILE,
+    "originals",
+    "goggles",
+    "faces",
+    "challenge",
+    "metadata",
+)
+NEW_LAYOUT_MAX_DIR_DEPTH = 3
+NEW_LAYOUT_REQUIRED_FILES = (
+    "README.md",
+    "originals/sources.csv",
+    "originals/licenses.json",
+    "goggles/manifest.csv",
+    "goggles/groups.json",
+    "faces/data.yaml",
+    "challenge/manifest.csv",
+    "metadata/versions.json",
+    "metadata/statistics.json",
+    "metadata/checksums.json",
+    "metadata/exclusions.csv",
+)
+NEW_LAYOUT_REQUIRED_DIRS = (
+    "originals/images",
+    "goggles/train/wearing",
+    "goggles/train/not_wearing",
+    "goggles/val/wearing",
+    "goggles/val/not_wearing",
+    "goggles/test/wearing",
+    "goggles/test/not_wearing",
+    "faces/images/train",
+    "faces/images/val",
+    "faces/labels/train",
+    "faces/labels/val",
+    "challenge/non_human",
+    "challenge/eyewear",
+    "challenge/low_quality",
+    "challenge/occlusion",
+)
+NEW_LAYOUT_FORBIDDEN_PART_PREFIXES = ("codebuddy", "path_map")
+NEW_LAYOUT_LEGACY_PATH_FRAGMENTS = (
+    "dataset/processed/",
+    "dataset/raw/",
+    "dataset/interim/",
+    "dataset/path_map.v1.json",
+    ".archive/",
+    ".cache/",
+)
+NEW_DATASET_EXPECTED_GOGGLES = {
+    "total": 1000,
+    "labels": {"wearing": 450, "not_wearing": 550},
+    "splits": {"train": 700, "val": 150, "test": 150},
+    "split_labels": {
+        "train:wearing": 323,
+        "train:not_wearing": 377,
+        "val:wearing": 61,
+        "val:not_wearing": 89,
+        "test:wearing": 66,
+        "test:not_wearing": 84,
+    },
+    "groups": 922,
+}
+NEW_DATASET_EXPECTED_CHALLENGE = {
+    "total": 201,
+    "challenge": 200,
+    "fixed_regression": 1,
+    "splits": {"dev": 120, "holdout": 80},
+    "labels": {"wearing": 15, "not_wearing": 70, "unable_to_determine": 115},
+}
+
+FROZEN_SNAPSHOT_EXPECTED: tuple[dict[str, str], ...] = (
+    {
+        "name": "course1000_manifest_snapshot",
+        "path": "dataset/metadata/frozen/course1000_v1_20261219/manifest.json",
+        "sha256": "fc0593b75bf6f26d5b42e60e2c49bb7f7ed4d68e9ccc1eca63d163307e30779a",
+    },
+    {
+        "name": "course1000_index_snapshot",
+        "path": "dataset/metadata/frozen/course1000_v1_20261219/index.csv",
+        "sha256": "ffad68a0c935f25f172a71a3b3b2288ac0963a78129f1f60fdf87ac3f295fe0c",
+    },
+    {
+        "name": "course1000_freeze_snapshot",
+        "path": "dataset/metadata/frozen/course1000_v1_20261219/freeze_record.json",
+        "sha256": "f089bb3966df02454c860625de75db86b8cd32589bb934d84f685441df88018e",
+    },
+    {
+        "name": "course1000_groups_snapshot",
+        "path": "dataset/metadata/frozen/course1000_v1_20261219/groups.json",
+        "sha256": "0a5e096ef2624c67daa7d072b8473a0eda8471f4d44eba97a0f14dcfb6a06c64",
+    },
+    {
+        "name": "course300_manifest_snapshot",
+        "path": "dataset/metadata/frozen/course300_20261216/manifest.json",
+        "sha256": "426432c91b142ba51409dad5d41d46349533c3c8b1cd7bd43892df16f66e2f88",
+    },
+    {
+        "name": "challenge200_manifest_snapshot",
+        "path": "dataset/metadata/frozen/challenge200_m2_20261219/manifest.json",
+        "sha256": "6b425de5afb00ff0c37e25864e68a4d63d596fa40e97973e3d449795a004a7bc",
+    },
+    {
+        "name": "challenge200_index_snapshot",
+        "path": "dataset/metadata/frozen/challenge200_m2_20261219/index.csv",
+        "sha256": "5dbe307f36ca53528542e9eb3ad10bbec58f001624b3f0c52eea0d8ce377aee9",
+    },
+    {
+        "name": "challenge200_freeze_snapshot",
+        "path": "dataset/metadata/frozen/challenge200_m2_20261219/freeze_record.json",
+        "sha256": "ae0ba3dd614c449e6f62fbd7f5dd04abaf5b0c902f294f2cca6bc5fcff511f3b",
+    },
+)
 
 RELEASED_WEIGHTS: tuple[dict[str, str], ...] = (
     {
@@ -67,109 +201,7 @@ RELEASED_WEIGHTS: tuple[dict[str, str], ...] = (
     },
 )
 
-FROZEN_EXPECTED: tuple[dict[str, str], ...] = (
-    {
-        "name": "course1000_manifest",
-        "path": "dataset/processed/course1000_v1_20261219/manifest.json",
-        "sha256": "fc0593b75bf6f26d5b42e60e2c49bb7f7ed4d68e9ccc1eca63d163307e30779a",
-    },
-    {
-        "name": "course1000_index",
-        "path": "dataset/processed/course1000_v1_20261219/index.csv",
-        "sha256": "ffad68a0c935f25f172a71a3b3b2288ac0963a78129f1f60fdf87ac3f295fe0c",
-    },
-    {
-        "name": "course1000_freeze_record",
-        "path": "dataset/processed/course1000_v1_20261219/freeze_record.json",
-        "sha256": "f089bb3966df02454c860625de75db86b8cd32589bb934d84f685441df88018e",
-    },
-    {
-        "name": "course1000_face_boxes",
-        "path": "dataset/processed/course1000_v1_20261219/face_boxes.json",
-        "sha256": "72ff9ff37ae6e15e83ee212e8be96735b0d2ad2bf488a83623a0547962b8f453",
-    },
-    {
-        "name": "course1000_groups",
-        "path": "dataset/processed/course1000_v1_20261219/groups.json",
-        "sha256": "0a5e096ef2624c67daa7d072b8473a0eda8471f4d44eba97a0f14dcfb6a06c64",
-    },
-    {
-        "name": "course1000_yolo_manifest",
-        "path": "dataset/processed/course1000_v1_20261219_yolo/manifest.json",
-        "sha256": "2de5b621edeabc042b7679896410f7a9e96d5263b80a5c4dac250f7849310704",
-    },
-    {
-        "name": "course1000_yolo_holdout_manifest",
-        "path": "dataset/processed/course1000_v1_20261219_yolo/holdout/manifest.json",
-        "sha256": "fa0020bc56c68b2fe717a653d7abd9994726930cbc993651d86f3185b9812bf4",
-    },
-    {
-        "name": "course1000_yolo_quality_review",
-        "path": "dataset/processed/course1000_v1_20261219_yolo/quality_review.json",
-        "sha256": "407152580ac56b2e8701d9d65c5a3a1ad6da0061c57b8b3fa7776b7a166e2b53",
-    },
-    {
-        "name": "course1000_yolo_conversion_record",
-        "path": "dataset/processed/course1000_v1_20261219_yolo/conversion_record.json",
-        "sha256": "c52bff88fb5f96182031b5d10f1b8f8d6e04f59402ebe93b6f259339e333495b",
-    },
-    {
-        "name": "challenge200_manifest",
-        "path": "dataset/processed/challenge200_m2_20261219/manifest.json",
-        "sha256": "6b425de5afb00ff0c37e25864e68a4d63d596fa40e97973e3d449795a004a7bc",
-    },
-    {
-        "name": "challenge200_index",
-        "path": "dataset/processed/challenge200_m2_20261219/index.csv",
-        "sha256": "5dbe307f36ca53528542e9eb3ad10bbec58f001624b3f0c52eea0d8ce377aee9",
-    },
-    {
-        "name": "challenge200_freeze_record",
-        "path": "dataset/processed/challenge200_m2_20261219/freeze_record.json",
-        "sha256": "ae0ba3dd614c449e6f62fbd7f5dd04abaf5b0c902f294f2cca6bc5fcff511f3b",
-    },
-    {
-        "name": "raw_unified_originals_manifest",
-        "path": "dataset/raw/unified_originals/manifest.json",
-        "sha256": "eb9aea57a4ee81d0671f4c71c7d372a82f4e20c091cfd9b75e1902b49d6ee1ac",
-    },
-)
-
 PATH_MAP_REL = "dataset/path_map.v1.json"
-EXPECTED_PATH_MAP_SHA = "f5e0bf44bcebc32929e382b0f93cb74233c5447d79e0c08390fb472a3c6c4787"
-PATH_MAP_EXPECTED_COUNTS: dict[str, Any] = {
-    "entries": 2090,
-    "course1000_total": 1000,
-    "course1000_keep_processed": 300,
-    "course1000_move_to_raw_originals": 700,
-    "challenge_images_move_to_raw_originals": 201,
-    "raw_originals_files": 901,
-    "raw_originals_bytes": 454922880,
-    "keep_evidence_video_rows": 927,
-    "keep_evidence_video_entries": 889,
-    "source_image_dependency_refs_folded": 38,
-    "prefix_maps_archived_subdirs": 24,
-    "legacy_alias_files_merged": 8,
-}
-PATH_MAP_EXPECTED_ACTIONS = {"keep": 1189, "move": 901}
-PATH_MAP_EXPECTED_EDITIONS = {
-    "challenge200_m2_20261219": 618,
-    "challenge200_m2_20261219_workspace": 17,
-    "course1000_v1_20261219": 1000,
-    "m5_realvideo": 418,
-    "m5b_30clip": 37,
-}
-PATH_MAP_EXPECTED_COURSE_LABELS = {"wearing": 450, "not_wearing": 550}
-PATH_MAP_EXPECTED_COURSE_SPLITS = {"train": 700, "val": 150, "test": 150}
-PATH_MAP_EXPECTED_PREFIX_MAPS = 24
-PATH_MAP_EXPECTED_DIGEST = "17b4bb794615878a6cae425b5306a65a873eda4b05eef432e76563d542140a74"
-
-COURSE1000_MANIFEST_REL = "dataset/processed/course1000_v1_20261219/manifest.json"
-COURSE1000_EXPECTED_MANIFEST_SHA = FROZEN_EXPECTED[0]["sha256"]
-COURSE1000_EXPECTED_COUNT = 1000
-CHALLENGE_MANIFEST_REL = "dataset/processed/challenge200_m2_20261219/manifest.json"
-CHALLENGE_EXPECTED_MANIFEST_SHA = FROZEN_EXPECTED[9]["sha256"]
-CHALLENGE_EXPECTED_COUNT = 201
 
 M4_CANDIDATE = {
     "result_dir": "results/course1000_e06_seed123",
@@ -208,9 +240,11 @@ REQUIRED_COURSE1000_CONFIGS = (
     "e06_seed42.yaml",
     "e06_seed123.yaml",
     "e06_seed777.yaml",
+    "e07_augment_r5.yaml",
 )
 COURSE1000_NAME_RE = re.compile(r"^course1000_e0([0-6])_[A-Za-z0-9][A-Za-z0-9_-]*$")
 R5_EXPERIMENT_NAME_RE = re.compile(r"^course1000_r5_e(07|08|09|10|11|12)[a-z0-9_]*_s([0-9]+)$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 class VerificationError(ValueError):
@@ -366,9 +400,12 @@ def check_release_weights(
 def check_frozen_metadata(
     root: Path,
     *,
-    expected: tuple[dict[str, str], ...] | list[dict[str, str]] = FROZEN_EXPECTED,
+    expected: tuple[dict[str, str], ...] | list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     root = Path(root)
+    if expected is None:
+        metadata_result = verify_new_metadata(root)
+        return metadata_result
     issues: list[str] = []
     items: list[dict[str, Any]] = []
     for spec in expected:
@@ -396,138 +433,944 @@ def check_frozen_metadata(
     return _result(issues, [], {"files": items, "checked": len(items), "matched": sum(1 for i in items if i["matches_expected"])})
 
 
-def check_frozen_crosslinks(root: Path) -> dict[str, Any]:
-    """Verify frozen manifests point at each other's pinned SHA/counts."""
+def _entry_is_reparse(entry: os.DirEntry[str]) -> bool:
+    """Detect symlinks/junctions/reparse points without following them."""
+    try:
+        if entry.is_symlink():
+            return True
+        junction = getattr(entry, "is_junction", None)
+        if callable(junction) and junction():
+            return True
+        st = entry.stat(follow_symlinks=False)
+    except OSError:
+        return False
+    attrs = getattr(st, "st_file_attributes", 0) or 0
+    return bool(attrs & 0x400)
+
+
+def _resolve_new_dataset_target(root: Path, raw: object) -> tuple[Path, str]:
+    """Resolve a project-relative (or dataset-relative) new-layout path safely."""
+    if not isinstance(raw, str) or not raw or raw != raw.strip():
+        raise VerificationError(f"Unsafe or empty dataset path: {raw!r}")
+    if "\\" in raw or raw.startswith("/") or re.match(r"^[A-Za-z]:", raw):
+        raise VerificationError(f"Path must be POSIX project-relative: {raw!r}")
+    parts = raw.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        raise VerificationError(f"Unsafe path segment in: {raw!r}")
+    normalized = "/".join(parts)
+    for fragment in NEW_LAYOUT_LEGACY_PATH_FRAGMENTS:
+        if normalized == fragment.rstrip("/") or normalized.startswith(fragment):
+            raise VerificationError(f"Legacy/archive/cache path is forbidden in new layout: {raw}")
+    if normalized.startswith(DATASET_REL + "/"):
+        relative = normalized[len(DATASET_REL) + 1 :]
+    else:
+        relative = normalized
+    legacy_relative = ("processed/", "raw/", "interim/", "path_map.v1.json", "codebuddy")
+    if any(relative == prefix.rstrip("/") or relative.startswith(prefix) for prefix in legacy_relative):
+        raise VerificationError(f"Legacy path is forbidden in new layout: {raw}")
+    if "__pycache__" in relative.split("/") or any(
+        part.startswith(NEW_LAYOUT_FORBIDDEN_PART_PREFIXES) for part in relative.split("/")
+    ):
+        raise VerificationError(f"Agent/cache path is forbidden in new layout: {raw}")
+    dataset_root = (root / DATASET_REL).resolve()
+    target = (dataset_root / relative).resolve()
+    try:
+        target.relative_to(dataset_root)
+    except ValueError as error:
+        raise VerificationError(f"Path escapes dataset root: {raw}") from error
+    return target, normalized
+
+
+def verify_physical_structure(root: Path) -> dict[str, Any]:
+    """Check the DS-REF-01 target tree shape without following reparse points."""
     root = Path(root)
     issues: list[str] = []
     warnings: list[str] = []
-    checks: dict[str, Any] = {}
+    details: dict[str, Any] = {
+        "dataset_rel": DATASET_REL,
+        "allowed_root_entries": list(NEW_LAYOUT_ALLOWED_ROOT),
+        "max_directory_depth": NEW_LAYOUT_MAX_DIR_DEPTH,
+    }
+    dataset = root / DATASET_REL
+    dataset_is_reparse = dataset.is_symlink() or (
+        hasattr(os.path, "isjunction") and os.path.isjunction(dataset)
+    )
+    if dataset_is_reparse:
+        issues.append("new_structure_root_is_reparse_point: dataset")
+        details["issues_kind"] = "waiting_for_cutover_or_invalid_layout"
+        return _result(issues, warnings, details)
+    if not dataset.exists():
+        issues.append(f"new_structure_missing: {DATASET_REL}")
+        details["issues_kind"] = "waiting_for_cutover"
+        return _result(issues, warnings, details)
+    if not dataset.is_dir():
+        issues.append(f"new_structure_root_not_directory: {DATASET_REL}")
+        return _result(issues, warnings, details)
 
-    def load(relative: str) -> Any | None:
-        path = root / relative
-        if not path.is_file():
-            issues.append(f"crosslink_file_missing: {relative}")
-            return None
+    unexpected_root: list[str] = []
+    missing_root: list[str] = []
+    reparse_points: list[str] = []
+    empty_dirs: list[str] = []
+    hidden_entries: list[str] = []
+    legacy_names: list[str] = []
+    depth_exceeded: list[str] = []
+    errors: list[str] = []
+    seen_files: set[str] = set()
+    seen_dirs: set[str] = set()
+    root_entries: dict[str, str] = {}
+    files_count = 0
+    dirs_count = 0
+    max_dir_depth = 0
+    stack: list[tuple[Path, list[str], int]] = [(dataset, [], 0)]
+    while stack:
+        current, rel_parts, dir_depth = stack.pop()
         try:
-            return _read_json(path)
+            entries = sorted(os.scandir(current), key=lambda item: item.name)
+        except OSError as error:
+            errors.append(f"{'/'.join(rel_parts) or '.'}: {error}")
+            issues.append(f"new_structure_unreadable: {'/'.join(rel_parts) or '.'}: {error}")
+            continue
+        if rel_parts and not entries:
+            rel_dir = "/".join(rel_parts)
+            empty_dirs.append(rel_dir)
+            issues.append(f"empty_directory_in_new_structure: {rel_dir}")
+        for entry in entries:
+            name = entry.name
+            parts = rel_parts + [name]
+            rel = "/".join(parts)
+            is_dir = entry.is_dir(follow_symlinks=False)
+            is_file = entry.is_file(follow_symlinks=False)
+            if dir_depth == 0:
+                if name not in NEW_LAYOUT_ALLOWED_ROOT:
+                    unexpected_root.append(name)
+                    issues.append(f"unexpected_root_entry: {name}")
+                root_entries[name] = "dir" if is_dir else ("file" if is_file else "other")
+            if name.startswith("."):
+                hidden_entries.append(rel)
+                issues.append(f"hidden_entry_in_new_structure: {rel}")
+            if (
+                name.startswith(NEW_LAYOUT_FORBIDDEN_PART_PREFIXES)
+                or name == "__pycache__"
+                or (name == "dataset" and is_dir and dir_depth > 0)
+            ):
+                legacy_names.append(rel)
+                issues.append(f"agent_or_legacy_name_in_new_structure: {rel}")
+            if _entry_is_reparse(entry):
+                reparse_points.append(rel)
+                issues.append(f"reparse_point_in_new_structure: {rel}")
+                continue
+            if is_dir:
+                new_depth = dir_depth + 1
+                dirs_count += 1
+                max_dir_depth = max(max_dir_depth, new_depth)
+                seen_dirs.add(rel)
+                if new_depth > NEW_LAYOUT_MAX_DIR_DEPTH:
+                    depth_exceeded.append(f"{rel} (depth={new_depth})")
+                    issues.append(f"directory_depth_exceeded: {rel} depth={new_depth} max={NEW_LAYOUT_MAX_DIR_DEPTH}")
+                stack.append((Path(entry.path), parts, new_depth))
+            elif is_file:
+                files_count += 1
+                seen_files.add(rel)
+            else:
+                issues.append(f"new_structure_unsupported_entry: {rel}")
+
+    for required in NEW_LAYOUT_REQUIRED_ROOT:
+        if required not in root_entries:
+            missing_root.append(required)
+            issues.append(f"required_root_entry_missing: {required}")
+    if "videos" in root_entries and root_entries.get("videos") != "dir":
+        issues.append("root_entry_wrong_type: videos (expected directory)")
+    if "README.md" in root_entries and root_entries.get("README.md") != "file":
+        issues.append("root_entry_wrong_type: README.md (expected file)")
+    for required_file in NEW_LAYOUT_REQUIRED_FILES:
+        if required_file not in seen_files:
+            issues.append(f"required_new_layout_file_missing: {required_file}")
+    for required_dir in NEW_LAYOUT_REQUIRED_DIRS:
+        if required_dir not in seen_dirs:
+            issues.append(f"required_new_layout_dir_missing: {required_dir}")
+    if "videos" in seen_dirs and "videos/annotations.json" not in seen_files:
+        issues.append("required_new_layout_file_missing: videos/annotations.json")
+    readme = dataset / NEW_LAYOUT_ROOT_FILE
+    if readme.is_file():
+        try:
+            if not readme.read_text(encoding="utf-8-sig").strip():
+                issues.append("new_layout_readme_empty: README.md")
+        except (OSError, UnicodeError) as error:
+            issues.append(f"new_layout_readme_unreadable: {error}")
+
+    root_names = set(root_entries)
+    if "metadata" not in root_names and bool(root_names & {"processed", "raw", "interim", "path_map.v1.json"}):
+        details["issues_kind"] = "waiting_for_cutover"
+    details.update(
+        {
+            "root_entries": root_entries,
+            "missing_required_root": missing_root,
+            "unexpected_root_entries": unexpected_root[:30],
+            "files_count": files_count,
+            "dirs_count": dirs_count,
+            "max_directory_depth": max_dir_depth,
+            "depth_exceeded": depth_exceeded[:30],
+            "reparse_points": reparse_points[:30],
+            "empty_dirs": empty_dirs[:30],
+            "hidden_entries": hidden_entries[:30],
+            "legacy_or_agent_names": legacy_names[:30],
+            "errors": errors[:30],
+        }
+    )
+    return _result(issues, warnings, details)
+
+
+def _iter_json_strings(value: Any) -> list[str]:
+    strings: list[str] = []
+    if isinstance(value, str):
+        strings.append(value)
+    elif isinstance(value, dict):
+        for item in value.values():
+            strings.extend(_iter_json_strings(item))
+    elif isinstance(value, list):
+        for item in value:
+            strings.extend(_iter_json_strings(item))
+    return strings
+
+
+def _extract_checksum_entries(payload: Any) -> list[dict[str, Any]]:
+    """Extract checksum records from common metadata/checksums.json shapes."""
+    entries: list[dict[str, Any]] = []
+    seen: set[tuple[object, object]] = set()
+    sha_keys = ("sha256", "sha", "digest", "hash")
+    path_keys = ("path", "file", "relative_path", "file_path", "name", "target_relpath", "target_path", "goggles_path", "new_path")
+    bytes_keys = ("bytes", "size", "size_bytes")
+
+    def add(entry: dict[str, Any]) -> None:
+        path = entry.get("path")
+        sha = entry.get("sha256")
+        if isinstance(sha, str):
+            sha = sha.lower()
+        key = (path, sha)
+        if key in seen:
+            return
+        seen.add(key)
+        item = {"path": path, "sha256": sha}
+        for key_name in bytes_keys:
+            if key_name in entry:
+                item["bytes"] = entry[key_name]
+                break
+        entries.append(item)
+
+    def looks_entry(obj: dict[str, Any]) -> bool:
+        path = next((obj[k] for k in path_keys if isinstance(obj.get(k), str)), None)
+        sha = next((obj[k] for k in sha_keys if isinstance(obj.get(k), str)), None)
+        return path is not None and sha is not None
+
+    def is_path_mapping(obj: dict[str, Any]) -> bool:
+        if not obj or not all(isinstance(k, str) for k in obj):
+            return False
+        if not all(isinstance(v, (str, dict)) for v in obj.values()):
+            return False
+        if any(k in obj for k in ("schema", "schema_version", "algorithm")):
+            return False
+        return any(
+            (isinstance(v, str) and SHA256_RE.fullmatch(v.lower()))
+            or ("/" in k or k.endswith((".json", ".csv", ".yaml", ".yml", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".txt", ".md", ".mp4")))
+            for k, v in obj.items()
+        )
+
+    def add_path_mapping(mapping: dict[str, Any]) -> None:
+        for path, value in mapping.items():
+            if not isinstance(path, str):
+                continue
+            if isinstance(value, str):
+                add({"path": path, "sha256": value.lower()})
+            elif isinstance(value, dict):
+                sha = next((value[k] for k in sha_keys if isinstance(value.get(k), str)), None)
+                if isinstance(sha, str):
+                    item = {"path": path, "sha256": sha.lower()}
+                    for key_name in bytes_keys:
+                        if key_name in value:
+                            item["bytes"] = value[key_name]
+                            break
+                    add(item)
+
+    def walk(obj: Any, depth: int = 0) -> None:
+        if depth > 8:
+            return
+        if isinstance(obj, dict):
+            if looks_entry(obj):
+                path = next(obj[k] for k in path_keys if isinstance(obj.get(k), str))
+                sha = next(obj[k] for k in sha_keys if isinstance(obj.get(k), str))
+                item: dict[str, Any] = {"path": path, "sha256": sha.lower()}
+                for key_name in bytes_keys:
+                    if key_name in obj:
+                        item["bytes"] = obj[key_name]
+                        break
+                add(item)
+                return
+            if is_path_mapping(obj):
+                add_path_mapping(obj)
+                return
+            for value in obj.values():
+                if isinstance(value, (dict, list)):
+                    walk(value, depth + 1)
+        elif isinstance(obj, list):
+            for item in obj:
+                if isinstance(item, (dict, list)):
+                    walk(item, depth + 1)
+
+    # Final checksums.json lists authoritative target_files; ignore provenance
+    # freeze maps elsewhere in the payload. Pending/null entries are reported
+    # separately by verify_new_metadata.
+    if isinstance(payload, dict) and isinstance(payload.get("target_files"), list):
+        for item in payload["target_files"]:
+            if isinstance(item, dict) and looks_entry(item):
+                walk(item)
+        return entries
+    walk(payload)
+    return entries
+
+
+def _load_json_file(path: Path, label: str, issues: list[str]) -> Any | None:
+    if not path.is_file():
+        issues.append(f"new_metadata_file_missing: {label}")
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, UnicodeError) as error:
+        issues.append(f"new_metadata_json_invalid[{label}]: {error}")
+        return None
+
+
+def _check_csv_header(path: Path, label: str, issues: list[str]) -> bool:
+    if not path.is_file():
+        issues.append(f"new_metadata_file_missing: {label}")
+        return False
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.reader(handle)
+            header = next(reader, None)
+    except (OSError, UnicodeError, csv.Error) as error:
+        issues.append(f"new_metadata_csv_invalid[{label}]: {error}")
+        return False
+    if not header or not any(str(cell).strip() for cell in header):
+        issues.append(f"new_metadata_csv_header_missing: {label}")
+        return False
+    return True
+
+
+def verify_new_metadata(root: Path) -> dict[str, Any]:
+    """Validate new-layout metadata, supporting files and checksum self-checks."""
+    root = Path(root)
+    issues: list[str] = []
+    warnings: list[str] = []
+    dataset = root / DATASET_REL
+    metadata = dataset / "metadata"
+    details: dict[str, Any] = {"metadata_dir": "dataset/metadata"}
+
+    versions = _load_json_file(metadata / "versions.json", "metadata/versions.json", issues)
+    statistics = _load_json_file(metadata / "statistics.json", "metadata/statistics.json", issues)
+    checksums = _load_json_file(metadata / "checksums.json", "metadata/checksums.json", issues)
+    exclusions_ok = _check_csv_header(metadata / "exclusions.csv", "metadata/exclusions.csv", issues)
+    sources_ok = _check_csv_header(dataset / "originals/sources.csv", "originals/sources.csv", issues)
+    details["exclusions_csv_ok"] = exclusions_ok
+    details["sources_csv_ok"] = sources_ok
+
+    versions_issue_start = len(issues)
+    versions_ok = False
+    if isinstance(versions, dict):
+        schema = versions.get("schema_version", versions.get("schema"))
+        if not isinstance(schema, str) or not schema.strip():
+            issues.append("versions_schema_missing")
+        serialized = json.dumps(versions, ensure_ascii=False).lower()
+        for marker in ("course1000", "challenge200"):
+            if marker not in serialized:
+                issues.append(f"versions_missing_expected_edition_marker: {marker}")
+        indexed = any(
+            isinstance(value, (dict, list)) and value
+            for key, value in versions.items()
+            if key not in {"schema", "schema_version", "generated_at_beijing", "notes", "note"}
+        )
+        if not indexed:
+            issues.append("versions_missing_index_entries")
+        if versions.get("draft") is True:
+            issues.append("versions_is_draft_not_final")
+        status = versions.get("status")
+        if isinstance(status, str) and ("draft" in status.lower() or "pending" in status.lower()):
+            issues.append(f"versions_status_not_final: {status!r}")
+        versions_ok = len(issues) == versions_issue_start
+        details["versions_schema"] = schema
+    else:
+        details["versions_schema"] = None
+    details["versions_ok"] = versions_ok
+
+    if isinstance(statistics, dict) and statistics:
+        details["statistics_keys"] = sorted(statistics.keys())[:30]
+        if statistics.get("draft") is True:
+            issues.append("statistics_is_draft_not_final")
+        status = statistics.get("status")
+        if isinstance(status, str) and ("draft" in status.lower() or "pending" in status.lower()):
+            issues.append(f"statistics_status_not_final: {status!r}")
+    elif statistics is not None:
+        issues.append("statistics_not_nonempty_object")
+
+    if isinstance(checksums, dict):
+        if checksums.get("draft") is True:
+            issues.append("checksums_is_draft_not_final")
+        status = checksums.get("status")
+        if isinstance(status, str) and ("draft" in status.lower() or "pending" in status.lower()):
+            issues.append(f"checksums_status_not_final: {status!r}")
+        target_files = checksums.get("target_files")
+        if isinstance(target_files, list):
+            for position, item in enumerate(target_files):
+                if not isinstance(item, dict):
+                    issues.append(f"checksums_target_file_not_object: index={position}")
+                    continue
+                item_path = item.get("target_path") or item.get("path")
+                item_status = str(item.get("status", ""))
+                is_self = (
+                    item_status == "self_reference_excluded"
+                    and isinstance(item_path, str)
+                    and item_path.endswith("metadata/checksums.json")
+                )
+                if is_self:
+                    continue
+                if item.get("required") is False:
+                    continue
+                item_sha = item.get("sha256")
+                item_bytes = item.get("bytes")
+                if not isinstance(item_sha, str) or not SHA256_RE.fullmatch(item_sha.lower()):
+                    issues.append(f"checksums_target_sha_missing_or_pending: {item_path!r}")
+                if not isinstance(item_bytes, int) or isinstance(item_bytes, bool) or item_bytes < 0:
+                    issues.append(f"checksums_target_bytes_invalid: {item_path!r}")
+                if item_status and item_status != "generated_verified":
+                    issues.append(f"checksums_target_status_not_verified: {item_path!r} status={item_status!r}")
+
+    licenses = _load_json_file(dataset / "originals/licenses.json", "originals/licenses.json", issues)
+    if licenses is not None and not isinstance(licenses, (dict, list)):
+        issues.append("licenses_json_must_be_object_or_list")
+    if (dataset / "videos").is_dir():
+        annotations = _load_json_file(dataset / "videos/annotations.json", "videos/annotations.json", issues)
+        if annotations is not None and not isinstance(annotations, (dict, list)):
+            issues.append("videos_annotations_must_be_object_or_list")
+
+    faces_yaml = dataset / "faces/data.yaml"
+    if faces_yaml.is_file():
+        try:
+            faces_cfg = _load_yaml_mapping(faces_yaml)
+        except Exception as error:  # noqa: BLE001
+            issues.append(f"faces_data_yaml_invalid: {error}")
+        else:
+            names = faces_cfg.get("names")
+            if not isinstance(names, (list, dict)) or not names:
+                issues.append("faces_data_yaml_names_missing")
+            path_value = faces_cfg.get("path", ".")
+            if not isinstance(path_value, str) or not path_value.strip():
+                issues.append("faces_data_yaml_path_invalid")
+            else:
+                faces_base = (faces_yaml.parent / path_value).resolve()
+                if not faces_base.is_dir():
+                    repo_relative_base = (root / path_value).resolve()
+                    if repo_relative_base.is_dir():
+                        faces_base = repo_relative_base
+                try:
+                    faces_base.relative_to(dataset.resolve())
+                except ValueError:
+                    issues.append("faces_data_yaml_path_escapes_dataset")
+                else:
+                    for split in ("train", "val", "test"):
+                        split_value = faces_cfg.get(split)
+                        if split_value is None and split == "test":
+                            # Optional partition: unused splits must not create empty shells.
+                            continue
+                        if not isinstance(split_value, str) or not split_value.strip():
+                            issues.append(f"faces_data_yaml_split_missing: {split}")
+                            continue
+                        split_dir = (faces_base / split_value).resolve()
+                        if not split_dir.exists():
+                            split_dir = (root / split_value).resolve()
+                        try:
+                            split_dir.relative_to(dataset.resolve())
+                        except ValueError:
+                            issues.append(f"faces_data_yaml_split_escapes_dataset: {split}")
+                            continue
+                        if not split_dir.is_dir():
+                            issues.append(f"faces_data_yaml_split_dir_missing: {split}: {split_value}")
+            details["faces_data_yaml"] = {"names_count": len(names) if isinstance(names, (list, dict)) else None}
+
+    checksum_entries = _extract_checksum_entries(checksums) if checksums is not None else []
+    if checksums is not None and not checksum_entries:
+        issues.append("checksums_no_entries")
+    if isinstance(checksums, dict):
+        algorithm = checksums.get("algorithm", checksums.get("hash_algorithm"))
+        if algorithm is not None and str(algorithm).lower() not in {"sha256", "sha-256"}:
+            issues.append(f"checksums_unsupported_algorithm: {algorithm!r}")
+    verified_files: list[dict[str, Any]] = []
+    checksum_missing: list[dict[str, Any]] = []
+    checksum_mismatch: list[dict[str, Any]] = []
+    checksum_unsafe: list[dict[str, Any]] = []
+    for entry in checksum_entries:
+        raw_path = entry.get("path")
+        declared_sha = entry.get("sha256")
+        if not isinstance(declared_sha, str) or not SHA256_RE.fullmatch(declared_sha):
+            issues.append(f"checksum_sha_invalid: {raw_path!r} -> {declared_sha!r}")
+            continue
+        try:
+            target, normalized = _resolve_new_dataset_target(root, raw_path)
+        except VerificationError as error:
+            checksum_unsafe.append({"path": raw_path, "error": str(error)})
+            issues.append(f"checksum_path_unsafe: {raw_path!r}: {error}")
+            continue
+        if not target.is_file():
+            checksum_missing.append({"path": raw_path, "resolved": normalized})
+            issues.append(f"checksum_file_missing: {raw_path}")
+            continue
+        actual_sha = sha256_file(target)
+        actual_size = target.stat().st_size
+        if actual_sha != declared_sha:
+            checksum_mismatch.append(
+                {"path": raw_path, "expected_sha256": declared_sha, "actual_sha256": actual_sha}
+            )
+            issues.append(f"checksum_sha_mismatch: {raw_path} actual={actual_sha} expected={declared_sha}")
+        declared_bytes = entry.get("bytes")
+        if isinstance(declared_bytes, int) and not isinstance(declared_bytes, bool) and actual_size != declared_bytes:
+            checksum_mismatch.append(
+                {"path": raw_path, "expected_bytes": declared_bytes, "actual_bytes": actual_size}
+            )
+            issues.append(f"checksum_size_mismatch: {raw_path} actual={actual_size} expected={declared_bytes}")
+        if actual_sha == declared_sha and not (
+            isinstance(declared_bytes, int) and not isinstance(declared_bytes, bool) and actual_size != declared_bytes
+        ):
+            verified_files.append({"path": raw_path, "sha256": actual_sha, "bytes": actual_size})
+
+    details.update(
+        {
+            "checksum_entries": len(checksum_entries),
+            "checksum_verified": len(verified_files),
+            "checksum_missing": checksum_missing[:30],
+            "checksum_mismatch": checksum_mismatch[:30],
+            "checksum_unsafe": checksum_unsafe[:30],
+            "checksum_verified_samples": verified_files[:5],
+        }
+    )
+    return _result(issues, warnings, details)
+
+
+def _read_csv_manifest(root: Path, rel: str) -> tuple[list[str] | None, list[dict[str, str]] | None, list[str]]:
+    issues: list[str] = []
+    path = root / rel
+    if not path.is_file():
+        issues.append(f"manifest_missing: {rel}")
+        return None, None, issues
+    try:
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            reader = csv.DictReader(handle)
+            fieldnames = list(reader.fieldnames or [])
+            if not fieldnames or any(not isinstance(name, str) or not name.strip() for name in fieldnames):
+                issues.append(f"manifest_header_invalid: {rel}")
+                return fieldnames, None, issues
+            rows: list[dict[str, str]] = []
+            for line_number, row in enumerate(reader, 2):
+                if None in row:
+                    issues.append(f"manifest_row_extra_columns: {rel} line={line_number}")
+                if not any(str(value or "").strip() for value in row.values() if value is not None):
+                    continue
+                rows.append({key: (value if isinstance(value, str) else "") for key, value in row.items() if isinstance(key, str)})
+    except (OSError, UnicodeError, csv.Error) as error:
+        issues.append(f"manifest_csv_invalid: {rel}: {error}")
+        return None, None, issues
+    return fieldnames, rows, issues
+
+
+def _first_field(fieldnames: list[str], aliases: tuple[str, ...]) -> str | None:
+    lowered = {name.strip().lower(): name for name in fieldnames}
+    for alias in aliases:
+        if alias in lowered:
+            return lowered[alias]
+    return None
+
+
+def _hash_manifest_files(
+    root: Path,
+    rows: list[dict[str, str]],
+    *,
+    path_col: str,
+    sha_col: str,
+    bytes_col: str | None,
+    resolver_limit: int | None,
+    skip_files: bool,
+    label: str,
+    id_col: str | None,
+) -> tuple[list[str], list[dict[str, str]], list[dict[str, Any]], dict[str, Any]]:
+    issues: list[str] = []
+    samples: list[dict[str, str]] = []
+    missing: list[dict[str, Any]] = []
+    total = len(rows)
+    if skip_files:
+        for row in rows:
+            raw_path = row.get(path_col, "")
+            try:
+                _resolve_new_dataset_target(root, raw_path)
+            except VerificationError as error:
+                missing.append({"path": raw_path, "error": str(error)})
+                issues.append(f"manifest_path_unsafe[{label}]: {raw_path!r}: {error}")
+        return (
+            issues,
+            samples,
+            missing,
+            {
+                "resolver_mode": "skipped",
+                "checked_records": 0,
+                "sampling_truncated": False,
+                "missing_count": len(missing),
+                "size_mismatch_count": 0,
+                "sha_mismatch_count": 0,
+            },
+        )
+    indices = set(_select_indices(total, resolver_limit))
+    size_mismatches = 0
+    sha_mismatches = 0
+    for position, row in enumerate(rows):
+        raw_path = row.get(path_col, "")
+        record_id = str((row.get(id_col) if id_col else None) or f"#{position}")
+        try:
+            target, normalized = _resolve_new_dataset_target(root, raw_path)
+        except VerificationError as error:
+            if position in indices:
+                missing.append({"id": record_id, "path": raw_path, "error": str(error)})
+                issues.append(f"path_resolution_failed[{label}:{record_id}]: {error}")
+            continue
+        if position not in indices:
+            continue
+        if not target.is_file():
+            missing.append({"id": record_id, "path": raw_path, "resolved": normalized})
+            issues.append(f"manifest_path_missing[{label}:{record_id}]: {raw_path}")
+            continue
+        expected_sha = row.get(sha_col, "").strip().lower()
+        expected_bytes = row.get(bytes_col, "").strip() if bytes_col else ""
+        if not SHA256_RE.fullmatch(expected_sha):
+            issues.append(f"manifest_sha_missing_or_invalid[{label}:{record_id}]: {expected_sha!r}")
+        actual_size = target.stat().st_size
+        if expected_bytes:
+            try:
+                expected_int = int(expected_bytes)
+            except ValueError:
+                issues.append(f"manifest_bytes_invalid[{label}:{record_id}]: {expected_bytes!r}")
+            else:
+                if actual_size != expected_int:
+                    size_mismatches += 1
+                    issues.append(
+                        f"size_mismatch[{label}:{record_id}]: actual={actual_size} expected={expected_int}"
+                    )
+        actual_sha = sha256_file(target)
+        if SHA256_RE.fullmatch(expected_sha) and actual_sha != expected_sha:
+            sha_mismatches += 1
+            issues.append(f"sha_mismatch[{label}:{record_id}]: actual={actual_sha} expected={expected_sha}")
+        if len(samples) < 5:
+            samples.append(
+                {"id": record_id, "logical_path": raw_path, "resolved_path": normalized}
+            )
+    details = {
+        "resolver_mode": "full" if resolver_limit is None or resolver_limit <= 0 or resolver_limit >= total else f"sample:{resolver_limit}",
+        "checked_records": len(indices) if resolver_limit is None or resolver_limit <= 0 or resolver_limit >= total else len(_select_indices(total, resolver_limit)),
+        "sampling_truncated": resolver_limit is not None and 0 < resolver_limit < total,
+        "missing_count": len(missing),
+        "size_mismatch_count": size_mismatches,
+        "sha_mismatch_count": sha_mismatches,
+    }
+    return issues, samples, missing, details
+
+
+def verify_goggles_manifest(
+    root: Path,
+    *,
+    resolver_limit: int | None = None,
+    skip_files: bool = False,
+) -> dict[str, Any]:
+    """Verify new-layout course1000/goggles manifest invariants and direct paths."""
+    root = Path(root)
+    rel = "dataset/goggles/manifest.csv"
+    fieldnames, rows, issues = _read_csv_manifest(root, rel)
+    warnings: list[str] = []
+    details: dict[str, Any] = {"manifest_path": rel, "expected": NEW_DATASET_EXPECTED_GOGGLES}
+    if fieldnames is None or rows is None:
+        return _result(issues, warnings, details)
+    path_col = _first_field(
+        fieldnames,
+        ("display_path", "goggles_path", "path", "image_path", "relative_path", "file", "image", "target_relpath", "target_path", "relpath", "original_canonical_path"),
+    )
+    sha_col = _first_field(
+        fieldnames,
+        ("display_sha256_expected", "display_sha256", "sha256", "sha", "digest", "canonical_sha", "original_sha256"),
+    )
+    split_col = _first_field(fieldnames, ("split", "partition"))
+    label_col = _first_field(fieldnames, ("label", "class", "expected_label", "subtype"))
+    group_col = _first_field(fieldnames, ("group", "group_key", "group_id", "group_name"))
+    uid_col = _first_field(fieldnames, ("uid", "id", "key"))
+    bytes_col = _first_field(fieldnames, ("display_bytes_expected", "display_bytes", "bytes", "size", "size_bytes"))
+    for field_name, column, required in (
+        ("path", path_col, True),
+        ("sha256", sha_col, True),
+        ("split", split_col, True),
+        ("label", label_col, True),
+        ("group", group_col, True),
+    ):
+        if required and column is None:
+            issues.append(f"goggles_manifest_missing_column: {field_name}")
+    details["columns"] = {
+        "path": path_col,
+        "sha256": sha_col,
+        "split": split_col,
+        "label": label_col,
+        "group": group_col,
+    }
+    if path_col is None or sha_col is None or split_col is None or label_col is None or group_col is None:
+        return _result(issues, warnings, details)
+
+    labels: Counter[str] = Counter()
+    splits: Counter[str] = Counter()
+    split_labels: Counter[str] = Counter()
+    groups: dict[str, set[str]] = {}
+    seen_paths: set[str] = set()
+    seen_shas: set[str] = set()
+    duplicate_paths = 0
+    duplicate_shas = 0
+    invalid_label = 0
+    invalid_split = 0
+    missing_group = 0
+    for position, row in enumerate(rows):
+        raw_path = row.get(path_col, "")
+        if raw_path in seen_paths:
+            duplicate_paths += 1
+            issues.append(f"goggles_duplicate_path[{position}]: {raw_path}")
+        else:
+            seen_paths.add(raw_path)
+        sha = row.get(sha_col, "").strip().lower()
+        if sha in seen_shas:
+            duplicate_shas += 1
+            issues.append(f"goggles_duplicate_sha256[{position}]: {sha}")
+        else:
+            seen_shas.add(sha)
+        split = row.get(split_col, "").strip()
+        label = row.get(label_col, "").strip()
+        group = row.get(group_col, "").strip()
+        splits[split] += 1
+        labels[label] += 1
+        split_labels[f"{split}:{label}"] += 1
+        if split not in {"train", "val", "test"}:
+            invalid_split += 1
+            issues.append(f"goggles_invalid_split[{position}]: {split!r}")
+        if label not in {"wearing", "not_wearing"}:
+            invalid_label += 1
+            issues.append(f"goggles_invalid_label[{position}]: {label!r}")
+        if not group:
+            missing_group += 1
+            issues.append(f"goggles_group_missing[{position}]")
+        else:
+            groups.setdefault(group, set()).add(split)
+    total = len(rows)
+    if total != NEW_DATASET_EXPECTED_GOGGLES["total"]:
+        issues.append(f"goggles_record_count_mismatch: actual={total} expected={NEW_DATASET_EXPECTED_GOGGLES['total']}")
+    if dict(labels) != NEW_DATASET_EXPECTED_GOGGLES["labels"]:
+        issues.append(f"goggles_label_counts_mismatch: actual={dict(labels)} expected={NEW_DATASET_EXPECTED_GOGGLES['labels']}")
+    if dict(splits) != NEW_DATASET_EXPECTED_GOGGLES["splits"]:
+        issues.append(f"goggles_split_counts_mismatch: actual={dict(splits)} expected={NEW_DATASET_EXPECTED_GOGGLES['splits']}")
+    if dict(split_labels) != NEW_DATASET_EXPECTED_GOGGLES["split_labels"]:
+        issues.append(
+            f"goggles_split_label_counts_mismatch: actual={dict(split_labels)} expected={NEW_DATASET_EXPECTED_GOGGLES['split_labels']}"
+        )
+    if len(groups) != NEW_DATASET_EXPECTED_GOGGLES["groups"]:
+        issues.append(
+            f"goggles_group_count_mismatch: actual={len(groups)} expected={NEW_DATASET_EXPECTED_GOGGLES['groups']}"
+        )
+    cross_split = {name: sorted(values) for name, values in groups.items() if len(values) > 1}
+    if cross_split:
+        issues.append(f"goggles_cross_split_groups: {len(cross_split)}")
+    groups_path = root / "dataset/goggles/groups.json"
+    groups_file_summary: dict[str, Any] | None = None
+    if groups_path.is_file():
+        try:
+            groups_payload = _read_json(groups_path)
         except (OSError, ValueError) as error:
-            issues.append(f"crosslink_json_invalid: {relative}: {error}")
-            return None
+            issues.append(f"goggles_groups_json_invalid: {error}")
+        else:
+            if isinstance(groups_payload, dict):
+                summary = groups_payload.get("summary")
+                if isinstance(summary, dict):
+                    groups_file_summary = {
+                        key: summary.get(key)
+                        for key in ("total_records", "total_groups", "cross_split_groups")
+                        if key in summary
+                    }
+                    if "total_groups" in summary and summary.get("total_groups") != NEW_DATASET_EXPECTED_GOGGLES["groups"]:
+                        issues.append(
+                            f"goggles_groups_file_total_mismatch: {summary.get('total_groups')!r}"
+                        )
+                    if "cross_split_groups" in summary and summary.get("cross_split_groups") != 0:
+                        issues.append(
+                            f"goggles_groups_file_cross_split_mismatch: {summary.get('cross_split_groups')!r}"
+                        )
+            else:
+                issues.append("goggles_groups_json_not_object")
+    path_issues, samples, missing, path_details = _hash_manifest_files(
+        root,
+        rows,
+        path_col=path_col,
+        sha_col=sha_col,
+        bytes_col=bytes_col,
+        resolver_limit=resolver_limit,
+        skip_files=skip_files,
+        label="goggles",
+        id_col=uid_col,
+    )
+    issues.extend(path_issues)
+    details.update(
+        {
+            "total_records": total,
+            "labels": dict(labels),
+            "splits": dict(splits),
+            "split_labels": dict(split_labels),
+            "groups_count": len(groups),
+            "cross_split_group_count": len(cross_split),
+            "duplicate_paths": duplicate_paths,
+            "duplicate_shas": duplicate_shas,
+            "invalid_labels": invalid_label,
+            "invalid_splits": invalid_split,
+            "missing_groups": missing_group,
+            "groups_file_summary": groups_file_summary,
+            "resolved_samples": samples,
+            "missing": missing[:30],
+            **path_details,
+        }
+    )
+    return _result(issues, warnings, details)
 
-    course = load(COURSE1000_MANIFEST_REL)
-    if isinstance(course, dict):
-        counts = course.get("counts") if isinstance(course.get("counts"), dict) else {}
-        label = counts.get("label") if isinstance(counts.get("label"), dict) else {}
-        split = counts.get("split") if isinstance(counts.get("split"), dict) else {}
-        course_ok = (
-            counts.get("total") == 1000
-            and label.get("wearing") == 450
-            and label.get("not_wearing") == 550
-            and split.get("train") == 700
-            and split.get("val") == 150
-            and split.get("test") == 150
-            and len(course.get("records", [])) == 1000
+
+def verify_challenge_manifest(
+    root: Path,
+    *,
+    resolver_limit: int | None = None,
+    skip_files: bool = False,
+) -> dict[str, Any]:
+    """Verify new-layout challenge manifest (200 challenge + 1 fixed regression)."""
+    root = Path(root)
+    rel = "dataset/challenge/manifest.csv"
+    fieldnames, rows, issues = _read_csv_manifest(root, rel)
+    warnings: list[str] = []
+    details: dict[str, Any] = {"manifest_path": rel, "expected": NEW_DATASET_EXPECTED_CHALLENGE}
+    if fieldnames is None or rows is None:
+        return _result(issues, warnings, details)
+    path_col = _first_field(
+        fieldnames,
+        ("container_path", "new_path", "display_path", "path", "image_path", "relative_path", "file", "image", "target_relpath", "target_path", "relpath", "original_path"),
+    )
+    sha_col = _first_field(fieldnames, ("display_sha256_expected", "display_sha256", "sha256", "sha", "digest", "canonical_sha"))
+    split_col = _first_field(fieldnames, ("split", "partition"))
+    label_col = _first_field(fieldnames, ("expected_label", "label", "class"))
+    uid_col = _first_field(fieldnames, ("uid", "id", "key"))
+    role_col = _first_field(fieldnames, ("role", "record_type"))
+    category_col = _first_field(fieldnames, ("challenge_category", "category", "categories"))
+    fixed_col = _first_field(fieldnames, ("is_fixed_regression", "fixed_regression"))
+    bytes_col = _first_field(fieldnames, ("display_bytes_expected", "display_bytes", "bytes", "size", "size_bytes"))
+    for field_name, column in (
+        ("path", path_col),
+        ("sha256", sha_col),
+        ("split", split_col),
+        ("expected_label", label_col),
+    ):
+        if column is None:
+            issues.append(f"challenge_manifest_missing_column: {field_name}")
+    details["columns"] = {
+        "path": path_col,
+        "sha256": sha_col,
+        "split": split_col,
+        "expected_label": label_col,
+        "role": role_col,
+        "category": category_col,
+    }
+    if path_col is None or sha_col is None or split_col is None or label_col is None:
+        return _result(issues, warnings, details)
+
+    splits: Counter[str] = Counter()
+    labels: Counter[str] = Counter()
+    categories: Counter[str] = Counter()
+    challenge_count = 0
+    fixed_count = 0
+    seen_paths: set[str] = set()
+    seen_shas: set[str] = set()
+    duplicate_paths = 0
+    duplicate_shas = 0
+    for position, row in enumerate(rows):
+        raw_path = row.get(path_col, "")
+        if raw_path in seen_paths:
+            duplicate_paths += 1
+            issues.append(f"challenge_duplicate_path[{position}]: {raw_path}")
+        else:
+            seen_paths.add(raw_path)
+        sha = row.get(sha_col, "").strip().lower()
+        if sha in seen_shas:
+            duplicate_shas += 1
+            issues.append(f"challenge_duplicate_sha256[{position}]: {sha}")
+        else:
+            seen_shas.add(sha)
+        role = str(row.get(role_col, "") if role_col else "").lower()
+        category = str(row.get(category_col, "") if category_col else "").lower()
+        fixed_flag = str(row.get(fixed_col, "") if fixed_col else "").strip().lower()
+        uid = str(row.get(uid_col, "") if uid_col else "").upper()
+        is_fixed = (
+            "fixed_regression" in role
+            or "fixed_regression" in category
+            or fixed_flag in {"1", "true", "yes"}
+            or "M2-FIXED" in uid
+            or "SUNFLOWER" in uid
         )
-        checks["course1000_counts"] = {
-            "ok": course_ok,
-            "total": counts.get("total"),
-            "labels": label,
-            "splits": split,
-            "records": len(course.get("records", [])) if isinstance(course.get("records"), list) else None,
-        }
-        if not course_ok:
-            issues.append("crosslink_course1000_counts_mismatch")
-
-    yolo = load("dataset/processed/course1000_v1_20261219_yolo/manifest.json")
-    if isinstance(yolo, dict):
-        splits = yolo.get("splits") if isinstance(yolo.get("splits"), dict) else {}
-        lengths = {key: len(value) if isinstance(value, list) else None for key, value in splits.items()}
-        yolo_ok = (
-            yolo.get("source") == "dataset/processed/course1000_v1_20261219"
-            and yolo.get("source_manifest_sha256") == COURSE1000_EXPECTED_MANIFEST_SHA
-            and lengths.get("train") == 700
-            and lengths.get("val") == 150
-            and lengths.get("test") == 150
+        if is_fixed:
+            fixed_count += 1
+        else:
+            challenge_count += 1
+            splits[row.get(split_col, "").strip()] += 1
+            labels[row.get(label_col, "").strip()] += 1
+            if category_col is not None:
+                categories[row.get(category_col, "").strip()] += 1
+    total = len(rows)
+    expected = NEW_DATASET_EXPECTED_CHALLENGE
+    if total != expected["total"]:
+        issues.append(f"challenge_record_count_mismatch: actual={total} expected={expected['total']}")
+    if challenge_count != expected["challenge"]:
+        issues.append(f"challenge_image_count_mismatch: actual={challenge_count} expected={expected['challenge']}")
+    if fixed_count != expected["fixed_regression"]:
+        issues.append(
+            f"challenge_fixed_regression_count_mismatch: actual={fixed_count} expected={expected['fixed_regression']}"
         )
-        checks["yolo_manifest_source"] = {
-            "ok": yolo_ok,
-            "source": yolo.get("source"),
-            "source_manifest_sha256": yolo.get("source_manifest_sha256"),
-            "split_counts": lengths,
+    if dict(splits) != expected["splits"]:
+        issues.append(f"challenge_split_counts_mismatch: actual={dict(splits)} expected={expected['splits']}")
+    if dict(labels) != expected["labels"]:
+        issues.append(f"challenge_label_counts_mismatch: actual={dict(labels)} expected={expected['labels']}")
+    path_issues, samples, missing, path_details = _hash_manifest_files(
+        root,
+        rows,
+        path_col=path_col,
+        sha_col=sha_col,
+        bytes_col=bytes_col,
+        resolver_limit=resolver_limit,
+        skip_files=skip_files,
+        label="challenge",
+        id_col=uid_col,
+    )
+    issues.extend(path_issues)
+    details.update(
+        {
+            "total_records": total,
+            "challenge_count": challenge_count,
+            "fixed_regression_count": fixed_count,
+            "splits": dict(splits),
+            "labels": dict(labels),
+            "categories": dict(categories),
+            "duplicate_paths": duplicate_paths,
+            "duplicate_shas": duplicate_shas,
+            "resolved_samples": samples,
+            "missing": missing[:30],
+            **path_details,
         }
-        if not yolo_ok:
-            issues.append("crosslink_yolo_source_mismatch")
-
-    holdout = load("dataset/processed/course1000_v1_20261219_yolo/holdout/manifest.json")
-    if isinstance(holdout, dict):
-        rows = holdout.get("rows")
-        holdout_ok = (
-            holdout.get("source") == "dataset/processed/course1000_v1_20261219"
-            and isinstance(rows, list)
-            and len(rows) == 150
-        )
-        checks["yolo_holdout_source"] = {
-            "ok": holdout_ok,
-            "source": holdout.get("source"),
-            "rows": len(rows) if isinstance(rows, list) else None,
-        }
-        if not holdout_ok:
-            issues.append("crosslink_yolo_holdout_mismatch")
-
-    quality = load("dataset/processed/course1000_v1_20261219_yolo/quality_review.json")
-    if isinstance(quality, dict):
-        ok = quality.get("source_manifest_sha256") == COURSE1000_EXPECTED_MANIFEST_SHA
-        checks["yolo_quality_review_source"] = {
-            "ok": ok,
-            "source_manifest_sha256": quality.get("source_manifest_sha256"),
-        }
-        if not ok:
-            issues.append("crosslink_yolo_quality_review_source_mismatch")
-
-    conversion = load("dataset/processed/course1000_v1_20261219_yolo/conversion_record.json")
-    if isinstance(conversion, dict):
-        ok = conversion.get("source_manifest_sha256") == COURSE1000_EXPECTED_MANIFEST_SHA
-        checks["yolo_conversion_record_source"] = {
-            "ok": ok,
-            "source_manifest_sha256": conversion.get("source_manifest_sha256"),
-        }
-        if not ok:
-            issues.append("crosslink_yolo_conversion_record_source_mismatch")
-
-    challenge = load(CHALLENGE_MANIFEST_REL)
-    if isinstance(challenge, dict):
-        counts = challenge.get("counts") if isinstance(challenge.get("counts"), dict) else {}
-        records = challenge.get("records")
-        fixed = challenge.get("fixed_regression_items")
-        challenge_ok = (
-            counts.get("challenge_total") == 200
-            and counts.get("fixed_regression_total") == 1
-            and isinstance(records, list)
-            and len(records) == 200
-            and isinstance(fixed, list)
-            and len(fixed) == 1
-        )
-        checks["challenge200_counts"] = {
-            "ok": challenge_ok,
-            "challenge_total": counts.get("challenge_total"),
-            "fixed_regression_total": counts.get("fixed_regression_total"),
-            "records": len(records) if isinstance(records, list) else None,
-            "fixed_regression_items": len(fixed) if isinstance(fixed, list) else None,
-        }
-        if not challenge_ok:
-            issues.append("crosslink_challenge200_counts_mismatch")
-
-    challenge_freeze = load("dataset/processed/challenge200_m2_20261219/freeze_record.json")
-    if isinstance(challenge_freeze, dict):
-        ok = challenge_freeze.get("manifest_sha256") == CHALLENGE_EXPECTED_MANIFEST_SHA
-        checks["challenge_freeze_manifest_sha"] = {
-            "ok": ok,
-            "manifest_sha256": challenge_freeze.get("manifest_sha256"),
-        }
-        if not ok:
-            issues.append("crosslink_challenge_freeze_manifest_sha_mismatch")
-
-    return _result(issues, warnings, {"checks": checks, "ok_count": sum(1 for c in checks.values() if c.get("ok"))})
+    )
+    return _result(issues, warnings, details)
 
 
 # ---------------------------------------------------------------------------
@@ -1477,7 +2320,6 @@ def check_configs(
     *,
     configs_dir_rel: str = "configs/experiments/course1000",
     required_configs: tuple[str, ...] | list[str] = REQUIRED_COURSE1000_CONFIGS,
-    r5_evidence_rel: str | None = DEFAULT_R5_EVIDENCE_REL,
     check_base_configs: bool = True,
 ) -> dict[str, Any]:
     root = Path(root)
@@ -1487,6 +2329,7 @@ def check_configs(
     config_entries: list[dict[str, Any]] = []
     missing_required: list[str] = []
     names_seen: dict[str, str] = {}
+    r5_config_entries: list[dict[str, Any]] = []
     if not configs_dir.is_dir():
         issues.append(f"config_dir_missing: {configs_dir_rel}")
     else:
@@ -1510,7 +2353,12 @@ def check_configs(
             name = config.get("name")
             stage = config.get("stage")
             seed = config.get("seed")
+            experiment_id = config.get("experiment_id")
             info.update({"name": name, "stage": stage, "seed": seed})
+            if experiment_id is not None:
+                info["experiment_id"] = experiment_id
+            expected_stage: str | None = None
+            is_r5_config = False
             if not isinstance(name, str) or not name or name != name.strip():
                 issues.append(f"config_name_missing_or_invalid[{filename}]: {name!r}")
                 info["ok"] = False
@@ -1519,35 +2367,76 @@ def check_configs(
                 if "auto" in lowered or "debug" in lowered:
                     issues.append(f"config_name_auto_or_debug_disabled[{filename}]: {name!r}")
                     info["ok"] = False
-                match = COURSE1000_NAME_RE.fullmatch(name)
-                if not match:
-                    issues.append(f"config_name_pattern_invalid[{filename}]: {name!r}")
+                if "e08" in lowered:
+                    issues.append(f"e08_must_not_be_selected[{filename}]: {name}")
                     info["ok"] = False
-                elif isinstance(stage, str) and re.fullmatch(r"E0[0-6]", stage) and int(match.group(1)) != int(stage[1:]):
-                    issues.append(f"config_name_stage_mismatch[{filename}]: name={name!r} stage={stage!r}")
-                    info["ok"] = False
+                old_match = COURSE1000_NAME_RE.fullmatch(name)
+                if old_match:
+                    expected_stage = f"E0{old_match.group(1)}"
+                    if isinstance(stage, str) and re.fullmatch(r"E0[0-6]", stage) and int(old_match.group(1)) != int(stage[1:]):
+                        issues.append(f"config_name_stage_mismatch[{filename}]: name={name!r} stage={stage!r}")
+                        info["ok"] = False
+                else:
+                    try:
+                        parsed = validate_r5_experiment_name(name)
+                    except ValueError as error:
+                        if "E08" in str(error) and "e08_must_not_be_selected" not in " ".join(issues):
+                            issues.append(f"e08_must_not_be_selected[{filename}]: {name}")
+                        else:
+                            issues.append(f"config_name_pattern_invalid[{filename}]: {name!r}: {error}")
+                        info["ok"] = False
+                    else:
+                        is_r5_config = True
+                        expected_stage = parsed["stage"]
+                        r5_config_entries.append(
+                            {
+                                "file": filename,
+                                "name": name,
+                                "stage": parsed["stage"],
+                                "seed_suffix": parsed["seed_suffix"],
+                                "seed": seed,
+                                "experiment_id": experiment_id,
+                            }
+                        )
+                        if type(seed) is not int or seed != parsed["seed_suffix"]:
+                            issues.append(
+                                f"r5_config_seed_suffix_mismatch[{filename}]: name={name!r} seed={seed!r}"
+                            )
+                            info["ok"] = False
+                        if stage is not None and stage != parsed["stage"]:
+                            issues.append(
+                                f"r5_config_stage_mismatch[{filename}]: name={name!r} stage={stage!r}"
+                            )
+                            info["ok"] = False
+                        if experiment_id is not None and experiment_id != parsed["stage"]:
+                            issues.append(
+                                f"r5_config_experiment_id_mismatch[{filename}]: name={name!r} experiment_id={experiment_id!r}"
+                            )
+                            info["ok"] = False
                 if name in names_seen:
                     issues.append(f"config_name_duplicate[{filename}]: {name} also in {names_seen[name]}")
                     info["ok"] = False
                 else:
                     names_seen[name] = filename
-                if "e08" in lowered:
-                    issues.append(f"e08_must_not_be_selected[{filename}]: {name}")
+            if expected_stage is None:
+                if not isinstance(stage, str) or not re.fullmatch(r"E0[0-6]|E(0[7-9]|1[0-2])", stage):
+                    issues.append(f"config_stage_invalid_or_e08[{filename}]: {stage!r}")
                     info["ok"] = False
-            if not isinstance(stage, str) or not re.fullmatch(r"E0[0-6]", stage):
-                issues.append(f"config_stage_invalid_or_e08[{filename}]: {stage!r}")
-                info["ok"] = False
             else:
-                if not filename.lower().startswith(stage.lower() + "_"):
-                    issues.append(f"config_filename_stage_mismatch[{filename}]: stage={stage}")
+                if stage != expected_stage:
+                    issues.append(f"config_stage_invalid_or_e08[{filename}]: {stage!r} expected={expected_stage!r}")
                     info["ok"] = False
-                if isinstance(name, str) and not name.startswith(f"course1000_{stage.lower()}_"):
-                    issues.append(f"config_name_stage_prefix_mismatch[{filename}]: name={name!r} stage={stage!r}")
+                if not filename.lower().startswith(expected_stage.lower() + "_"):
+                    issues.append(f"config_filename_stage_mismatch[{filename}]: stage={expected_stage}")
                     info["ok"] = False
-                if stage.upper() == "E08" or "e08" in filename.lower():
-                    issues.append(f"e08_must_not_be_selected[{filename}]")
+                if not is_r5_config and isinstance(name, str) and not name.startswith(
+                    f"course1000_{expected_stage.lower()}_"
+                ):
+                    issues.append(
+                        f"config_name_stage_prefix_mismatch[{filename}]: name={name!r} stage={expected_stage!r}"
+                    )
                     info["ok"] = False
-                if stage.upper() == "E06" and isinstance(name, str):
+                if expected_stage.upper() == "E06" and isinstance(name, str):
                     suffix = re.search(r"_seed([0-9]+)$", name)
                     if not suffix:
                         issues.append(f"e06_name_missing_seed_suffix[{filename}]: {name!r}")
@@ -1555,6 +2444,10 @@ def check_configs(
                     elif type(seed) is not int or int(suffix.group(1)) != seed:
                         issues.append(f"e06_name_seed_mismatch[{filename}]: name={name!r} seed={seed!r}")
                         info["ok"] = False
+            if isinstance(stage, str) and (stage.upper() == "E08" or "e08" in filename.lower()):
+                if not any(issue.startswith("e08_must_not_be_selected") for issue in issues):
+                    issues.append(f"e08_must_not_be_selected[{filename}]")
+                info["ok"] = False
             config_entries.append(info)
         for expected_name in ("course1000_e06_seed42", "course1000_e06_seed123", "course1000_e06_seed777"):
             if expected_name not in names_seen:
@@ -1587,95 +2480,19 @@ def check_configs(
                         warnings.append(f"local_config_name_unset[configs/local.yaml.{item['field']}]")
                 base_configs.append({"path": "configs/local.yaml", "fields": fields, "ignored": True})
 
-    r5_checks: dict[str, Any] = {"checked": False}
-    if r5_evidence_rel:
-        evidence_dir = root / r5_evidence_rel
-        if evidence_dir.is_dir():
-            r5_checks["checked"] = True
-            draft_path = evidence_dir / "configs_drafts/e07_augment_r5.yaml"
-            if draft_path.is_file():
-                try:
-                    draft = _load_yaml_mapping(draft_path)
-                except Exception as error:  # noqa: BLE001
-                    issues.append(f"r5_draft_config_parse_error: {error}")
-                else:
-                    draft_info: dict[str, Any] = {
-                        "path": f"{r5_evidence_rel}/configs_drafts/e07_augment_r5.yaml",
-                        "name": draft.get("name"),
-                        "stage": draft.get("stage"),
-                        "seed": draft.get("seed"),
-                        "draft_only": draft.get("draft_only"),
-                    }
-                    name = draft.get("name")
-                    try:
-                        parsed = validate_r5_experiment_name(name)
-                    except ValueError as error:
-                        issues.append(f"r5_draft_name_invalid: {error}")
-                    else:
-                        if not isinstance(draft.get("seed"), int) or draft["seed"] != parsed["seed_suffix"]:
-                            issues.append(
-                                f"r5_draft_seed_suffix_mismatch: name={name!r} seed={draft.get('seed')!r}"
-                            )
-                        if draft.get("stage") != parsed["stage"]:
-                            issues.append(
-                                f"r5_draft_stage_mismatch: name={name!r} stage={draft.get('stage')!r}"
-                            )
-                        if draft.get("experiment_id") != parsed["stage"]:
-                            issues.append(
-                                f"r5_draft_experiment_id_mismatch: name={name!r} experiment_id={draft.get('experiment_id')!r}"
-                            )
-                    planned = draft.get("planned_seed_names")
-                    if planned is not None:
-                        if not isinstance(planned, dict) or not planned:
-                            issues.append("r5_draft_planned_seed_names_invalid")
-                        else:
-                            for seed_key, planned_name in sorted(planned.items()):
-                                try:
-                                    parsed_planned = validate_r5_experiment_name(planned_name)
-                                except ValueError as error:
-                                    issues.append(f"r5_draft_planned_name_invalid[{seed_key}]: {error}")
-                                    continue
-                                if str(parsed_planned["seed_suffix"]) != str(seed_key):
-                                    issues.append(
-                                        f"r5_draft_planned_seed_mismatch[{seed_key}]: {planned_name!r}"
-                                    )
-                    if draft.get("draft_only") is not True:
-                        warnings.append("r5_draft_config_not_marked_draft_only")
-                    r5_checks["e07_draft"] = draft_info
-            else:
-                warnings.append("r5_e07_draft_config_not_present")
-            progress_path = evidence_dir / "progress.json"
-            if progress_path.is_file():
-                try:
-                    progress = _read_json(progress_path)
-                except (OSError, ValueError) as error:
-                    issues.append(f"r5_progress_json_invalid: {error}")
-                else:
-                    decisions = (
-                        progress.get("confirmed_decisions_and_data_dependencies", {})
-                        if isinstance(progress, dict)
-                        else {}
-                    )
-                    e08 = decisions.get("E08") if isinstance(decisions, dict) else None
-                    e08_info = e08 if isinstance(e08, dict) else {}
-                    e08_selected = e08_info.get("selected")
-                    e08_status = str(e08_info.get("status", ""))
-                    r5_checks["e08_decision"] = {
-                        "selected": e08_selected,
-                        "status": e08_status,
-                        "gpu_hours": e08_info.get("gpu_hours"),
-                    }
-                    if e08_selected is not False:
-                        issues.append(f"r5_e08_not_selected_check_failed: selected={e08_selected!r}")
-                    if "hold" not in e08_status.lower() and "not_selected" not in e08_status.lower():
-                        issues.append(f"r5_e08_hold_status_unexpected: {e08_status!r}")
-                    if e08_info.get("gpu_hours") not in (0, 0.0):
-                        issues.append(f"r5_e08_gpu_hours_must_be_zero: {e08_info.get('gpu_hours')!r}")
-            else:
-                warnings.append("r5_progress_json_not_present")
-        else:
-            warnings.append(f"r5_evidence_dir_not_found: {r5_evidence_rel}")
-
+    e07_entry = next(
+        (item for item in r5_config_entries if item.get("stage") == "E07" and item.get("file") == "e07_augment_r5.yaml"),
+        None,
+    )
+    r5_checks: dict[str, Any] = {
+        "checked": True,
+        "source": "configs/experiments/course1000/*.yaml",
+        "r5_configs": r5_config_entries,
+        "active_e07": e07_entry,
+        "e08_selected": any(
+            "e08_must_not_be_selected" in issue or "r5_e08_" in issue for issue in issues
+        ),
+    }
     details = {
         "configs_dir": configs_dir_rel,
         "required_configs": list(required_configs),
@@ -1684,10 +2501,7 @@ def check_configs(
         "names": sorted(names_seen),
         "base_configs": base_configs,
         "r5_checks": r5_checks,
-        "e08_selected": bool(
-            r5_checks.get("e08_decision", {}).get("selected") is True
-            or any("e08_must_not_be_selected" in issue or "r5_e08_" in issue for issue in issues)
-        ),
+        "e08_selected": bool(r5_checks.get("e08_selected")),
     }
     return _result(issues, warnings, details)
 
@@ -1705,87 +2519,27 @@ def verify_assets(
     skip_git: bool = False,
     check_release_docs: bool = True,
     tracked_files: list[str] | tuple[str, ...] | None = None,
-    r5_evidence_rel: str | None = DEFAULT_R5_EVIDENCE_REL,
 ) -> dict[str, Any]:
     root = Path(root).resolve()
     checks: dict[str, dict[str, Any]] = {}
     checks["release_weights"] = check_release_weights(root, check_release_docs=check_release_docs)
-    checks["frozen_metadata"] = check_frozen_metadata(root)
-    checks["frozen_crosslinks"] = check_frozen_crosslinks(root)
-    path_map_result = verify_path_map(
-        root,
-        expected_sha=EXPECTED_PATH_MAP_SHA,
-        expected_counts=PATH_MAP_EXPECTED_COUNTS,
-        expected_actions=PATH_MAP_EXPECTED_ACTIONS,
-        expected_editions=PATH_MAP_EXPECTED_EDITIONS,
-        expected_prefix_maps=PATH_MAP_EXPECTED_PREFIX_MAPS,
-        expected_course_labels=PATH_MAP_EXPECTED_COURSE_LABELS,
-        expected_course_splits=PATH_MAP_EXPECTED_COURSE_SPLITS,
-        expected_digest=PATH_MAP_EXPECTED_DIGEST,
-        check_prefix_targets=True,
-    )
-    checks["path_map"] = path_map_result
-
-    path_map_payload: dict[str, Any] | None = None
-    if path_map_result["ok"]:
-        try:
-            loaded = _read_json(root / PATH_MAP_REL)
-            if isinstance(loaded, dict):
-                path_map_payload = loaded
-        except (OSError, ValueError):
-            path_map_payload = None
-
+    checks["new_structure"] = verify_physical_structure(root)
+    checks["new_metadata"] = verify_new_metadata(root)
+    checks["frozen_snapshots"] = check_frozen_metadata(root, expected=FROZEN_SNAPSHOT_EXPECTED)
     if skip_resolver:
-        checks["course1000_resolver"] = {
-            "ok": True,
-            "status": "skipped",
-            "issues": [],
-            "warnings": ["resolver_check_skipped_by_option"],
-            "details": {"skipped": True},
-        }
-        checks["challenge200_resolver"] = {
-            "ok": True,
-            "status": "skipped",
-            "issues": [],
-            "warnings": ["resolver_check_skipped_by_option"],
-            "details": {"skipped": True},
-        }
-    elif path_map_payload is None:
-        checks["course1000_resolver"] = {
-            "ok": False,
-            "status": "fail",
-            "issues": ["resolver_skipped_due_to_path_map_failure"],
-            "warnings": [],
-            "details": {"skipped": True},
-        }
-        checks["challenge200_resolver"] = {
-            "ok": False,
-            "status": "fail",
-            "issues": ["resolver_skipped_due_to_path_map_failure"],
-            "warnings": [],
-            "details": {"skipped": True},
-        }
+        for key in ("goggles_manifest", "challenge_manifest"):
+            checks[key] = {
+                "ok": True,
+                "status": "skipped",
+                "issues": [],
+                "warnings": [f"{key}_check_skipped_by_option"],
+                "details": {"skipped": True},
+            }
     else:
-        checks["course1000_resolver"] = verify_mapped_manifest(
-            root,
-            path_map_payload,
-            manifest_rel=COURSE1000_MANIFEST_REL,
-            expected_manifest_sha=COURSE1000_EXPECTED_MANIFEST_SHA,
-            expected_count=COURSE1000_EXPECTED_COUNT,
-            resolver_limit=resolver_limit,
-        )
-        checks["challenge200_resolver"] = verify_mapped_manifest(
-            root,
-            path_map_payload,
-            manifest_rel=CHALLENGE_MANIFEST_REL,
-            expected_manifest_sha=CHALLENGE_EXPECTED_MANIFEST_SHA,
-            records_key="records",
-            extra_records_key="fixed_regression_items",
-            expected_count=CHALLENGE_EXPECTED_COUNT,
-            resolver_limit=resolver_limit,
-        )
+        checks["goggles_manifest"] = verify_goggles_manifest(root, resolver_limit=resolver_limit)
+        checks["challenge_manifest"] = verify_challenge_manifest(root, resolver_limit=resolver_limit)
     checks["m4_candidate"] = check_m4_candidate(root)
-    checks["configs"] = check_configs(root, r5_evidence_rel=r5_evidence_rel)
+    checks["configs"] = check_configs(root)
     checks["git_protection"] = verify_git_protection(root, tracked_files=tracked_files, skip_git=skip_git)
 
     failed = [name for name, result in checks.items() if not result.get("ok")]
@@ -1799,13 +2553,37 @@ def verify_assets(
         "Read-only verification: no training, GPU use, inference, dataset evaluation, or writes to data/weights/results/docs/tracked files.",
         "Local ignored assets are checked in place and are never staged or committed by this script.",
         "Existing uncommitted working-tree changes and untracked files are reported, not modified.",
-        "Report writing is disabled unless an output directory is supplied; inside the repository only dataset/interim/codebuddy1/round5/R5_08_engineering/ is allowed.",
+        "New-layout paths are resolved directly inside dataset/ without path_map, archive or cache fallbacks; old path_map checks are historical reproduction only.",
+        "Report writing is disabled unless an output directory is supplied; inside the repository only the .cache/dataset_work/validation/ tree is allowed (default .cache/dataset_work/validation/verify_r5_assets/).",
     ]
     if git_details.get("available") and git_details.get("worktree_status_summary", {}).get("dirty"):
         notes.append(
             "Working tree has pre-existing changes/untracked files (preserved); see code_version.untracked_protected_identifiers."
         )
 
+    metadata_details = checks["new_metadata"]["details"]
+    structure_details = checks["new_structure"]["details"]
+    manifest_inventory: dict[str, Any] = {}
+    for key in ("goggles_manifest", "challenge_manifest"):
+        detail = checks[key]["details"]
+        manifest_inventory[key] = {
+            "manifest_path": detail.get("manifest_path"),
+            "total_records": detail.get("total_records"),
+            "labels": detail.get("labels"),
+            "splits": detail.get("splits"),
+            "groups_count": detail.get("groups_count"),
+            "cross_split_group_count": detail.get("cross_split_group_count"),
+            "checked_records": detail.get("checked_records"),
+            "resolver_mode": detail.get("resolver_mode"),
+            "missing_count": detail.get("missing_count"),
+            "size_mismatch_count": detail.get("size_mismatch_count"),
+            "sha_mismatch_count": detail.get("sha_mismatch_count"),
+            "exists": not any(
+                issue.startswith(f"manifest_missing: {detail.get('manifest_path')}") for issue in checks[key].get("issues", [])
+            )
+            if detail.get("manifest_path")
+            else None,
+        }
     manifest: dict[str, Any] = {
         "schema": SCHEMA_VERSION,
         "tool": {"name": TOOL_NAME, "version": TOOL_VERSION},
@@ -1824,16 +2602,28 @@ def verify_assets(
         "checks": checks,
         "asset_inventory": {
             "production_and_rollback_weights": checks["release_weights"]["details"].get("weights", []),
-            "frozen_metadata": checks["frozen_metadata"]["details"].get("files", []),
-            "path_map": {
-                "path": PATH_MAP_REL,
-                "sha256": checks["path_map"]["details"].get("sha256"),
-                "status": checks["path_map"]["details"].get("status"),
-                "entries_count": checks["path_map"]["details"].get("entries_count"),
-                "prefix_maps_count": checks["path_map"]["details"].get("prefix_maps_count"),
-                "computed_counts": checks["path_map"]["details"].get("computed_counts"),
-                "declared_counts": checks["path_map"]["details"].get("declared_counts"),
+            "new_layout": {
+                "dataset_rel": DATASET_REL,
+                "root_entries": structure_details.get("root_entries"),
+                "files_count": structure_details.get("files_count"),
+                "dirs_count": structure_details.get("dirs_count"),
+                "max_directory_depth": structure_details.get("max_directory_depth"),
+                "reparse_points": structure_details.get("reparse_points"),
+                "empty_dirs": structure_details.get("empty_dirs"),
+                "unexpected_root_entries": structure_details.get("unexpected_root_entries"),
+                "issues_kind": structure_details.get("issues_kind"),
             },
+            "new_metadata": {
+                "versions_schema": metadata_details.get("versions_schema"),
+                "versions_ok": metadata_details.get("versions_ok"),
+                "checksum_entries": metadata_details.get("checksum_entries"),
+                "checksum_verified": metadata_details.get("checksum_verified"),
+                "checksum_mismatch": metadata_details.get("checksum_mismatch"),
+                "checksum_missing": metadata_details.get("checksum_missing"),
+            },
+            "frozen_snapshots": checks["frozen_snapshots"]["details"].get("files", []),
+            "goggles_manifest": manifest_inventory["goggles_manifest"],
+            "challenge_manifest": manifest_inventory["challenge_manifest"],
             "m4_candidate": checks["m4_candidate"]["details"],
             "configs": {
                 "configs_dir": "configs/experiments/course1000",
@@ -1864,7 +2654,7 @@ def verify_assets(
 def resolve_output_dir(root: Path, output_dir: str | Path) -> Path:
     """Validate and resolve an explicit report output directory."""
     root_resolved = Path(root).resolve()
-    allowed = (root_resolved / DEFAULT_OUTPUT_DIR_REL).resolve()
+    allowed_prefix = (root_resolved / ALLOWED_OUTPUT_PREFIX_REL).resolve()
     raw = Path(output_dir)
     candidate = raw if raw.is_absolute() else root_resolved / raw
     resolved = candidate.resolve()
@@ -1875,11 +2665,11 @@ def resolve_output_dir(root: Path, output_dir: str | Path) -> Path:
     except ValueError:
         # Explicit output path outside the repository is allowed.
         return resolved
-    if resolved == allowed or allowed in resolved.parents:
+    if resolved == allowed_prefix or allowed_prefix in resolved.parents:
         return resolved
     raise ValueError(
         "Refusing to write reports inside the repository outside "
-        f"{DEFAULT_OUTPUT_DIR_REL}: {resolved}"
+        f"{ALLOWED_OUTPUT_PREFIX_REL}/ (default {DEFAULT_OUTPUT_DIR_REL}): {resolved}"
     )
 
 
@@ -1916,42 +2706,39 @@ def render_markdown_report(manifest: dict[str, Any]) -> str:
         for doc in docs:
             missing = doc.get("missing_hashes") or []
             lines.append(f"- `{doc['path']}`：{'PASS' if doc.get('exists') and not missing else 'FAIL'}")
-    lines += ["", "## 3. 冻结数据关键元数据", "", "| 名称 | 文件 | 期望 SHA-256 | 实际 SHA-256 | 结果 |", "| --- | --- | --- | --- | --- |"]
-    for item in inventory.get("frozen_metadata", []):
-        result = "PASS" if item.get("matches_expected") else "FAIL"
-        lines.append(
-            f"| {item['name']} | `{item['path']}` | `{item['expected_sha256']}` | `{item.get('actual_sha256')}` | {result} |"
-        )
-    cross = checks["frozen_crosslinks"]["details"].get("checks", {})
-    if cross:
-        lines += ["", "冻结 manifest 内部交叉引用："]
-        for name, item in cross.items():
-            lines.append(f"- `{name}`：{'PASS' if item.get('ok') else 'FAIL'}")
 
-    pm = inventory["path_map"]
-    pm_details = checks["path_map"]["details"]
+    layout = inventory.get("new_layout", {})
+    metadata = inventory.get("new_metadata", {})
     lines += [
         "",
-        "## 4. path_map 与逻辑路径解析",
+        "## 3. 新物理目录布局与元数据",
         "",
-        f"- 文件：`{pm['path']}`",
-        f"- SHA-256：`{pm.get('sha256')}`（匹配固定值：{pm_details.get('sha_matches_expected')}）",
-        f"- 状态：`{pm.get('status')}`，entries={pm.get('entries_count')}，prefix_maps={pm.get('prefix_maps_count')}",
-        f"- 去重/越界：duplicate_source={len(pm_details.get('duplicate_source_paths', []))}，"
-        f"duplicate_stable={len(pm_details.get('duplicate_stable_paths', []))}，"
-        f"invalid_paths={len(pm_details.get('invalid_paths', []))}",
-        "",
-        "| 数据集 | 记录总数 | 本次校验 | 模式 | 缺失 | 大小不符 | SHA 不符 | 结果 |",
-        "| --- | ---: | ---: | --- | ---: | ---: | ---: | --- |",
+        f"- 根目录条目：`{layout.get('root_entries')}`（仅允许 README.md 与 originals/goggles/faces/challenge/videos/metadata）。",
+        f"- 文件数：{layout.get('files_count')}；目录数：{layout.get('dirs_count')}；最大目录深度：{layout.get('max_directory_depth')}（上限 3）。",
+        f"- 重解析点（不跟随）：{len(layout.get('reparse_points') or [])}；空目录：{len(layout.get('empty_dirs') or [])}；额外根条目：{layout.get('unexpected_root_entries') or []}。",
+        f"- `metadata/versions.json` schema：`{metadata.get('versions_schema')}`，结构检查：{'PASS' if metadata.get('versions_ok') else 'FAIL'}。",
+        f"- `metadata/checksums.json` 自校验：声明 {metadata.get('checksum_entries')} 项，通过 {metadata.get('checksum_verified')} 项。",
     ]
-    for label, key in (("course1000", "course1000_resolver"), ("challenge200", "challenge200_resolver")):
+    if checks["new_structure"]["details"].get("issues_kind") == "waiting_for_cutover":
+        lines.append("- 说明：当前目标根尚无新 `dataset/metadata/versions.json`，属于切换前等待状态；本脚本未放宽旧树约束。")
+
+    lines += [
+        "",
+        "## 4. 新结构 manifest 与路径解析",
+        "",
+        "| 数据集 | 记录总数 | 本次校验 | 模式 | 标签 | 分区 | 缺失 | 大小不符 | SHA 不符 | 结果 |",
+        "| --- | ---: | ---: | --- | --- | --- | ---: | ---: | ---: | --- |",
+    ]
+    for label, key in (("goggles/course1000", "goggles_manifest"), ("challenge", "challenge_manifest")):
         detail = checks[key]["details"]
         lines.append(
             f"| {label} | {detail.get('total_records', 0)} | {detail.get('checked_records', 0)} | "
-            f"{detail.get('resolver_mode')} | {detail.get('missing_count', 0)} | "
-            f"{detail.get('size_mismatch_count', 0)} | {detail.get('sha_mismatch_count', 0)} | "
-            f"{'PASS' if checks[key].get('ok') else 'FAIL'} |"
+            f"{detail.get('resolver_mode')} | {detail.get('labels')} | {detail.get('splits')} | "
+            f"{detail.get('missing_count', 0)} | {detail.get('size_mismatch_count', 0)} | "
+            f"{detail.get('sha_mismatch_count', 0)} | {'PASS' if checks[key].get('ok') else 'FAIL'} |"
         )
+    lines.append("")
+    lines.append("- 新布局 manifest 路径仅允许项目相对 `dataset/...`（或 dataset 内相对路径），直接解析并校验 SHA-256/大小；拒绝 processed/raw/interim、归档、缓存和旧 path_map 回退。")
 
     candidate = inventory.get("m4_candidate", {})
     lines += [
@@ -1972,9 +2759,10 @@ def render_markdown_report(manifest: dict[str, Any]) -> str:
     lines.append(f"- 实验名：{', '.join(config_details.get('names', []))}")
     r5_checks = config_details.get("r5_checks", {})
     if r5_checks.get("checked"):
-        lines.append(f"- R5 证据草案检查：E07 草案={r5_checks.get('e07_draft', {}).get('name')}；E08 决策={r5_checks.get('e08_decision')}")
+        e07 = r5_checks.get("active_e07") or {}
+        lines.append(f"- R5 配置检查：E07 活动配置={e07.get('name')}（seed={e07.get('seed')}）；E08 已选={r5_checks.get('e08_selected')}。")
     else:
-        lines.append("- R5 证据草案目录未找到或未检查。")
+        lines.append("- R5 配置检查未执行。")
 
     git_details = checks["git_protection"]["details"].get("git", {})
     status_summary = code.get("worktree_status_summary") or {}
@@ -2032,7 +2820,6 @@ def generate_and_maybe_write(
     skip_git: bool = False,
     check_release_docs: bool = True,
     tracked_files: list[str] | tuple[str, ...] | None = None,
-    r5_evidence_rel: str | None = DEFAULT_R5_EVIDENCE_REL,
 ) -> tuple[dict[str, Any], list[Path]]:
     manifest = verify_assets(
         root,
@@ -2041,7 +2828,6 @@ def generate_and_maybe_write(
         skip_git=skip_git,
         check_release_docs=check_release_docs,
         tracked_files=tracked_files,
-        r5_evidence_rel=r5_evidence_rel,
     )
     written: list[Path] = []
     if output_dir is not None:
@@ -2053,17 +2839,19 @@ def generate_and_maybe_write(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Read-only Round5 asset/version verification (weights, frozen metadata, path_map, "
-            "M4 candidate, Git protection, experiment configs). Default is dry-run with no file writes."
+            "Read-only Round5 asset/version verification (weights, new-layout dataset structure, "
+            "new metadata/checksums, new manifest path resolution, M4 candidate, Git protection, "
+            "experiment configs). Default is dry-run with no file writes."
         )
     )
-    parser.add_argument("--root", default=None, help="Repository root (default: repository containing this script)")
+    parser.add_argument("--root", default=None, help="Target repository/dataset root to verify read-only (default: repository containing this script)")
     parser.add_argument(
         "--output-dir",
         default=None,
         help=(
             "Write asset_version_manifest.json and asset_version_report.md to this directory. "
-            f"Inside the repo only {DEFAULT_OUTPUT_DIR_REL} is allowed; an explicit path outside the repo is allowed."
+            f"Inside the repo only {ALLOWED_OUTPUT_PREFIX_REL}/ (default {DEFAULT_OUTPUT_DIR_REL}) is allowed; "
+            "an explicit path outside the repo is allowed."
         ),
     )
     parser.add_argument(
@@ -2071,16 +2859,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         metavar="N",
-        help="Resolve/hash only N deterministic samples per manifest (default: full 1000/201)",
+        help="Resolve/hash only N deterministic samples per new manifest (default: full 1000/201)",
     )
-    parser.add_argument("--skip-resolver", action="store_true", help="Skip course1000/challenge resolver checks")
+    parser.add_argument("--skip-resolver", action="store_true", help="Skip new-layout goggles/challenge manifest path checks")
     parser.add_argument("--skip-git", action="store_true", help="Skip git tracked/staged checks (offline/synthetic use)")
     parser.add_argument("--no-release-doc-check", action="store_true", help="Skip release-record hash cross-check")
-    parser.add_argument(
-        "--no-r5-evidence",
-        action="store_true",
-        help="Skip R5-05/06 draft/progress evidence checks",
-    )
     return parser
 
 
@@ -2098,7 +2881,6 @@ def main(argv: list[str] | None = None) -> int:
             skip_resolver=args.skip_resolver,
             skip_git=args.skip_git,
             check_release_docs=not args.no_release_doc_check,
-            r5_evidence_rel=None if args.no_r5_evidence else DEFAULT_R5_EVIDENCE_REL,
         )
     except ValueError as error:
         print(f"error: {error}", file=sys.stderr)

@@ -9,6 +9,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from src.dataset_layout import resolve_data_path_with_layout
+
 ROOT = Path(__file__).resolve().parents[1]
 SPLITS = ("train", "val", "test")
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
@@ -122,8 +124,8 @@ def _verify_resolved(path: Path, expected_sha256: str | None) -> Path:
     return path
 
 
-def resolve_data_path(value: str | Path, *, verify_sha256: str | None = None) -> Path:
-    """Resolve a recorded/archived path read-only through dataset/path_map.v1.json."""
+def _resolve_legacy_data_path(value: str | Path, *, verify_sha256: str | None = None) -> Path:
+    """Legacy path-map resolver (historical reproduction / pre-cutover compatibility only)."""
     path_map = _load_path_map()
     if path_map is None:
         return _verify_resolved(project_path(value), verify_sha256)
@@ -187,6 +189,31 @@ def resolve_data_path(value: str | Path, *, verify_sha256: str | None = None) ->
     if original.is_file():
         return _verify_resolved(original, verify_sha256)
     raise PathMappingError(f"Path not found and no path map entry: {relative}")
+
+
+def resolve_data_path(
+    value: str | Path,
+    *,
+    verify_sha256: str | None = None,
+    legacy_reproduction: bool = False,
+) -> Path:
+    """Resolve a dataset path with the new layout preferred and explicit legacy boundary.
+
+    - New layout present (``dataset/metadata/versions.json``): resolve only through
+      new stable ``dataset/...`` paths or metadata aliases; old ``path_map`` is not
+      consulted.
+    - ``legacy_reproduction=True``: explicit historical reproduction delegates to
+      the legacy path-map resolver.
+    - New layout absent and not explicit reproduction: temporary pre-cutover
+      compatibility via the legacy resolver.
+    """
+    return resolve_data_path_with_layout(
+        value,
+        root=ROOT,
+        verify_sha256=verify_sha256,
+        legacy_reproduction=legacy_reproduction,
+        legacy_resolver=_resolve_legacy_data_path,
+    )
 
 
 def write_json(path: Path, value: object) -> None:
