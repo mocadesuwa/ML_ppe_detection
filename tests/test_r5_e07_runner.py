@@ -220,6 +220,11 @@ class R5CropBuildTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.base_crops, self.base_rows = make_e01_crops(self.root)
+        base_manifest_patch = mock.patch.object(
+            experiments, "E01_BASELINE_MANIFEST_SHA256", sha256(self.base_crops / "crop_manifest.json")
+        )
+        base_manifest_patch.start()
+        self.addCleanup(base_manifest_patch.stop)
         self.raw = load_yaml(E07_CONFIG)
         self.plan = experiments.validate_experiment_config(self.raw, root=self.root)
         self.val_sha_before = {
@@ -573,6 +578,283 @@ class EvaluationGuardTests(unittest.TestCase):
             self.assertIsNone(result["meta"]["test_evaluation_claim"])
             self.assertTrue((out / "metrics.json").is_file())
             self.assertFalse(self.ledger.exists())
+
+
+class E01BaselinePrepareTests(unittest.TestCase):
+    """Guard the explicit deterministic E01 baseline crop rebuild used by E07."""
+
+    NEW_NAME = "course1000_r5_e07_augment_verify_s42"
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        specs = [
+            ("train", "wearing"),
+            ("train", "not_wearing"),
+            ("train", "not_wearing"),
+            ("val", "wearing"),
+            ("val", "not_wearing"),
+            ("test", "wearing"),
+            ("test", "not_wearing"),
+        ]
+        _manifest, dataset_rows = install_new_structure(self.root, specs)
+        self.dataset_rows = dataset_rows
+        self.crop_counts = {
+            "train": {"wearing": 1, "not_wearing": 1},
+            "val": {"wearing": 1, "not_wearing": 1},
+        }
+        self.row_counts = {
+            "train": {"wearing": 1, "not_wearing": 2},
+            "val": {"wearing": 1, "not_wearing": 1},
+        }
+        metadata_rows: list[dict[str, object]] = []
+        for index, (split, label) in enumerate(specs[:5]):
+            current = dataset_rows[index]
+            has_crop = index != 2  # exercise a no-crop row (matched_faces=0)
+            source = f"course1000_{index:04d}.jpg"
+            metadata_rows.append({
+                "source": source,
+                "source_sha": current["sha256"],
+                "split": split,
+                "label": label,
+                "group": index + 1,
+                "reference_head": None,
+                "subtype": label,
+                "matched_faces": 1 if has_crop else 0,
+                "face_xyxy": [5, 5, 30, 30] if has_crop else None,
+                "crop": (
+                    f"crops/{split}/{label}/{Path(source).stem}.png" if has_crop else None
+                ),
+            })
+        self.e01_rows = [
+            {field: row[field] for field in experiments.CROP_MANIFEST_FIELDS}
+            for row in metadata_rows
+        ]
+        self.expected_manifest_bytes = (
+            json.dumps(self.e01_rows, ensure_ascii=False, indent=2)
+            .replace("\n", "\r\n")
+            .encode("utf-8")
+        )
+        self.expected_manifest_sha = hashlib.sha256(self.expected_manifest_bytes).hexdigest()
+        self.expected_counts_bytes = (
+            json.dumps(self.crop_counts, ensure_ascii=False, indent=2)
+            .replace("\n", "\r\n")
+            .encode("utf-8")
+        )
+        self.expected_counts_sha = hashlib.sha256(self.expected_counts_bytes).hexdigest()
+        self.expected_crop_rows = sum(1 for row in self.e01_rows if row["crop"])
+        self.expected_train_crop_rows = sum(
+            1 for row in self.e01_rows if row["split"] == "train" and row["crop"]
+        )
+
+        geometry_source = self.root / "src/inference/goggles_geometry.py"
+        geometry_source.parent.mkdir(parents=True, exist_ok=True)
+        geometry_source.write_bytes(project_path("src/inference/goggles_geometry.py").read_bytes())
+        self.face = self.root / experiments.FACE_WEIGHTS
+        self.face.parent.mkdir(parents=True, exist_ok=True)
+        self.face.write_bytes(b"face-dummy")
+        self.face_sha = sha256(self.face)
+        self.initial = self.root / experiments.INITIAL_WEIGHTS
+        self.initial.parent.mkdir(parents=True, exist_ok=True)
+        self.initial.write_bytes(b"initial-dummy")
+        self.config = self.root / "configs/experiments/course1000/e07_augment_r5.yaml"
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_bytes(E07_CONFIG.read_bytes())
+
+        write_json(self.root / "dataset/metadata/derived_relations.json", {
+            "schema": "test_derived_relations",
+            "crop_geometry": {
+                "geometry_name": "production",
+                "evidence": {
+                    "crop_manifest_sha256": self.expected_manifest_sha,
+                    "crop_manifest_rows": len(self.e01_rows),
+                    "crop_counts_sha256": self.expected_counts_sha,
+                    "geometry_source_path": "src/inference/goggles_geometry.py",
+                    "geometry_source_sha256": sha256(geometry_source),
+                    "detector_weights_path": experiments.FACE_WEIGHTS,
+                    "detector_weights_sha256": self.face_sha,
+                },
+                "crop_manifest_summary": {
+                    "rows_total": len(self.e01_rows),
+                    "splits": {"train": 3, "val": 2},
+                    "rows_by_split_label": {
+                        "train:wearing": 1,
+                        "train:not_wearing": 2,
+                        "val:wearing": 1,
+                        "val:not_wearing": 1,
+                    },
+                    "rows_with_crop": self.expected_crop_rows,
+                    "rows_without_crop": len(self.e01_rows) - self.expected_crop_rows,
+                    "crop_counts": self.crop_counts,
+                },
+                "rows": metadata_rows,
+            },
+            "tif_to_png": [],
+        })
+        write_json(self.root / "results/course1000_e01_baseline/crop_build_record.json", {
+            "experiment": "course1000_e01_baseline",
+            "crop_manifest_sha256": self.expected_manifest_sha,
+            "crop_manifest_rows": len(self.e01_rows),
+            "effective_counts": self.crop_counts,
+        })
+
+    def patch_constants(self) -> mock._patch:
+        return mock.patch.multiple(
+            experiments,
+            EXPECTED_TOTAL=7,
+            EXPECTED_LABELS={"wearing": 3, "not_wearing": 4},
+            EXPECTED_SPLITS={"train": 3, "val": 2, "test": 2},
+            EXPECTED_SPLIT_LABELS={
+                "train:wearing": 1,
+                "train:not_wearing": 2,
+                "val:wearing": 1,
+                "val:not_wearing": 1,
+                "test:wearing": 1,
+                "test:not_wearing": 1,
+            },
+            EXPECTED_GROUPS=7,
+            FACE_SHA=self.face_sha,
+            E01_BASELINE_MANIFEST_SHA256=self.expected_manifest_sha,
+            E01_BASELINE_MANIFEST_ROWS=len(self.e01_rows),
+            E01_BASELINE_CROP_ROWS=self.expected_crop_rows,
+            E01_BASELINE_COUNTS=self.crop_counts,
+            E01_BASELINE_COUNTS_SHA256=self.expected_counts_sha,
+        )
+
+    def test_explicit_prepare_is_deterministic_and_preflight_is_zero_write(self) -> None:
+        target = self.root / experiments.CROPS / experiments.E01_BASELINE_NAME
+        old_paths = (
+            "dataset/processed",
+            "dataset/interim",
+            "dataset/raw",
+            "dataset/path_map.v1.json",
+            "dataset/path_map.json",
+        )
+        with self.patch_constants():
+            with self.assertRaisesRegex(FileNotFoundError, "prepare-e01-crops"):
+                experiments.preflight_plan(self.config, root=self.root, name_override=self.NEW_NAME)
+            self.assertFalse(target.exists())
+            self.assertFalse((self.root / experiments.RESULTS / self.NEW_NAME).exists())
+            self.assertFalse((self.root / experiments.CROPS / self.NEW_NAME).exists())
+            for relative in old_paths:
+                self.assertFalse((self.root / relative).exists())
+
+            dry_run = experiments.prepare_e01_baseline_crops(root=self.root)
+            self.assertTrue(dry_run["dry_run"])
+            self.assertFalse(dry_run["created"])
+            self.assertEqual(dry_run["manifest_sha256"], self.expected_manifest_sha)
+            self.assertEqual(dry_run["counts"], self.crop_counts)
+            self.assertEqual(dry_run["rows_total"], len(self.e01_rows))
+            self.assertEqual(dry_run["rows_with_crop"], self.expected_crop_rows)
+            self.assertEqual(dry_run["source_image_mapping"], {"display_sha256": 5})
+            self.assertFalse(target.exists())
+            self.assertFalse(target.parent.exists())
+
+            written = experiments.prepare_e01_baseline_crops(root=self.root, execute=True)
+            self.assertFalse(written["dry_run"])
+            self.assertTrue(written["created"])
+            self.assertEqual(written["crops_written"], self.expected_crop_rows)
+            self.assertEqual(written["output_root"], str(target))
+            self.assertTrue(target.is_dir())
+            self.assertEqual((target / "crop_manifest.json").read_bytes(), self.expected_manifest_bytes)
+            self.assertEqual((target / "crop_counts.json").read_bytes(), self.expected_counts_bytes)
+            self.assertTrue((target / "crop_prepare_record.json").is_file())
+            crop_paths = sorted(path.relative_to(target).as_posix() for path in (target / "crops").rglob("*.png"))
+            self.assertEqual(len(crop_paths), self.expected_crop_rows)
+            first = self.e01_rows[0]
+            frame = cv2.imdecode(
+                np.frombuffer((self.root / self.dataset_rows[0]["image"]).read_bytes(), np.uint8),
+                cv2.IMREAD_COLOR,
+            )
+            self.assertIsNotNone(frame)
+            from src.inference.goggles_geometry import eye_region_patch, square_pad_resize
+
+            expected_patch = square_pad_resize(
+                eye_region_patch(frame, tuple(int(value) for value in first["face_xyxy"]))
+            )
+            ok, encoded = cv2.imencode(".png", expected_patch)
+            self.assertTrue(ok)
+            self.assertEqual((target / str(first["crop"])).read_bytes(), encoded.tobytes())
+
+            before_manifest = sha256(target / "crop_manifest.json")
+            plan = experiments.preflight_plan(self.config, root=self.root, name_override=self.NEW_NAME)
+            self.assertEqual(plan["name"], self.NEW_NAME)
+            self.assertEqual(plan["sha256"]["e01_base_crop_manifest"], self.expected_manifest_sha)
+            self.assertEqual(plan["r5_augmentation_preflight"]["planned_copies"], self.expected_train_crop_rows)
+            self.assertEqual(plan["r5_augmentation_preflight"]["created_copies"], 0)
+            self.assertFalse((self.root / experiments.RESULTS / self.NEW_NAME).exists())
+            self.assertFalse((self.root / experiments.CROPS / self.NEW_NAME).exists())
+            self.assertEqual(sha256(target / "crop_manifest.json"), before_manifest)
+            for relative in old_paths:
+                self.assertFalse((self.root / relative).exists())
+
+            with self.assertRaisesRegex(ValueError, "preregistration"):
+                experiments.preflight_plan(
+                    self.config, root=self.root, name_override=self.NEW_NAME, require_preregistration=True
+                )
+            self.assertFalse((self.root / experiments.RESULTS / self.NEW_NAME).exists())
+            with self.assertRaises(ValueError):
+                experiments.preflight_plan(
+                    self.config, root=self.root, name_override="course1000_r5_e07_debug_s42"
+                )
+
+            sentinel = target / "keep.txt"
+            sentinel.write_text("keep", encoding="utf-8")
+            with self.assertRaises(FileExistsError):
+                experiments.prepare_e01_baseline_crops(root=self.root, execute=True)
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep")
+            self.assertEqual(sha256(target / "crop_manifest.json"), before_manifest)
+
+            existing_results = self.root / experiments.RESULTS / self.NEW_NAME
+            existing_results.mkdir(parents=True)
+            results_sentinel = existing_results / "keep.txt"
+            results_sentinel.write_text("keep", encoding="utf-8")
+            with self.assertRaises(FileExistsError):
+                experiments.preflight_plan(self.config, root=self.root, name_override=self.NEW_NAME)
+            self.assertEqual(results_sentinel.read_text(encoding="utf-8"), "keep")
+            self.assertFalse((self.root / experiments.CROPS / self.NEW_NAME).exists())
+
+    def test_prepare_rejects_sealed_split_tampering_and_unsafe_outputs_without_writing(self) -> None:
+        target = self.root / experiments.CROPS / experiments.E01_BASELINE_NAME
+        metadata_path = self.root / experiments.DERIVED_RELATIONS_REL
+        original = json.loads(metadata_path.read_text(encoding="utf-8"))
+        with self.patch_constants():
+            sealed = json.loads(json.dumps(original))
+            sealed["crop_geometry"]["rows"][0]["split"] = "test"
+            write_json(metadata_path, sealed)
+            with self.assertRaisesRegex(ValueError, "non-train/val"):
+                experiments.prepare_e01_baseline_crops(root=self.root, execute=True)
+            self.assertFalse(target.exists())
+
+            write_json(metadata_path, original)
+            tampered = json.loads(json.dumps(original))
+            tampered["crop_geometry"]["rows"][0]["face_xyxy"] = [5, 5, 31, 30]
+            write_json(metadata_path, tampered)
+            with self.assertRaisesRegex(ValueError, "manifest SHA-256"):
+                experiments.prepare_e01_baseline_crops(root=self.root, execute=True)
+            self.assertFalse(target.exists())
+
+            write_json(metadata_path, original)
+            with self.assertRaises(ValueError):
+                experiments.prepare_e01_baseline_crops(
+                    root=self.root, output_root="dataset/goggles/e01_baseline", execute=True
+                )
+            with self.assertRaises(ValueError):
+                experiments.prepare_e01_baseline_crops(
+                    root=self.root,
+                    output_root=self.root / ".cache/dataset_work/temporary/e01_other",
+                    execute=True,
+                )
+            self.assertFalse((self.root / ".cache/dataset_work/temporary/e01_other").exists())
+
+            result = experiments.prepare_e01_baseline_crops(root=self.root, execute=True)
+            self.assertTrue(result["created"])
+            self.assertEqual(result["manifest_sha256"], self.expected_manifest_sha)
+            self.assertFalse((self.root / "dataset/processed").exists())
+            self.assertFalse((self.root / "dataset/interim").exists())
+            self.assertFalse((self.root / "dataset/raw").exists())
+            self.assertFalse((self.root / "dataset/path_map.v1.json").exists())
 
 
 if __name__ == "__main__":

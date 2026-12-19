@@ -20,6 +20,7 @@ import platform
 import re
 import shutil
 import sys
+import tempfile
 import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -71,6 +72,31 @@ RESULTS = ds_io.RESULTS_REL
 # Derived eye crops are disposable cache, never written back into dataset/.
 CROPS = ds_io.TEMP_CROPS_REL
 CONFIG_DIR = "configs/experiments/course1000"
+E01_BASELINE_NAME = "course1000_e01_baseline"
+DERIVED_RELATIONS_REL = "dataset/metadata/derived_relations.json"
+CROP_MANIFEST_FIELDS = (
+    "split",
+    "label",
+    "source",
+    "source_sha",
+    "group",
+    "reference_head",
+    "subtype",
+    "matched_faces",
+    "face_xyxy",
+    "crop",
+)
+E01_BASELINE_MANIFEST_SHA256 = "857aae2cf931a94909a70f7c814c5e9a05835c8b8597d38f3475baba53985cbe"
+E01_BASELINE_MANIFEST_ROWS = 850
+E01_BASELINE_CROP_ROWS = 828
+E01_BASELINE_COUNTS = {
+    "train": {"wearing": 304, "not_wearing": 376},
+    "val": {"wearing": 60, "not_wearing": 88},
+}
+E01_BASELINE_COUNTS_SHA256 = "43bb553890cf118dc19c15c69975abb6876d7c5ea81aec14c3b237e655a9e4db"
+PREPARE_E01_COMMAND = (
+    "python -m scripts.course1000_experiments prepare-e01-crops --execute"
+)
 EXPECTED_TOTAL = 1000
 EXPECTED_LABELS = {"wearing": 450, "not_wearing": 550}
 EXPECTED_SPLITS = {"train": 700, "val": 150, "test": 150}
@@ -290,8 +316,10 @@ def validate_experiment_config(
     if hard_negative["mode"] != "none":
         if geometry != "production" or augment["mode"] != "none":
             raise ValueError("Hard-negative ablation changes only train resampling on the E01 baseline recipe")
-        source_model = str(hard_negative["source_model"])
-        if "results/course1000_e01_baseline/formal/weights/best.pt" not in source_model.replace("\\", "/"):
+        source_model = Path(str(hard_negative["source_model"]))
+        source_path = source_model.resolve() if source_model.is_absolute() else (base / source_model).resolve()
+        expected_source = (base / "results/course1000_e01_baseline/formal/weights/best.pt").resolve()
+        if source_path != expected_source:
             raise ValueError("Hard-negative mining must use the train-only E01 baseline checkpoint path")
         for key in ("false_positive_copies", "false_negative_copies", "low_margin_copies"):
             if type(hard_negative[key]) is not int or hard_negative[key] < 1:
@@ -333,6 +361,8 @@ def hard_negative_copies(label: str, expected: str, predicted: str, p_wearing: f
 
 
 def _hardlink_or_copy(source: Path, destination: Path) -> str:
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(f"Refusing to overwrite existing crop file: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
         os.link(source, destination)
@@ -380,6 +410,12 @@ def sha256_bytes(value: bytes) -> str:
     import hashlib
 
     return hashlib.sha256(value).hexdigest()
+
+
+def _json_crlf_bytes(value: object) -> bytes:
+    """Serialize JSON in the historical Windows-E01 format (CRLF, no trailing newline)."""
+    text = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False)
+    return text.replace("\n", "\r\n").encode("utf-8")
 
 
 def environment_info() -> dict[str, Any]:
@@ -466,6 +502,37 @@ def validate_course1000_identity(identity: dict[str, Any]) -> dict[str, Any]:
     return identity
 
 
+def _validated_e01_manifest_sha256(base: Path, manifest_path: Path) -> str:
+    """Cross-check an existing E01 baseline crop manifest against stable recorded hashes."""
+    digest = sha256(manifest_path)
+    results_record = base / RESULTS / E01_BASELINE_NAME / "crop_build_record.json"
+    if results_record.is_file():
+        record = read_json(results_record)
+        expected = record.get("crop_manifest_sha256") if isinstance(record, dict) else None
+        if expected != digest:
+            raise ValueError(
+                f"E01 baseline crop manifest SHA-256 {digest} does not match E01 result "
+                f"crop_build_record {expected!r}: {manifest_path}"
+            )
+    metadata_path = base / DERIVED_RELATIONS_REL
+    if metadata_path.is_file():
+        metadata = read_json(metadata_path)
+        geometry = metadata.get("crop_geometry") if isinstance(metadata, dict) else None
+        evidence = geometry.get("evidence") if isinstance(geometry, dict) else None
+        expected = evidence.get("crop_manifest_sha256") if isinstance(evidence, dict) else None
+        if expected is not None:
+            if expected != E01_BASELINE_MANIFEST_SHA256:
+                raise ValueError(
+                    "Derived metadata crop_manifest_sha256 does not match pinned E01 baseline manifest SHA-256"
+                )
+            if digest != expected:
+                raise ValueError(
+                    f"E01 baseline crop manifest SHA-256 {digest} does not match derived metadata "
+                    f"{expected!r}: {manifest_path}"
+                )
+    return digest
+
+
 def preflight_r5_augmentation(plan: dict[str, Any], *, root: Path | None = None) -> dict[str, Any]:
     """Dry-run E07 train-only r5_photosem_v1 planning without creating any directory."""
     base = (root or project_path(".")).resolve()
@@ -474,7 +541,11 @@ def preflight_r5_augmentation(plan: dict[str, Any], *, root: Path | None = None)
     base_root = base / CROPS / "course1000_e01_baseline"
     manifest_path = base_root / "crop_manifest.json"
     if not manifest_path.is_file():
-        raise FileNotFoundError(f"E01 baseline crop manifest is required for E07 preflight: {manifest_path}")
+        raise FileNotFoundError(
+            f"E01 baseline crop manifest is required for E07 preflight: {manifest_path}. "
+            f"Preflight never rebuilds caches; prepare the E01 baseline explicitly first: {PREPARE_E01_COMMAND}"
+        )
+    manifest_sha = _validated_e01_manifest_sha256(base, manifest_path)
     rows = cast(list[dict[str, Any]], read_json(manifest_path))
     assert_train_val_rows(rows, "E01 baseline crop manifest")
     output_root = _assert_output(base / CROPS / str(plan["name"]), base=base, label="E07 crop output")
@@ -507,7 +578,7 @@ def preflight_r5_augmentation(plan: dict[str, Any], *, root: Path | None = None)
         "counts": result["counts"],
         "params": result["params"],
         "base_crops_root": str(base_root),
-        "base_crop_manifest_sha256": sha256(manifest_path),
+        "base_crop_manifest_sha256": manifest_sha,
         "output_root": str(output_root),
         "val_files_checked": result["val_files_checked"],
         "val_combined_sha256_before": result["val_combined_sha256_before"],
@@ -578,16 +649,466 @@ def validate_training_preregistration(
 # ----------------------------- crop building -----------------------------
 
 
+def _canonical_e01_row(raw: object, index: int) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise ValueError(f"E01 baseline metadata row {index} must be a JSON object")
+    values = cast(dict[str, Any], raw)
+    if set(values) != set(CROP_MANIFEST_FIELDS):
+        raise ValueError(
+            f"E01 baseline metadata row {index} keys differ from historical crop manifest fields: "
+            f"{sorted(values)}"
+        )
+    return {field: values[field] for field in CROP_MANIFEST_FIELDS}
+
+
+def _load_e01_baseline_metadata(base: Path) -> dict[str, Any]:
+    """Load and strictly validate the stable E01 baseline definition in DS-REF-01 metadata."""
+    metadata_path = base / DERIVED_RELATIONS_REL
+    if not metadata_path.is_file():
+        raise FileNotFoundError(f"Stable DS-REF-01 derived relations metadata is required: {metadata_path}")
+    metadata = cast(dict[str, Any], read_json(metadata_path))
+    crop_geometry = metadata.get("crop_geometry")
+    if not isinstance(crop_geometry, dict):
+        raise ValueError(f"Missing crop_geometry relation in {metadata_path}")
+    geometry = cast(dict[str, Any], crop_geometry)
+    if geometry.get("geometry_name") != "production":
+        raise ValueError(f"E01 baseline crop geometry must be production, got {geometry.get('geometry_name')!r}")
+    evidence = geometry.get("evidence")
+    if not isinstance(evidence, dict):
+        raise ValueError(f"Missing crop_geometry.evidence in {metadata_path}")
+    evidence_map = cast(dict[str, Any], evidence)
+    if evidence_map.get("crop_manifest_sha256") != E01_BASELINE_MANIFEST_SHA256:
+        raise ValueError(
+            "Derived metadata crop_manifest_sha256 "
+            f"{evidence_map.get('crop_manifest_sha256')!r} does not match pinned E01 baseline manifest "
+            f"SHA-256 {E01_BASELINE_MANIFEST_SHA256}"
+        )
+    if evidence_map.get("crop_manifest_rows") != E01_BASELINE_MANIFEST_ROWS:
+        raise ValueError(
+            f"Derived metadata crop_manifest_rows {evidence_map.get('crop_manifest_rows')!r} "
+            f"does not match expected {E01_BASELINE_MANIFEST_ROWS}"
+        )
+    if evidence_map.get("crop_counts_sha256") not in (None, E01_BASELINE_COUNTS_SHA256):
+        raise ValueError("Derived metadata crop_counts_sha256 does not match pinned E01 baseline counts")
+
+    geometry_rel = str(evidence_map.get("geometry_source_path") or "")
+    detector_rel = str(evidence_map.get("detector_weights_path") or "")
+    if not geometry_rel or not detector_rel:
+        raise ValueError("Derived metadata crop_geometry.evidence must pin geometry source and detector weights")
+    geometry_path = _resolve_base_path(geometry_rel, base)
+    if not geometry_path.is_file() or sha256(geometry_path) != evidence_map.get("geometry_source_sha256"):
+        raise ValueError(f"Production crop geometry source missing or SHA mismatch: {geometry_path}")
+    detector_path = _resolve_base_path(detector_rel, base)
+    detector_sha = sha256(detector_path) if detector_path.is_file() else None
+    if detector_sha != evidence_map.get("detector_weights_sha256"):
+        raise ValueError(f"E01 baseline detector weights missing or SHA mismatch: {detector_path}")
+    if detector_sha != FACE_SHA:
+        raise ValueError("E01 baseline detector weights do not match pinned FACE_SHA")
+
+    rows_raw = geometry.get("rows")
+    if not isinstance(rows_raw, list) or len(rows_raw) != E01_BASELINE_MANIFEST_ROWS:
+        raise ValueError(
+            f"Derived metadata crop_geometry.rows must contain {E01_BASELINE_MANIFEST_ROWS} rows"
+        )
+    rows = [_canonical_e01_row(raw, index) for index, raw in enumerate(rows_raw)]
+    assert_train_val_rows(rows, "E01 baseline crop manifest")
+
+    row_counts = {split: dict.fromkeys(CLASSES, 0) for split in ("train", "val")}
+    counts = {split: dict.fromkeys(CLASSES, 0) for split in ("train", "val")}
+    crop_paths: set[str] = set()
+    crop_rows = 0
+    for index, row in enumerate(rows):
+        split = str(row["split"])
+        label = str(row["label"])
+        source = row["source"]
+        source_sha = row["source_sha"]
+        matched_faces = row["matched_faces"]
+        if split not in counts or label not in CLASSES:
+            raise ValueError(f"E01 baseline metadata row {index} has invalid split/label: {split}/{label}")
+        if not isinstance(source, str) or not source or Path(source).name != source:
+            raise ValueError(f"E01 baseline metadata row {index} has invalid source filename: {source!r}")
+        if not isinstance(source_sha, str) or not re.fullmatch(r"[0-9a-f]{64}", source_sha):
+            raise ValueError(f"E01 baseline metadata row {index} has invalid source_sha")
+        if type(matched_faces) is not int or matched_faces < 0:
+            raise ValueError(f"E01 baseline metadata row {index} has invalid matched_faces: {matched_faces!r}")
+        row_counts[split][label] += 1
+        crop = row.get("crop")
+        if crop is None:
+            if matched_faces == 1 or row.get("face_xyxy") is not None:
+                raise ValueError(f"E01 baseline metadata row {index} has inconsistent no-crop fields")
+            continue
+        if matched_faces != 1:
+            raise ValueError(f"E01 baseline metadata row {index} has crop with matched_faces={matched_faces}")
+        if (
+            not isinstance(crop, str)
+            or not crop
+            or Path(crop).is_absolute()
+            or ".." in Path(crop).parts
+            or ":" in Path(crop).parts
+        ):
+            raise ValueError(f"E01 baseline metadata row {index} has unsafe crop path: {crop!r}")
+        expected_crop = f"crops/{split}/{label}/{Path(source).stem}.png"
+        if crop != expected_crop:
+            raise ValueError(
+                f"E01 baseline metadata row {index} crop path {crop!r} does not match source geometry {expected_crop!r}"
+            )
+        if crop in crop_paths:
+            raise ValueError(f"Duplicate crop path in E01 baseline metadata: {crop}")
+        crop_paths.add(crop)
+        face = row.get("face_xyxy")
+        if not (isinstance(face, list) and len(face) == 4 and all(type(value) is int for value in face)):
+            raise ValueError(f"E01 baseline metadata row {index} has invalid face_xyxy: {face!r}")
+        left, top, right, bottom = cast(list[int], face)
+        if left < 0 or top < 0 or right <= left or bottom <= top:
+            raise ValueError(f"E01 baseline metadata row {index} has out-of-range face_xyxy: {face!r}")
+        counts[split][label] += 1
+        crop_rows += 1
+
+    if counts != E01_BASELINE_COUNTS:
+        raise ValueError(f"E01 baseline metadata crop counts {counts} do not match pinned {E01_BASELINE_COUNTS}")
+    if crop_rows != E01_BASELINE_CROP_ROWS:
+        raise ValueError(
+            f"E01 baseline metadata has {crop_rows} crop rows; expected {E01_BASELINE_CROP_ROWS}"
+        )
+    summary = geometry.get("crop_manifest_summary")
+    if isinstance(summary, dict):
+        expected_summary = {
+            "rows_total": len(rows),
+            "splits": {split: sum(1 for row in rows if row["split"] == split) for split in ("train", "val")},
+            "rows_by_split_label": dict(sorted(
+                (f"{split}:{label}", row_counts[split][label])
+                for split in ("train", "val") for label in CLASSES
+            )),
+            "rows_with_crop": crop_rows,
+            "rows_without_crop": len(rows) - crop_rows,
+            "crop_counts": counts,
+        }
+        for key, value in expected_summary.items():
+            if key in summary and summary[key] != value:
+                raise ValueError(
+                    f"Derived metadata crop_manifest_summary mismatch for {key}: {summary[key]!r} != {value!r}"
+                )
+    manifest_bytes = _json_crlf_bytes(rows)
+    manifest_sha = sha256_bytes(manifest_bytes)
+    if manifest_sha != E01_BASELINE_MANIFEST_SHA256:
+        raise ValueError(
+            f"E01 baseline metadata rows reproduce manifest SHA-256 {manifest_sha}, "
+            f"expected {E01_BASELINE_MANIFEST_SHA256}"
+        )
+    counts_bytes = _json_crlf_bytes(counts)
+    if sha256_bytes(counts_bytes) != E01_BASELINE_COUNTS_SHA256:
+        raise ValueError("E01 baseline metadata counts do not reproduce pinned crop_counts SHA-256")
+
+    results_record = base / RESULTS / E01_BASELINE_NAME / "crop_build_record.json"
+    results_record_meta: dict[str, Any] | None = None
+    if results_record.is_file():
+        record = cast(dict[str, Any], read_json(results_record))
+        if record.get("crop_manifest_sha256") != E01_BASELINE_MANIFEST_SHA256:
+            raise ValueError(f"E01 result crop_build_record manifest SHA mismatch: {results_record}")
+        if record.get("crop_manifest_rows") != len(rows):
+            raise ValueError(f"E01 result crop_build_record row count mismatch: {results_record}")
+        if record.get("effective_counts") not in (None, counts):
+            raise ValueError(f"E01 result crop_build_record counts mismatch: {results_record}")
+        results_record_meta = {
+            "path": ds_io.display_path(results_record, base),
+            "sha256": sha256(results_record),
+        }
+
+    return {
+        "metadata_path": metadata_path,
+        "metadata_sha256": sha256(metadata_path),
+        "rows": rows,
+        "manifest_bytes": manifest_bytes,
+        "manifest_sha256": manifest_sha,
+        "counts": counts,
+        "row_counts": row_counts,
+        "counts_bytes": counts_bytes,
+        "counts_sha256": sha256_bytes(counts_bytes),
+        "crop_rows": crop_rows,
+        "results_record": results_record_meta,
+        "geometry": {
+            "name": "production",
+            "source_path": geometry_rel,
+            "source_sha256": evidence_map.get("geometry_source_sha256"),
+            "detector_weights_path": detector_rel,
+            "detector_weights_sha256": evidence_map.get("detector_weights_sha256"),
+        },
+        "tif_to_png": metadata.get("tif_to_png") or [],
+    }
+
+
+def _map_e01_rows_to_identity(
+    base: Path,
+    rows: list[dict[str, Any]],
+    tif_entries: object,
+) -> tuple[dict[str, Any], list[tuple[dict[str, Any], dict[str, Any], str]], dict[str, int]]:
+    identity = validate_course1000_identity(load_course1000_identity(base))
+    by_uid: dict[str, dict[str, Any]] = {}
+    by_sha: dict[str, list[dict[str, Any]]] = {}
+    for item in cast(list[dict[str, Any]], identity["rows"]):
+        uid = str(item["uid"])
+        if uid in by_uid:
+            raise ValueError(f"Duplicate DS-REF-01 uid: {uid}")
+        by_uid[uid] = item
+        digest = str(item.get("sha256") or "").lower()
+        if digest:
+            by_sha.setdefault(digest, []).append(item)
+
+    if not isinstance(tif_entries, list):
+        raise ValueError("Derived metadata tif_to_png must be a list")
+    tif_map: dict[str, str] = {}
+    for index, entry in enumerate(cast(list[Any], tif_entries)):
+        if not isinstance(entry, dict):
+            raise ValueError(f"Derived metadata tif_to_png entry {index} must be an object")
+        entry_map = cast(dict[str, Any], entry)
+        yolo_filename = entry_map.get("yolo_filename")
+        uid = entry_map.get("uid")
+        if not isinstance(yolo_filename, str) or not yolo_filename or not isinstance(uid, str) or not uid:
+            raise ValueError(f"Derived metadata tif_to_png entry {index} missing yolo_filename/uid")
+        if yolo_filename in tif_map:
+            raise ValueError(f"Duplicate tif_to_png yolo_filename: {yolo_filename}")
+        tif_map[yolo_filename] = uid
+        tif_rows = entry_map.get("crop_geometry_rows")
+        if tif_rows is not None:
+            matches = [row for row in rows if row["source"] == yolo_filename]
+            if tif_rows != matches:
+                raise ValueError(
+                    f"Derived metadata tif_to_png crop_geometry_rows mismatch for {yolo_filename}"
+                )
+
+    mapping_counts: Counter[str] = Counter()
+    mapped: list[tuple[dict[str, Any], dict[str, Any], str]] = []
+    for row in rows:
+        digest = str(row["source_sha"]).lower()
+        candidates = [
+            item for item in by_sha.get(digest, [])
+            if item["split"] == row["split"] and item["label"] == row["label"]
+        ]
+        current: dict[str, Any] | None = None
+        method = ""
+        if len(candidates) == 1:
+            current = candidates[0]
+            method = "display_sha256"
+        elif len(candidates) > 1:
+            raise ValueError(
+                f"Ambiguous DS-REF-01 image for E01 crop row {row['source']}: "
+                f"{[item['uid'] for item in candidates]}"
+            )
+        else:
+            uid = tif_map.get(str(row["source"]))
+            if uid is not None:
+                candidate = by_uid.get(uid)
+                if (
+                    candidate is not None
+                    and candidate["split"] == row["split"]
+                    and candidate["label"] == row["label"]
+                ):
+                    current = candidate
+                    method = "tif_to_png_uid"
+        if current is None:
+            raise ValueError(
+                f"Cannot map E01 baseline metadata row {row['split']}/{row['label']}/{row['source']} "
+                f"(source_sha={row['source_sha']}) to a DS-REF-01 dataset/goggles image"
+            )
+        mapping_counts[method] += 1
+        mapped.append((row, current, method))
+    return identity, mapped, dict(mapping_counts)
+
+
+def prepare_e01_baseline_crops(
+    *,
+    root: Path | None = None,
+    output_root: str | Path | None = None,
+    execute: bool = False,
+) -> dict[str, Any]:
+    """Explicitly rebuild the deterministic E01 baseline crop cache from DS-REF-01 metadata.
+
+    This command never runs implicitly during preflight. Inputs are the frozen E01 crop
+    manifest rows recorded in ``dataset/metadata/derived_relations.json`` plus the stable
+    DS-REF-01 ``dataset/goggles`` images; the historical manifest/counts hashes must match
+    before anything is written. Existing output directories are never overwritten.
+    """
+    base = (root or project_path(".")).resolve()
+    target = (
+        _assert_output(_resolve_base_path(output_root, base), base=base, label="E01 baseline crop output")
+        if output_root is not None
+        else _assert_output(base / CROPS / E01_BASELINE_NAME, base=base, label="E01 baseline crop output")
+    )
+    if target.name != E01_BASELINE_NAME:
+        raise ValueError(
+            f"E01 baseline crop output directory must be named {E01_BASELINE_NAME!r}: {target}"
+        )
+    if target.exists() or target.is_symlink():
+        raise FileExistsError(
+            f"E01 baseline crop output already exists and is never overwritten: {target}"
+        )
+
+    loaded = _load_e01_baseline_metadata(base)
+    rows = cast(list[dict[str, Any]], loaded["rows"])
+    identity, mapped, mapping_counts = _map_e01_rows_to_identity(
+        base, rows, loaded["tif_to_png"]
+    )
+    result: dict[str, Any] = {
+        "schema_version": "e01_baseline_crop_prepare_v1",
+        "experiment": E01_BASELINE_NAME,
+        "geometry": "production",
+        "dry_run": not execute,
+        "created": False,
+        "output_root": str(target),
+        "output_root_display": ds_io.display_path(target, base),
+        "source_metadata": {
+            "path": ds_io.display_path(cast(Path, loaded["metadata_path"]), base),
+            "sha256": loaded["metadata_sha256"],
+        },
+        "results_crop_build_record": loaded["results_record"],
+        "geometry_source": loaded["geometry"],
+        "data_version": identity["data_version"],
+        "source_image_mapping": mapping_counts,
+        "rows_total": len(rows),
+        "rows_without_crop": len(rows) - int(loaded["crop_rows"]),
+        "rows_with_crop": loaded["crop_rows"],
+        "row_counts": cast(dict[str, Any], loaded["row_counts"]),
+        "counts": loaded["counts"],
+        "manifest_sha256": loaded["manifest_sha256"],
+        "manifest_bytes": len(cast(bytes, loaded["manifest_bytes"])),
+        "counts_sha256": loaded["counts_sha256"],
+        "module_sha256": module_sha256_map(),
+        "note": (
+            "Explicit deterministic rebuild from DS-REF-01 metadata crop_geometry.rows and stable "
+            "dataset/goggles images; preflight never invokes this and never reads rollback/old trees."
+        ),
+    }
+    if not execute:
+        return result
+
+    from src.inference.goggles_geometry import eye_region_patch, square_pad_resize
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix=f".{target.name}.prepare-", dir=target.parent))
+    try:
+        crop_entries: list[str] = []
+        crop_tree = hashlib.sha256()
+        crop_bytes_total = 0
+        for row, current, _method in mapped:
+            crop = row.get("crop")
+            if crop is None:
+                continue
+            source_path = Path(str(current["image_path"]))
+            content = source_path.read_bytes()
+            if sha256_bytes(content) != str(current["sha256"]).lower():
+                raise ValueError(f"Source image SHA mismatch during crop preparation: {source_path}")
+            frame = cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR)
+            if frame is None:
+                raise ValueError(f"Cannot decode source image during crop preparation: {source_path}")
+            face = cast("FaceBox", tuple(int(value) for value in row["face_xyxy"]))
+            patch = square_pad_resize(eye_region_patch(frame, face))
+            ok, encoded = cv2.imencode(".png", patch)
+            if not ok:
+                raise RuntimeError("PNG encoding failed during E01 baseline crop preparation")
+            output_bytes = encoded.tobytes()
+            destination = stage / Path(str(crop))
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if destination.exists():
+                raise FileExistsError(f"Duplicate staged crop output: {destination}")
+            destination.write_bytes(output_bytes)
+            crop_entries.append(f"{crop}:{sha256_bytes(output_bytes)}")
+            crop_bytes_total += len(output_bytes)
+        if len(crop_entries) != int(loaded["crop_rows"]):
+            raise RuntimeError("E01 baseline crop count mismatch during preparation")
+        for entry in sorted(crop_entries):
+            crop_tree.update(f"{entry}\n".encode("utf-8"))
+        (stage / "crop_manifest.json").write_bytes(cast(bytes, loaded["manifest_bytes"]))
+        (stage / "crop_counts.json").write_bytes(cast(bytes, loaded["counts_bytes"]))
+        if sha256(stage / "crop_manifest.json") != E01_BASELINE_MANIFEST_SHA256:
+            raise RuntimeError("Staged E01 baseline crop manifest SHA mismatch")
+        if sha256(stage / "crop_counts.json") != E01_BASELINE_COUNTS_SHA256:
+            raise RuntimeError("Staged E01 baseline crop counts SHA mismatch")
+        actual_pngs = sum(1 for path in (stage / "crops").rglob("*.png") if path.is_file())
+        if actual_pngs != int(loaded["crop_rows"]):
+            raise RuntimeError(f"Staged crop file count {actual_pngs} != {loaded['crop_rows']}")
+        result.update({
+            "dry_run": False,
+            "created": True,
+            "prepared_at_beijing": beijing_now(),
+            "crops_written": len(crop_entries),
+            "crop_bytes_total": crop_bytes_total,
+            "crop_tree_sha256": crop_tree.hexdigest(),
+        })
+        write_json(stage / "crop_prepare_record.json", result)
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(
+                f"E01 baseline crop output appeared during preparation and is never overwritten: {target}"
+            )
+        stage.rename(target)
+        return result
+    except BaseException:
+        if stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
+        raise
+
+
+def _is_full_e01_crops_plan(plan: dict[str, Any]) -> bool:
+    return (
+        plan.get("name") == E01_BASELINE_NAME
+        and plan.get("crop_geometry") == "production"
+        and plan.get("augment", {}).get("mode") == "none"
+        and plan.get("hard_negative", {}).get("mode") == "none"
+    )
+
+
+def require_e01_baseline_crops(base_root: Path, *, context: str = "E01 baseline crops") -> list[dict[str, Any]]:
+    """Validate the pinned E01 train/val crop manifest and declared files without writing."""
+    manifest_path = base_root / "crop_manifest.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(
+            f"E01 baseline crop manifest is required first: {manifest_path}. "
+            f"Prepare the E01 baseline explicitly: {PREPARE_E01_COMMAND}"
+        )
+    manifest_sha = sha256(manifest_path)
+    if manifest_sha != E01_BASELINE_MANIFEST_SHA256:
+        raise ValueError(
+            f"{context}: E01 baseline crop manifest SHA-256 {manifest_sha} does not match "
+            f"pinned {E01_BASELINE_MANIFEST_SHA256}; rebuild only via {PREPARE_E01_COMMAND}"
+        )
+    rows = read_json(manifest_path)
+    assert_train_val_rows(rows, f"{context}: E01 baseline crop manifest")
+    typed_rows = cast("list[dict[str, Any]]", rows)
+    if not typed_rows:
+        raise ValueError(f"{context}: E01 baseline crop manifest is empty")
+    crops_dir = base_root / "crops"
+    if not crops_dir.is_dir():
+        raise FileNotFoundError(f"E01 baseline crop files are required first: {crops_dir}")
+    resolved_root = base_root.resolve()
+    crop_rows = 0
+    for row in typed_rows:
+        crop = row.get("crop")
+        if crop is None:
+            continue
+        if not isinstance(crop, str) or not crop.strip():
+            raise ValueError(f"{context}: invalid E01 baseline crop path {crop!r}")
+        relative = Path(crop)
+        if relative.is_absolute() or ".." in relative.parts or ":" in relative.parts:
+            raise ValueError(f"{context}: E01 baseline crop path escapes crop root: {crop!r}")
+        crop_path = (base_root / relative).resolve()
+        try:
+            crop_path.relative_to(resolved_root)
+        except ValueError as error:
+            raise ValueError(f"{context}: E01 baseline crop path escapes crop root: {crop!r}") from error
+        if not crop_path.is_file():
+            raise FileNotFoundError(f"{context}: missing E01 baseline crop file: {crop_path}")
+        crop_rows += 1
+    if crop_rows == 0:
+        raise ValueError(f"{context}: E01 baseline crop manifest has no crop files")
+    return typed_rows
+
+
 def copy_base_crops(base_root: Path, target_root: Path) -> dict[str, Any]:
-    base_crops = base_root / "crops"
-    if not (base_root / "crop_manifest.json").is_file() or not base_crops.is_dir():
-        raise FileNotFoundError(f"Missing E01 baseline crops: {base_root}")
+    rows = require_e01_baseline_crops(base_root, context="E01 baseline crop copy")
     copied = Counter()
-    for path in sorted(base_crops.rglob("*")):
-        if path.is_file():
-            relative = path.relative_to(base_root)
-            destination = target_root / relative
-            copied[_hardlink_or_copy(path, destination)] += 1
+    for relative in sorted({str(row["crop"]) for row in rows if row.get("crop")}):
+        source = base_root / relative
+        destination = target_root / relative
+        copied[_hardlink_or_copy(source, destination)] += 1
     shutil.copyfile(base_root / "crop_manifest.json", target_root / "crop_manifest.json")
     if (base_root / "crop_counts.json").is_file():
         shutil.copyfile(base_root / "crop_counts.json", target_root / "crop_counts.json")
@@ -600,19 +1121,15 @@ def copy_base_crops(base_root: Path, target_root: Path) -> dict[str, Any]:
 
 def merge_base_crops_without_overwrite(base_root: Path, target_root: Path) -> dict[str, Any]:
     """Merge E01 base train+val crops into an already-augmented root; never overwrite files."""
-    base_crops = base_root / "crops"
     manifest_path = base_root / "crop_manifest.json"
-    if not manifest_path.is_file() or not base_crops.is_dir():
-        raise FileNotFoundError(f"Missing E01 baseline crops: {base_root}")
+    rows = require_e01_baseline_crops(base_root, context="E07 base crop merge")
     if not target_root.is_dir():
         raise FileNotFoundError(f"Target crop root must already exist before base merge: {target_root}")
     if target_root.resolve() == base_root.resolve():
         raise ValueError("Base and target crop roots must differ")
     copied: Counter[str] = Counter()
-    for path in sorted(base_crops.rglob("*")):
-        if not path.is_file():
-            continue
-        relative = path.relative_to(base_root)
+    for relative in sorted({str(row["crop"]) for row in rows if row.get("crop")}):
+        path = base_root / relative
         destination = target_root / relative
         if destination.exists() or destination.is_symlink():
             raise FileExistsError(f"Refusing to overwrite existing crop while merging base crops: {destination}")
@@ -651,12 +1168,8 @@ def prepare_tight_crops(
     from scripts.goggles_training import image
     from src.inference.goggles_geometry import square_pad_resize
 
-    base_crops = base_root / "crops"
     manifest_path = base_root / "crop_manifest.json"
-    if not manifest_path.is_file() or not base_crops.is_dir():
-        raise FileNotFoundError(f"Missing E01 baseline crop manifest: {base_root}")
-    rows = cast(list[dict[str, Any]], read_json(manifest_path))
-    assert_train_val_rows(rows, "tight crop source manifest")
+    rows = require_e01_baseline_crops(base_root, context="tight crop source manifest")
     counts: dict[str, dict[str, int]] = {split: dict.fromkeys(TRAIN_CLASSES, 0) for split in ("train", "val")}
     output_rows: list[dict[str, Any]] = []
     for row in rows:
@@ -914,17 +1427,12 @@ def build_crops_for_plan(
     crop_root = _assert_output(Path(crop_root), base=base, label="crop output")
     data_dir = base / plan["data"]
     holdout_dir = base / plan["holdout"]
-    base_crops_root = base / CROPS / "course1000_e01_baseline"
+    base_crops_root = base / CROPS / E01_BASELINE_NAME
     name = plan["name"]
     geometry = plan["crop_geometry"]
     augment = plan["augment"]
     hard_negative = plan["hard_negative"]
-    full_prepare = (
-        name == "course1000_e01_baseline"
-        and geometry == "production"
-        and augment["mode"] == "none"
-        and hard_negative["mode"] == "none"
-    )
+    full_prepare = _is_full_e01_crops_plan(plan)
     record: dict[str, Any] = {
         "experiment": name,
         "geometry": geometry,
@@ -950,7 +1458,11 @@ def build_crops_for_plan(
         data_path = crop_root / "crops"
     else:
         if not (base_crops_root / "crop_manifest.json").is_file():
-            raise FileNotFoundError(f"E01 baseline crops are required first: {base_crops_root}")
+            raise FileNotFoundError(
+                f"E01 baseline crops are required first: {base_crops_root}. "
+                f"Prepare the E01 baseline explicitly: {PREPARE_E01_COMMAND}"
+            )
+        _validated_e01_manifest_sha256(base, base_crops_root / "crop_manifest.json")
         if augment["mode"] == R5_AUGMENT_MODE:
             if geometry != "production":
                 raise ValueError("r5_photosem_v1 keeps production crop geometry only")
@@ -1102,14 +1614,25 @@ def preflight_plan(
         "initial_weights": sha256(initial_path),
         **module_sha256_map(),
     }
+    base_crops_root = base / CROPS / E01_BASELINE_NAME
     if plan["augment"]["mode"] == R5_AUGMENT_MODE:
-        base_crop_manifest = base / CROPS / "course1000_e01_baseline" / "crop_manifest.json"
+        base_crop_manifest = base_crops_root / "crop_manifest.json"
         if not base_crop_manifest.is_file():
-            raise FileNotFoundError(f"E01 baseline crop manifest is required for E07: {base_crop_manifest}")
-        expected_hashes["e01_base_crop_manifest"] = sha256(base_crop_manifest)
+            raise FileNotFoundError(
+                f"E01 baseline crop manifest is required for E07: {base_crop_manifest}. "
+                f"Preflight never rebuilds caches; prepare the E01 baseline explicitly first: {PREPARE_E01_COMMAND}"
+            )
+        expected_hashes["e01_base_crop_manifest"] = _validated_e01_manifest_sha256(
+            base, base_crop_manifest
+        )
+    elif not _is_full_e01_crops_plan(plan):
+        require_e01_baseline_crops(base_crops_root, context=f"{plan['name']} E01 baseline crops")
+        expected_hashes["e01_base_crop_manifest"] = _validated_e01_manifest_sha256(
+            base, base_crops_root / "crop_manifest.json"
+        )
     if plan["hard_negative"]["mode"] != "none":
         source = Path(str(plan["hard_negative"]["source_model"]))
-        source_path = source if source.is_absolute() else base / source
+        source_path = (source if source.is_absolute() else base / source).resolve()
         if not source_path.is_file():
             raise FileNotFoundError(f"Missing E01 source checkpoint for hard-negative mining: {source_path}")
         expected_hashes["hard_negative_source_model"] = sha256(source_path)
@@ -1885,6 +2408,28 @@ def main(argv: list[str] | None = None) -> None:
     crop_parser.add_argument("--device", default="cpu")
     crop_parser.add_argument("--expected-sha256")
 
+    prepare_parser = sub.add_parser(
+        "prepare-e01-crops",
+        help="Explicitly rebuild the deterministic E01 baseline crop cache from DS-REF-01 metadata",
+    )
+    prepare_parser.add_argument(
+        "--output-root",
+        help=(
+            "Fresh explicit output directory named course1000_e01_baseline under results/ or "
+            ".cache/dataset_work/ (default: .cache/dataset_work/temporary/course1000_eye_crops/course1000_e01_baseline)"
+        ),
+    )
+    prepare_parser.add_argument(
+        "--execute",
+        action="store_true",
+        help="Write validated crops and manifest (default is validation-only dry-run)",
+    )
+    prepare_parser.description = (
+        "Rebuild the historical E01 baseline crop manifest/crops from dataset/metadata/derived_relations.json "
+        "and stable DS-REF-01 dataset/goggles images. Dry-run by default; never called by preflight; "
+        "existing output directories are never overwritten."
+    )
+
     args = parser.parse_args(argv)
     if args.command == "train":
         try:
@@ -1931,6 +2476,15 @@ def main(argv: list[str] | None = None) -> None:
                 device=args.device,
                 expected_weights_sha256=args.expected_sha256,
             )
+        except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
+            parser.error(str(error))
+    elif args.command == "prepare-e01-crops":
+        try:
+            result = prepare_e01_baseline_crops(
+                output_root=args.output_root,
+                execute=args.execute,
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2), flush=True)
         except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
             parser.error(str(error))
 

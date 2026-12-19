@@ -1,10 +1,14 @@
 """Guard Round4 course1000 experiment naming, config isolation, metrics and augmentation."""
 from __future__ import annotations
 
+import copy
+import csv
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from PIL import Image
@@ -148,6 +152,273 @@ class MetricsTests(unittest.TestCase):
         self.assertLess(tight.shape[0], production.shape[0])
         crop = experiments.tight_eye_crop_patch(frame, box, experiments.TIGHT_DEFAULTS)
         self.assertEqual(crop.shape, (224, 224, 3))
+
+
+DEPENDENT_CONFIGS = (
+    "e02_augment.yaml",
+    "e03_tight_crop.yaml",
+    "e04_hard_negative.yaml",
+    "e06_seed42.yaml",
+)
+
+
+def _write_png(path: Path, color: tuple[int, int, int]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (32, 32), color).save(path, format="PNG")
+
+
+def _install_new_dataset(root: Path) -> None:
+    rows: list[dict[str, str]] = []
+    groups: list[dict[str, object]] = []
+    index = 0
+    for split in ("train", "val", "test"):
+        for label in ("wearing", "not_wearing"):
+            index += 1
+            uid = f"{split}_{label}"
+            group = f"g{index}"
+            relative = f"dataset/goggles/{split}/{label}/{uid}.png"
+            image_path = root / relative
+            _write_png(image_path, (index * 30 % 255, 40, 70))
+            rows.append({
+                "uid": uid,
+                "key": f"key:{uid}",
+                "split": split,
+                "label": label,
+                "group": group,
+                "group_key": group,
+                "sha256": sha256(image_path),
+                "image": relative,
+                "filename": image_path.name,
+                "subtype": label,
+            })
+            groups.append({"group": group, "members": [uid]})
+    (root / "dataset/goggles").mkdir(parents=True, exist_ok=True)
+    manifest = root / "dataset/goggles/manifest.csv"
+    with manifest.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    write_json(root / "dataset/goggles/groups.json", {"groups": groups})
+    (root / "dataset/faces").mkdir(parents=True, exist_ok=True)
+    for split in ("train", "val", "test"):
+        (root / "dataset/faces/images" / split).mkdir(parents=True, exist_ok=True)
+        (root / "dataset/faces/labels" / split).mkdir(parents=True, exist_ok=True)
+    (root / "dataset/faces/data.yaml").write_text(
+        "path: .\ntrain: images/train\nval: images/val\ntest: images/test\nnames:\n  0: face\n",
+        encoding="utf-8",
+    )
+    (root / "dataset/originals/images").mkdir(parents=True, exist_ok=True)
+    (root / "dataset/originals/sources.csv").write_text(
+        "uid,source\n" + "".join(f"{row['uid']},synthetic\n" for row in rows),
+        encoding="utf-8",
+    )
+    write_json(root / "dataset/originals/licenses.json", {"synthetic": True})
+    write_json(root / "dataset/metadata/versions.json", {
+        "schema_version": "dataset_versions_v1",
+        "active": {"course1000": "course1000_v1_20261219"},
+    })
+
+
+def _make_e01_crops(root: Path, *, include_test: bool = False) -> Path:
+    crop_root = root / experiments.CROPS / experiments.E01_BASELINE_NAME
+    rows: list[dict[str, object]] = []
+    counts = {"train": {"wearing": 0, "not_wearing": 0}, "val": {"wearing": 0, "not_wearing": 0}}
+    specs = [
+        ("train", "wearing", "source_0.png"),
+        ("train", "not_wearing", "source_1.png"),
+        ("val", "wearing", "source_2.png"),
+        ("val", "not_wearing", "source_3.png"),
+    ]
+    if include_test:
+        specs.append(("test", "wearing", "source_4.png"))
+    for index, (split, label, name) in enumerate(specs):
+        relative = f"crops/{split}/{label}/{Path(name).stem}.png"
+        _write_png(crop_root / relative, (index * 40, 20, 30))
+        if split in counts:
+            counts[split][label] += 1
+        rows.append({
+            "split": split,
+            "label": label,
+            "source": name,
+            "source_sha": "0" * 64,
+            "group": index + 1,
+            "subtype": label,
+            "matched_faces": 1,
+            "face_xyxy": [1, 1, 20, 20],
+            "crop": relative,
+        })
+    write_json(crop_root / "crop_manifest.json", rows)
+    write_json(crop_root / "crop_counts.json", counts)
+    return crop_root
+
+
+class E01BaselineDependencyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        _install_new_dataset(self.root)
+        for filename in (*DEPENDENT_CONFIGS, "e01_baseline.yaml"):
+            source = project_path("configs/experiments/course1000") / filename
+            destination = self.root / "configs/experiments/course1000" / filename
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(source.read_bytes())
+        face = self.root / experiments.FACE_WEIGHTS
+        face.parent.mkdir(parents=True, exist_ok=True)
+        face.write_bytes(b"face-dummy")
+        initial = self.root / experiments.INITIAL_WEIGHTS
+        initial.parent.mkdir(parents=True, exist_ok=True)
+        initial.write_bytes(b"initial-dummy")
+        hard_source = self.root / "results/course1000_e01_baseline/formal/weights/best.pt"
+        hard_source.parent.mkdir(parents=True, exist_ok=True)
+        hard_source.write_bytes(b"e01-best-dummy")
+        counts_patch = mock.patch.multiple(
+            experiments,
+            EXPECTED_TOTAL=6,
+            EXPECTED_LABELS={"wearing": 3, "not_wearing": 3},
+            EXPECTED_SPLITS={"train": 2, "val": 2, "test": 2},
+            EXPECTED_SPLIT_LABELS={
+                "train:wearing": 1, "train:not_wearing": 1,
+                "val:wearing": 1, "val:not_wearing": 1,
+                "test:wearing": 1, "test:not_wearing": 1,
+            },
+            EXPECTED_GROUPS=6,
+        )
+        counts_patch.start()
+        self.addCleanup(counts_patch.stop)
+        face_patch = mock.patch.object(experiments, "FACE_SHA", sha256(face))
+        face_patch.start()
+        self.addCleanup(face_patch.stop)
+
+    def config_path(self, filename: str) -> Path:
+        return self.root / "configs/experiments/course1000" / filename
+
+    def test_preflight_requires_pinned_e01_baseline_and_binds_manifest_hash(self) -> None:
+        for filename in DEPENDENT_CONFIGS:
+            config_path = self.config_path(filename)
+            name = experiments.validate_experiment_config(load_yaml(config_path), root=self.root)["name"]
+            with self.subTest(filename=filename), self.assertRaisesRegex(
+                FileNotFoundError, "prepare-e01-crops"
+            ):
+                experiments.preflight_plan(config_path, root=self.root)
+            self.assertFalse((self.root / experiments.CROPS / name).exists())
+            self.assertFalse((self.root / experiments.RESULTS / name).exists())
+
+        base_root = _make_e01_crops(self.root)
+        base_manifest_sha = sha256(base_root / "crop_manifest.json")
+        with mock.patch.object(experiments, "E01_BASELINE_MANIFEST_SHA256", base_manifest_sha):
+            for filename in DEPENDENT_CONFIGS:
+                config_path = self.config_path(filename)
+                with self.subTest(filename=filename):
+                    plan = experiments.preflight_plan(config_path, root=self.root)
+                    self.assertEqual(plan["sha256"]["e01_base_crop_manifest"], base_manifest_sha)
+                    self.assertFalse((self.root / experiments.CROPS / str(plan["name"])).exists())
+                    self.assertFalse((self.root / experiments.RESULTS / str(plan["name"])).exists())
+                    if filename in {"e04_hard_negative.yaml", "e06_seed42.yaml"}:
+                        self.assertIn("hard_negative_source_model", plan["sha256"])
+
+        tampered = json.loads((base_root / "crop_manifest.json").read_text(encoding="utf-8"))
+        tampered[0]["face_xyxy"] = [2, 2, 20, 20]
+        write_json(base_root / "crop_manifest.json", tampered)
+        e02_config = self.config_path("e02_augment.yaml")
+        with self.assertRaisesRegex(ValueError, "E01 baseline crop manifest SHA-256"):
+            experiments.preflight_plan(e02_config, root=self.root)
+        self.assertFalse((self.root / experiments.CROPS / "course1000_e02_augment").exists())
+        self.assertFalse((self.root / experiments.RESULTS / "course1000_e02_augment").exists())
+
+    def test_copy_and_tight_crops_refuse_non_train_val_before_writing(self) -> None:
+        base_root = _make_e01_crops(self.root)
+        clean_sha = sha256(base_root / "crop_manifest.json")
+        with mock.patch.object(experiments, "E01_BASELINE_MANIFEST_SHA256", clean_sha):
+            orphan = base_root / "crops/test/wearing/orphan.png"
+            _write_png(orphan, (1, 2, 3))
+            target = self.root / experiments.CROPS / "course1000_e02_copy_probe"
+            record = experiments.copy_base_crops(base_root, target)
+            self.assertEqual(sum(record["copied_files"].values()), 4)
+            self.assertFalse((target / "crops/test/wearing/orphan.png").exists())
+            self.assertTrue((target / "crops/train/wearing/source_0.png").is_file())
+            self.assertEqual(
+                (target / "crop_manifest.json").read_bytes(),
+                (base_root / "crop_manifest.json").read_bytes(),
+            )
+            with self.assertRaisesRegex(FileExistsError, "Refusing to overwrite"):
+                experiments._hardlink_or_copy(
+                    target / "crops/train/wearing/source_0.png",
+                    target / "crops/train/wearing/source_0.png",
+                )
+
+        shutil.rmtree(base_root)
+        poisoned_root = _make_e01_crops(self.root, include_test=True)
+        poisoned_sha = sha256(poisoned_root / "crop_manifest.json")
+        with mock.patch.object(experiments, "E01_BASELINE_MANIFEST_SHA256", poisoned_sha):
+            poisoned_target = self.root / experiments.CROPS / "course1000_e02_copy_probe_poisoned"
+            with self.assertRaisesRegex(ValueError, "refusing non-train/val"):
+                experiments.copy_base_crops(poisoned_root, poisoned_target)
+            self.assertFalse(poisoned_target.exists())
+
+            tight_target = self.root / experiments.CROPS / "course1000_e03_tight_probe"
+            with self.assertRaisesRegex(ValueError, "refusing non-train/val"):
+                experiments.prepare_tight_crops(
+                    poisoned_root,
+                    tight_target,
+                    self.root / experiments.DATA,
+                    experiments.TIGHT_DEFAULTS,
+                    base=self.root,
+                )
+            self.assertFalse(tight_target.exists())
+
+            e02_config = self.config_path("e02_augment.yaml")
+            e02_name = experiments.validate_experiment_config(load_yaml(e02_config), root=self.root)["name"]
+            with self.assertRaisesRegex(ValueError, "refusing non-train/val"):
+                experiments.preflight_plan(e02_config, root=self.root)
+            self.assertFalse((self.root / experiments.CROPS / e02_name).exists())
+            self.assertFalse((self.root / experiments.RESULTS / e02_name).exists())
+
+    def test_e07_merge_copies_only_declared_crops_and_refuses_non_train_val(self) -> None:
+        base_root = _make_e01_crops(self.root)
+        clean_sha = sha256(base_root / "crop_manifest.json")
+        with mock.patch.object(experiments, "E01_BASELINE_MANIFEST_SHA256", clean_sha):
+            orphan = base_root / "crops/test/wearing/orphan.png"
+            _write_png(orphan, (9, 8, 7))
+            target = self.root / experiments.CROPS / "course1000_r5_e07_merge_probe_s42"
+            target.mkdir(parents=True)
+            record = experiments.merge_base_crops_without_overwrite(base_root, target)
+            self.assertEqual(sum(record["copied_files"].values()), 4)
+            self.assertFalse((target / "crops/test/wearing/orphan.png").exists())
+            self.assertTrue((target / "crops/train/wearing/source_0.png").is_file())
+            with self.assertRaisesRegex(FileExistsError, "Refusing to overwrite"):
+                experiments.merge_base_crops_without_overwrite(base_root, target)
+
+        shutil.rmtree(base_root)
+        poisoned_root = _make_e01_crops(self.root, include_test=True)
+        poisoned_sha = sha256(poisoned_root / "crop_manifest.json")
+        with mock.patch.object(experiments, "E01_BASELINE_MANIFEST_SHA256", poisoned_sha):
+            poisoned_target = self.root / experiments.CROPS / "course1000_r5_e07_merge_poisoned_s42"
+            poisoned_target.mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "refusing non-train/val"):
+                experiments.merge_base_crops_without_overwrite(poisoned_root, poisoned_target)
+            self.assertEqual(list(poisoned_target.iterdir()), [])
+
+    def test_hard_negative_source_must_resolve_exactly_to_e01_baseline_checkpoint(self) -> None:
+        raw = load_yaml(self.config_path("e04_hard_negative.yaml"))
+        for bad_source in (
+            "fake_results/course1000_e01_baseline/formal/weights/best.pt",
+            "results/course1000_e01_baseline/formal/weights/best.pt.bak",
+            str(self.root / "other/results/course1000_e01_baseline/formal/weights/best.pt"),
+        ):
+            spoof = copy.deepcopy(raw)
+            spoof["hard_negative"]["source_model"] = bad_source
+            with self.subTest(source=bad_source), self.assertRaisesRegex(ValueError, "E01 baseline checkpoint"):
+                experiments.validate_experiment_config(spoof, root=self.root)
+        valid = experiments.validate_experiment_config(raw, root=self.root)
+        self.assertEqual(
+            valid["hard_negative"]["source_model"],
+            "results/course1000_e01_baseline/formal/weights/best.pt",
+        )
+
+    def test_task1_e01_rebuild_command_is_explicitly_exposed(self) -> None:
+        self.assertTrue(callable(getattr(experiments, "prepare_e01_baseline_crops", None)))
+        self.assertIn("prepare-e01-crops", experiments.PREPARE_E01_COMMAND)
 
 
 if __name__ == "__main__":
