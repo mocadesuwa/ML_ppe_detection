@@ -41,6 +41,154 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+PATH_MAP_PATH = ROOT / "dataset" / "path_map.v1.json"
+_PATH_MAP_CACHE: tuple[str, int, int, dict] | None = None
+
+
+class PathMappingError(ValueError):
+    """Raised when a recorded dataset path cannot be resolved safely."""
+
+
+def clear_path_map_cache() -> None:
+    """Clear the resolver cache after an approved path map update or in tests."""
+    global _PATH_MAP_CACHE
+    _PATH_MAP_CACHE = None
+
+
+def _load_path_map() -> dict | None:
+    global _PATH_MAP_CACHE
+    path = PATH_MAP_PATH
+    if not path.is_file():
+        _PATH_MAP_CACHE = None
+        return None
+    try:
+        info = path.stat()
+    except OSError as error:
+        raise PathMappingError(f"Cannot stat path map {path}: {error}") from error
+    key = (str(path.resolve()), info.st_mtime_ns, info.st_size)
+    if _PATH_MAP_CACHE is not None and _PATH_MAP_CACHE[:3] == key:
+        return _PATH_MAP_CACHE[3]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise PathMappingError(f"Cannot read path map {path}: {error}") from error
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("entries", []), list)
+        or not isinstance(data.get("prefix_maps", []), list)
+    ):
+        raise PathMappingError(f"Invalid path map structure: {path}")
+    _PATH_MAP_CACHE = (*key, data)
+    return data
+
+
+def _posix_relative(value: str | Path) -> str | None:
+    """Return repo-relative POSIX path, or None for an absolute path outside ROOT."""
+    raw = str(value).replace("\\", "/")
+    path = Path(raw)
+    if path.is_absolute():
+        try:
+            relative = path.resolve(strict=False).relative_to(ROOT.resolve())
+        except ValueError:
+            return None
+        return relative.as_posix()
+    parts = [part for part in raw.split("/") if part not in ("", ".")]
+    if ".." in parts:
+        raise PathMappingError(f"Parent directory traversal is not allowed: {value}")
+    if not parts:
+        raise PathMappingError(f"Empty dataset path is not allowed: {value!r}")
+    return "/".join(parts)
+
+
+def _safe_inside_root(value: str | Path) -> Path:
+    candidate = Path(value)
+    resolved = candidate.resolve() if candidate.is_absolute() else (ROOT / candidate).resolve()
+    try:
+        resolved.relative_to(ROOT.resolve())
+    except ValueError as error:
+        raise PathMappingError(f"Resolved path escapes repository root: {value}") from error
+    return resolved
+
+
+def _verify_resolved(path: Path, expected_sha256: str | None) -> Path:
+    if expected_sha256 is not None:
+        if not path.is_file():
+            raise PathMappingError(f"Resolved file does not exist: {path}")
+        actual = sha256(path)
+        if actual != expected_sha256:
+            raise PathMappingError(
+                f"Resolved file SHA-256 mismatch: {path} ({actual} != {expected_sha256})"
+            )
+    return path
+
+
+def resolve_data_path(value: str | Path, *, verify_sha256: str | None = None) -> Path:
+    """Resolve a recorded/archived path read-only through dataset/path_map.v1.json."""
+    path_map = _load_path_map()
+    if path_map is None:
+        return _verify_resolved(project_path(value), verify_sha256)
+    relative = _posix_relative(value)
+    if relative is None:
+        # Preserve legacy absolute-path compatibility (e.g. synthetic tests/tools outside ROOT),
+        # but still fail explicitly if the file does not exist.
+        resolved = project_path(value)
+        if not resolved.is_file():
+            raise PathMappingError(f"Absolute path outside repository root does not exist: {value}")
+        return _verify_resolved(resolved, verify_sha256)
+    for entry in path_map.get("entries", []):
+        if not isinstance(entry, dict):
+            continue
+        source_path = str(entry.get("source_path", "")).replace("\\", "/")
+        legacy = [str(item).replace("\\", "/") for item in (entry.get("legacy_paths") or [])]
+        if relative != source_path and relative not in legacy:
+            continue
+        candidates: list[str] = []
+        for field in ("stable_path", "archive_path", "source_path"):
+            candidate = entry.get(field)
+            if isinstance(candidate, str) and candidate and candidate not in candidates:
+                candidates.append(candidate)
+        for candidate in candidates:
+            resolved = _safe_inside_root(candidate)
+            if resolved.is_file():
+                return _verify_resolved(resolved, verify_sha256)
+        raise PathMappingError(
+            f"Path map entry has no existing target for {relative}: {candidates}"
+        )
+    best_prefix: dict | None = None
+    best_prefix_length = -1
+    for prefix_map in path_map.get("prefix_maps", []):
+        if not isinstance(prefix_map, dict):
+            continue
+        prefix = str(prefix_map.get("prefix", "")).replace("\\", "/").rstrip("/")
+        if not prefix or not (relative == prefix or relative.startswith(prefix + "/")):
+            continue
+        excluded = [
+            str(item).replace("\\", "/").rstrip("/")
+            for item in (prefix_map.get("exclude") or [])
+        ]
+        if any(item and (relative == item or relative.startswith(item + "/")) for item in excluded):
+            continue
+        if len(prefix) > best_prefix_length:
+            best_prefix = prefix_map
+            best_prefix_length = len(prefix)
+    if best_prefix is not None:
+        prefix = str(best_prefix["prefix"]).replace("\\", "/").rstrip("/")
+        target_prefix = str(best_prefix["target_prefix"]).replace("\\", "/").rstrip("/")
+        suffix = relative[len(prefix):].lstrip("/")
+        target = f"{target_prefix}/{suffix}" if suffix else target_prefix
+        resolved = _safe_inside_root(target)
+        if resolved.is_file():
+            return _verify_resolved(resolved, verify_sha256)
+        original = _safe_inside_root(relative)
+        if original.is_file():
+            return _verify_resolved(original, verify_sha256)
+        raise PathMappingError(f"Prefix map target missing for {relative}: {target}")
+    original = _safe_inside_root(relative)
+    if original.is_file():
+        return _verify_resolved(original, verify_sha256)
+    raise PathMappingError(f"Path not found and no path map entry: {relative}")
+
+
 def write_json(path: Path, value: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".part")

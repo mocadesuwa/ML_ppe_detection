@@ -12,6 +12,7 @@ from src.inference import goggles_reverse as reverse
 from src.inference import goggles_rotation as rotation
 from src.inference import goggles_validity as validity
 from src.inference import goggles_yolo as yolo
+from src.common import PathMappingError, resolve_data_path
 from src.inference.yolo_labels import NOT_WEARING, UNKNOWN, WEARING
 
 
@@ -258,15 +259,28 @@ class RealDevelopmentRegressionTests(unittest.TestCase):
     def test_real_development_faces_still_pass_validity_gates(self):
         import cv2
 
-        available = [(self.ROOT / path, box, retried) for path, box, retried in self.SAMPLES
-                     if (self.ROOT / path).is_file()]
-        if not available:
-            self.skipTest("development images are not present in this checkout")
-        for path, box, retried in available:
-            with self.subTest(path=path.name):
+        resolved: list[tuple[Path, tuple[int, int, int, int], bool, str]] = []
+        missing: list[str] = []
+        for relative, box, retried in self.SAMPLES:
+            try:
+                path = resolve_data_path(relative)
+            except PathMappingError as error:
+                missing.append(f"{relative} ({error})")
+                continue
+            if path.is_file():
+                resolved.append((path, box, retried, relative))
+            else:
+                missing.append(relative)
+        self.assertEqual(missing, [], f"Missing real development samples: {missing}")
+        self.assertEqual(len(resolved), len(self.SAMPLES))
+        executed = 0
+        for path, box, retried, relative in resolved:
+            with self.subTest(sample=relative):
                 frame = cv2.imread(str(path))
                 self.assertIsNotNone(frame)
                 self.assertIsNone(validity.assess_face(frame, box, retried=retried))
+                executed += 1
+        self.assertEqual(executed, len(self.SAMPLES), "All 4 real development samples must execute")
 
 
 if __name__ == "__main__":

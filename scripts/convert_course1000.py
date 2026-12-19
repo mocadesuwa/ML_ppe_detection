@@ -9,13 +9,22 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, cast
 
-from src.common import IMAGE_SUFFIXES, project_path, sha256, utc_now, write_json
+from src.common import (
+    IMAGE_SUFFIXES,
+    PathMappingError,
+    project_path,
+    resolve_data_path,
+    sha256,
+    utc_now,
+    write_json,
+)
 from src.common import dataset_config  # pyright: ignore[reportUnknownVariableType] (shared YAML loader)
 from src.data.check_dataset import validate
 
 SOURCE = "dataset/processed/course1000_v1_20261219"
 OUTPUT = "dataset/processed/course1000_v1_20261219_yolo"
-EVIDENCE_DIR = "dataset/interim/codebuddy1/round4/M4_train"
+# R5: old default evidence dir (dataset/interim/codebuddy1/round4/M4_train) removed;
+# pass --evidence-dir explicitly when audit evidence must be written.
 SPLITS = ("train", "val", "test")
 CLASS_IDS = {"wearing": 0, "not_wearing": 1}
 NAMES = {0: "wearing_goggles", 1: "not_wearing_goggles"}
@@ -35,6 +44,15 @@ EXPECTED_GROUPS = 922
 
 def _read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _guard_evidence_dir(path: Path) -> Path:
+    resolved = path.resolve()
+    for forbidden in (".archive", "dataset/raw", "dataset/processed"):
+        root = project_path(forbidden).resolve()
+        if resolved == root or root in resolved.parents:
+            raise ValueError(f"Evidence dir must not be inside {forbidden}: {resolved}")
+    return resolved
 
 
 def _link_or_copy(source: Path, destination: Path) -> str:
@@ -89,7 +107,11 @@ def audit_source(source: Path) -> dict[str, Any]:
         if not isinstance(raw, str):
             bad_paths.append(repr(raw))
             continue
-        path = project_path(raw)
+        try:
+            path = resolve_data_path(raw)
+        except PathMappingError as error:
+            bad_paths.append(f"{raw} ({error})")
+            continue
         if not path.is_file():
             bad_paths.append(raw)
             continue
@@ -183,6 +205,7 @@ def convert(
     payload = _read_json(source / "manifest.json")
     rows = cast(list[dict[str, Any]], payload.get("records", []))
     if evidence_dir is not None:
+        evidence_dir = _guard_evidence_dir(evidence_dir)
         evidence_dir.mkdir(parents=True, exist_ok=True)
         write_json(evidence_dir / "manifest_audit.json", audit)
         (evidence_dir / "manifest_sha256.txt").write_text(
@@ -208,7 +231,7 @@ def convert(
                 raise ValueError(f"Unknown split: {split}")
             if label not in CLASS_IDS:
                 raise ValueError(f"Unknown label: {label}")
-            source_path = project_path(row["path"])
+            source_path = resolve_data_path(str(row["path"]))
             source_sha = row.get("sha256")
             if not isinstance(source_sha, str) or len(source_sha) != 64:
                 raise ValueError(f"Invalid source hash: {row.get('path')}")
@@ -391,15 +414,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default=SOURCE)
     parser.add_argument("--output", default=OUTPUT)
-    parser.add_argument("--evidence-dir", default=EVIDENCE_DIR)
+    parser.add_argument(
+        "--evidence-dir",
+        default=None,
+        help="Optional explicit writable audit evidence directory (never .archive/dataset/raw/dataset/processed)",
+    )
     parser.add_argument("--audit-only", action="store_true")
     args = parser.parse_args()
     source = project_path(args.source)
-    evidence = project_path(args.evidence_dir)
+    evidence = _guard_evidence_dir(project_path(args.evidence_dir)) if args.evidence_dir else None
     if args.audit_only:
         audit = audit_source(source)
-        evidence.mkdir(parents=True, exist_ok=True)
-        write_json(evidence / "manifest_audit.json", audit)
+        if evidence is not None:
+            evidence.mkdir(parents=True, exist_ok=True)
+            write_json(evidence / "manifest_audit.json", audit)
         print(json.dumps({"ok": audit["ok"], "passed": audit["passed"], "failed": audit["failed"],
                           "manifest_sha256": audit["manifest_sha256"]}, ensure_ascii=False))
         return

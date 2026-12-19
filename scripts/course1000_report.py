@@ -1,6 +1,7 @@
 """Generate Round4 M4 evidence reports from saved experiment outputs (read-only on results)."""
 from __future__ import annotations
 
+import argparse
 import json
 import statistics
 from collections import Counter
@@ -21,19 +22,46 @@ from scripts.course1000_experiments import (
     environment_info,
     src_inference_hashes,
 )
-from src.common import project_path, sha256, write_json
+from src.common import PathMappingError, project_path, resolve_data_path, sha256, write_json
 
 ROOT = project_path(".")
-EV = ROOT / "dataset/interim/codebuddy1/round4/M4_train"
+EV_REL = "dataset/interim/codebuddy1/round4/M4_train"
+CROPS_REL = "dataset/interim/eye_crops"
 RES = ROOT / "results"
-CROPS = "dataset/interim/eye_crops"
-REM = EV / "provenance_remediation"
 SRC_FINAL_NET = "db7a3d18918cc21a79d737018f8219eb547b20fb843c82d3d965fad4751b3a47"
 SRC_M3_CANDIDATE = "be158287b2759853475b641e6384bf3a846b900de5f751504ffbc4fddd1cf2eb"
 
 
 def load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _guard_output_dir(path: Path) -> Path:
+    resolved = path.resolve()
+    for forbidden in (".archive", "dataset/raw", "dataset/processed"):
+        root = project_path(forbidden).resolve()
+        if resolved == root or root in resolved.parents:
+            raise ValueError(f"Report output dir must not be inside {forbidden}: {resolved}")
+    return resolved
+
+
+def _resolve_read(relative: str) -> Path:
+    try:
+        return resolve_data_path(relative)
+    except PathMappingError:
+        return ROOT / relative
+
+
+def _resolve_evidence_file(relative: str, evidence_root: Path | None) -> Path:
+    if evidence_root is not None:
+        return evidence_root / relative
+    return _resolve_read(f"{EV_REL}/{relative}")
+
+
+def _resolve_crops_file(relative: str, crops_root: Path | None) -> Path:
+    if crops_root is not None:
+        return crops_root / relative
+    return _resolve_read(f"{CROPS_REL}/{relative}")
 
 
 def compact(metrics: dict[str, Any]) -> dict[str, Any]:
@@ -140,11 +168,25 @@ def changed_rows(pred_a_path: Path, pred_b_path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def main() -> None:
-    provenance_meta_path = REM / "clean_rerun_metadata.json"
-    comparison_path = REM / "old_vs_clean_comparison.json"
-    regression_meta_path = REM / "regression_metadata.json"
-    corrigendum_path = REM / "corrigendum.json"
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--evidence-dir", help="Read-only M4 evidence root (default: resolve old M4_train via path_map)")
+    parser.add_argument("--crops-root", help="Read-only crop root (default: resolve dataset/interim/eye_crops via path_map)")
+    parser.add_argument("--output-dir", help="Writable report output dir; required when old M4_train is archived/missing")
+    args = parser.parse_args(argv)
+    evidence_root = project_path(args.evidence_dir) if args.evidence_dir else None
+    crops_root = project_path(args.crops_root) if args.crops_root else None
+    if args.output_dir:
+        OUT = _guard_output_dir(project_path(args.output_dir))
+    elif (ROOT / EV_REL).is_dir():
+        OUT = _guard_output_dir(ROOT / EV_REL)
+    else:
+        raise SystemExit("Old M4_train evidence dir is missing/archived; pass explicit --output-dir (never inside .archive/dataset/raw/dataset/processed)")
+    OUT.mkdir(parents=True, exist_ok=True)
+    provenance_meta_path = _resolve_evidence_file("provenance_remediation/clean_rerun_metadata.json", evidence_root)
+    comparison_path = _resolve_evidence_file("provenance_remediation/old_vs_clean_comparison.json", evidence_root)
+    regression_meta_path = _resolve_evidence_file("provenance_remediation/regression_metadata.json", evidence_root)
+    corrigendum_path = _resolve_evidence_file("provenance_remediation/corrigendum.json", evidence_root)
     provenance_meta = load_json(provenance_meta_path) if provenance_meta_path.is_file() else None
     old_vs_clean = load_json(comparison_path) if comparison_path.is_file() else None
     regression_meta = load_json(regression_meta_path) if regression_meta_path.is_file() else None
@@ -239,12 +281,12 @@ def main() -> None:
             "reasons": decoded_metrics["reasons"],
         },
     }
-    write_json(EV / "test_error_analysis.json", test_error_analysis)
+    write_json(OUT / "test_error_analysis.json", test_error_analysis)
 
     train_meta: dict[str, Any] = {}
     for name in TRAIN_NAMES:
         run = load_json(RES / name / "run.json")
-        crop = load_json(ROOT / CROPS / name / "crop_build_record.json")
+        crop = load_json(_resolve_crops_file(f"{name}/crop_build_record.json", crops_root))
         short = name.replace("course1000_", "")
         train_meta[name] = {
             "config_path": run.get("config_path"),
@@ -381,7 +423,7 @@ def main() -> None:
             },
         },
     }
-    write_json(EV / "experiment_comparison.json", comparison)
+    write_json(OUT / "experiment_comparison.json", comparison)
 
     lines: list[str] = []
     lines.append("# Round4 M4 训练与模型选择｜实验对比表")
@@ -560,7 +602,7 @@ def main() -> None:
             f"{metrics['wearing_positive']['f1']['value']:.4f} | {metrics['coverage']['decided']}/150 |"
         )
     lines.append("")
-    stats = load_json(EV / "e06_multiseed_summary.json")["stats"]
+    stats = load_json(_resolve_evidence_file("e06_multiseed_summary.json", evidence_root))["stats"]
     lines.append(
         f"均值/样本标准差（n=3）：Val 正确数 mean={stats['val_correct']['mean']:.2f}, "
         f"sample_std={stats['val_correct']['sample_std']:.2f}"
@@ -709,7 +751,7 @@ def main() -> None:
         f"覆盖增加 {ef['coverage']['decided']-e0['coverage']['decided']} 例。"
     )
     lines.append("")
-    (EV / "experiment_comparison.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (OUT / "experiment_comparison.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     # Derive progress numbers from loaded evidence rather than hardcoding literals.
     m_e00 = all_eval["E00_final_code"]["metrics"]
@@ -719,7 +761,7 @@ def main() -> None:
     m_e03_tight = all_eval["E03_tight_geometry_adapter"]["metrics"]
     m_e04_old = all_eval["E04"]["metrics"]
     m_e04_clean = all_eval["E04_clean_code"]["metrics"]
-    hn_manifest = load_json(ROOT / CROPS / "course1000_e04_hard_negative/hard_negative_manifest.json")
+    hn_manifest = load_json(_resolve_crops_file("course1000_e04_hard_negative/hard_negative_manifest.json", crops_root))
     hn_summary = hn_manifest.get("summary", {})
     hn_samples = {
         "false_positive": hn_summary.get("false_positive_hard_negative", 0),
@@ -806,7 +848,7 @@ def main() -> None:
         "milestone": "M4 training and model selection",
         "authorization": "Manager confirmed user explicitly authorized formal training including local --start",
         "environment": environment_info(),
-        "started_at_beijing": load_json(EV / "start_sha_manifest.json")["created_at_beijing"],
+        "started_at_beijing": load_json(_resolve_evidence_file("start_sha_manifest.json", evidence_root))["created_at_beijing"],
         "completed_at_beijing": beijing_now(),
         "provenance_remediation": {
             "report": "dataset/interim/codebuddy1/round4/M4_train/provenance_remediation/REPORT.md",
@@ -840,7 +882,7 @@ def main() -> None:
             "frozen": SOURCE_FROZEN,
             "derived": DATA,
             "audit": "dataset/interim/codebuddy1/round4/M4_train/manifest_audit.json",
-            "audit_ok": load_json(EV / "manifest_audit.json")["ok"],
+            "audit_ok": load_json(_resolve_evidence_file("manifest_audit.json", evidence_root))["ok"],
             "frozen_manifest_sha256": sha_source,
             "derived_manifest_sha256": sha_derived,
             "data_boundaries": DATA_BOUNDARIES,
@@ -1023,7 +1065,7 @@ def main() -> None:
             "M2 dev/holdout not used; course300 val/test not used for M4 tuning; M4's own course1000 test evaluation occurred once after precommit (see cross-group M3 test access limitation above).",
         ],
     }
-    write_json(EV / "progress.json", progress)
+    write_json(OUT / "progress.json", progress)
 
     best = {
         "generated_at_beijing": beijing_now(),
@@ -1155,10 +1197,11 @@ def main() -> None:
             "copy of best_candidate.json is left unchanged as historical artifact outside remediation write scope."
         ),
     }
-    write_json(EV / "best_candidate.json", best)
+    write_json(OUT / "best_candidate.json", best)
     # NOTE: results/course1000_e06_seed123/best_candidate.json is an original historical copy and is not
     # rewritten here (remediation write scope is M4_train metadata/reports + new clean rerun dirs only).
 
+    audit_report = load_json(_resolve_evidence_file("manifest_audit.json", evidence_root))
     report_lines = [
         "# Round4 M4 训练与模型选择报告（course1000_v1_20261219）",
         "",
@@ -1166,7 +1209,7 @@ def main() -> None:
         "",
         "## 1. 交付摘要",
         "",
-        f"- 冻结数据独立核对：{load_json(EV / 'manifest_audit.json')['passed']}/{load_json(EV / 'manifest_audit.json')['passed'] + load_json(EV / 'manifest_audit.json')['failed']} 项 PASS；1000 张 = 佩戴 450 / 未佩戴 550；train 700（323/377）/ val 150（61/89）/ test 150（66/84）；922 组、跨区 0；路径存在 1000/1000、SHA 匹配 1000/1000、无重复；manifest SHA-256 `{sha_source}`。",
+        f"- 冻结数据独立核对：{audit_report['passed']}/{audit_report['passed'] + audit_report['failed']} 项 PASS；1000 张 = 佩戴 450 / 未佩戴 550；train 700（323/377）/ val 150（61/89）/ test 150（66/84）；922 组、跨区 0；路径存在 1000/1000、SHA 匹配 1000/1000、无重复；manifest SHA-256 `{sha_source}`。",
         "- 派生训练视图：`dataset/processed/course1000_v1_20261219_yolo/`（997 硬链接、3 张冻结 TIF 仅在该派生目录转 PNG；文件名全局唯一；保留 split/group/class/source SHA/审核字段与完整 `source_record`；冻结源未改）。",
         "- 完成 E00–E06 全部正式实验与评估；E01–E04/E06 真实训练 7 次（E01–E04 各 1 次 + E06 3 种子）；E00/E05 不训练。",
         f"- **最终候选配置**：E04 训练集内困难样本过采样配方 + seed 123（`course1000_e06_seed123`）。最终权重 `results/course1000_e06_seed123/formal/weights/best.pt`，SHA-256 `{train_meta['course1000_e06_seed123']['formal_best_sha256']}`；**未复制到 `weights/`，生产发布权重与回滚权重 SHA 均与开始时一致**。",
@@ -1295,14 +1338,14 @@ def main() -> None:
         "- **独立复核（verify_M4_results）确认项**：独立重算核心指标 0 差异；7 次训练真实；选模 E04/seed123 与 precommit 早于 M4 唯一 eval_test；独立新推理在净代码 db7a 下对 seed123 val/test、E00 val、E04 val 150+150 行全字段一致；回归 142 OK。",
         "- **剩余限制**：最终模型 test 未达建议目标、不发布/不复制到 `weights/`；course1000 无人工头框无 IoU；三张 >8MiB test 上传契约拒收同时列 150/147 分母；M2 dev 已见训练、M2 holdout 仍独立；所有结论仅针对静态单人图片护目镜识别。",
     ]
-    (EV / "REPORT.md").write_text("\n".join(report_lines) + "\n", encoding="utf-8")
+    (OUT / "REPORT.md").write_text("\n".join(report_lines) + "\n", encoding="utf-8")
 
     # environment + weights merged manifest requested by task
-    write_json(EV / "environment_weights_sha.json", {
+    write_json(OUT / "environment_weights_sha.json", {
         "generated_at_beijing": beijing_now(),
         "environment": environment_info(),
-        "start_sha_manifest": load_json(EV / "start_sha_manifest.json"),
-        "end_sha_manifest": load_json(EV / "end_sha_manifest.json"),
+        "start_sha_manifest": load_json(_resolve_evidence_file("start_sha_manifest.json", evidence_root)),
+        "end_sha_manifest": load_json(_resolve_evidence_file("end_sha_manifest.json", evidence_root)),
         "src_inference_current": src_inference_hashes(),
         "final_candidate_weights": {
             "path": "results/course1000_e06_seed123/formal/weights/best.pt",
@@ -1345,7 +1388,7 @@ def main() -> None:
         "- [ ] 检查 `REPORT.md`、`progress.json`、`best_candidate.json`、`experiment_comparison.md/json`、`test_error_analysis.json`、`commands.log`（含追加更正）、`PROGRESS.md`、`provenance_remediation/`（REPORT/clean_rerun_metadata/old_vs_clean_comparison/run_regression.log/commands_clean_rerun.log/corrigendum/gpu_status/superseded_original_files）齐全且字段分母/错误/provenance/限制如实；`e06_multiseed_summary.json` 数值未变仅补 provenance；`final_selection_precommit.json` 历史文件未改写；确认未修改 docs/、src/inference/、src/video/、web/、server/、configs/local.yaml、冻结源与 weights/。",
         "- [ ] 设备说明：原 M4 评估与本次干净补跑均 CPU（同设备可比，meta/predictions 验证）；GPU 优先指令到达时补跑已完成（未中断）；剩余报告/测试 CPU-only 限线程；后续 GPU 可用任务优先 `cuda:0` 并记录显存/负载。",
     ]
-    (EV / "INDEPENDENT_REVIEW_CHECKLIST.md").write_text("\n".join(checklist) + "\n", encoding="utf-8")
+    (OUT / "INDEPENDENT_REVIEW_CHECKLIST.md").write_text("\n".join(checklist) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

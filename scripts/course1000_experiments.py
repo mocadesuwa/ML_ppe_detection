@@ -33,6 +33,7 @@ from src.common import (
     local_caches,
     project_path,
     require_review,
+    resolve_data_path,
     run_directory,
     select_device,
     sha256,
@@ -60,7 +61,7 @@ DATA = "dataset/processed/course1000_v1_20261219_yolo"
 HOLDOUT = DATA + "/holdout"
 RESULTS = "results"
 CROPS = "dataset/interim/eye_crops"
-EVIDENCE = "dataset/interim/codebuddy1/round4/M4_train"
+# R5: unused EVIDENCE constant (old M4_train path) removed; report handles evidence separately.
 CONFIG_DIR = "configs/experiments/course1000"
 PRODUCTION_CLASSIFIER = "weights/goggles-yolo11n-cls-course300.pt"
 PRODUCTION_CLASSIFIER_SHA = "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3"
@@ -1156,7 +1157,10 @@ def run_evaluation(
             reverse_enabled=reverse_enabled, crop_geometry=crop_geometry, crop_params=params
         ):
             for index, row in enumerate(rows_source):
-                source_path = base / str(row["path"])
+                if base == project_path("."):
+                    source_path = resolve_data_path(str(row["path"]))
+                else:
+                    source_path = base / str(row["path"])
                 content = source_path.read_bytes()
                 if sha256_bytes(content) != row.get("sha256"):
                     raise ValueError(f"Source image hash changed: {source_path}")
