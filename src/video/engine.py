@@ -35,6 +35,17 @@ from src.video.config import (
 )
 from src.video.frame_source import OpenCVFrameSource
 
+# A valid verdict whose detected face box covers most of the frame is not a
+# trustworthy single-face crop (e.g. retry paths on non-human artwork). Treat it
+# as an unreliable face in the video layer; this never promotes a verdict.
+MAX_PLAUSIBLE_FACE_AREA_RATIO = 0.75
+# Second-chance deblocking blur for frames where no reliable face was found.
+FALLBACK_BLUR_KERNEL = (3, 3)
+FALLBACK_BLUR_SIGMA = 0.8
+# Lossless PNG fallback payloads must still be accepted by the shared image
+# entry (8 MiB limit); otherwise the fallback is skipped.
+MAX_FALLBACK_PNG_BYTES = 8 * 1024 * 1024
+
 
 def peak_memory_mb() -> float | None:
     """Return the process peak working set in MiB when psutil is available."""
@@ -99,6 +110,30 @@ def _normalize_face_box(value: object) -> list[int] | None:
         return None
 
 
+def _implausible_face_box(
+    box: list[int] | None, width: int, height: int
+) -> bool:
+    """Return True when a box covers a near-full-frame area for a valid verdict."""
+    if box is None or width <= 0 or height <= 0:
+        return False
+    left, top, right, bottom = box
+    clipped_width = max(0, min(width, right) - max(0, left))
+    clipped_height = max(0, min(height, bottom) - max(0, top))
+    return (clipped_width * clipped_height) / float(width * height) >= MAX_PLAUSIBLE_FACE_AREA_RATIO
+
+
+def _near_blank_frame(frame_image: object) -> bool:
+    """True for uniform/black frames where a no-face fallback inference is pointless."""
+    import cv2
+
+    try:
+        gray = cv2.cvtColor(frame_image, cv2.COLOR_BGR2GRAY)
+        mean, std = cv2.meanStdDev(gray)
+        return float(mean[0][0]) < 1.0 or float(std[0][0]) < 1.0
+    except Exception:
+        return True
+
+
 def _analyze_frame(
     sampled: object,
     *,
@@ -129,6 +164,41 @@ def _analyze_frame(
     content = buffer.tobytes()
     predict_started = perf_counter()
     prediction = pipeline.predict(content, include_face_box=include_face_box)  # type: ignore[attr-defined]
+    preprocessing = "original"
+    fallback_attempted = False
+    if isinstance(prediction, Mapping):
+        base_label_value = prediction.get("label")
+        base_label = str(base_label_value) if base_label_value else UNKNOWN
+        base_reason = prediction.get("reason")
+        if base_label == UNKNOWN and str(base_reason or "") == "no_reliable_face" and not _near_blank_frame(frame_image):
+            # A mild deblocking blur recovers faces lost to video codec artifacts
+            # while the lossless payload avoids a second lossy JPEG pass.
+            fallback_attempted = True
+            blurred = cv2.GaussianBlur(frame_image, FALLBACK_BLUR_KERNEL, FALLBACK_BLUR_SIGMA)
+            try:
+                fallback_ok, fallback_buffer = cv2.imencode(
+                    ".png",
+                    blurred,
+                    [int(cv2.IMWRITE_PNG_COMPRESSION), 3],
+                )
+                fallback_content = fallback_buffer.tobytes() if fallback_ok else b""
+            except Exception:
+                fallback_content = b""
+            if fallback_content and len(fallback_content) <= MAX_FALLBACK_PNG_BYTES:
+                fallback_prediction = pipeline.predict(  # type: ignore[attr-defined]
+                    fallback_content, include_face_box=include_face_box
+                )
+                if isinstance(fallback_prediction, Mapping):
+                    fallback_label_value = fallback_prediction.get("label")
+                    fallback_label = str(fallback_label_value) if fallback_label_value else UNKNOWN
+                    fallback_box = _normalize_face_box(fallback_prediction.get("face_box"))
+                    if (
+                        fallback_label in (WEARING, NOT_WEARING)
+                        and not _implausible_face_box(fallback_box, width, height)
+                    ):
+                        prediction = fallback_prediction
+                        content = fallback_content
+                        preprocessing = "gaussian_blur_fallback"
     measured_elapsed_ms = round((perf_counter() - predict_started) * 1000.0, 2)
     if not isinstance(prediction, Mapping):
         raise RuntimeError("推理管线返回结果格式无效。")
@@ -136,6 +206,15 @@ def _analyze_frame(
     label = str(label_value) if label_value else UNKNOWN
     reason_value = prediction.get("reason")
     reason = str(reason_value) if reason_value else ""
+    face_box = _normalize_face_box(prediction.get("face_box"))
+    gate_implausible_box = (
+        label in (WEARING, NOT_WEARING)
+        and _implausible_face_box(face_box, width, height)
+    )
+    if gate_implausible_box:
+        label = UNKNOWN
+        reason = "no_reliable_face"
+        face_box = None
     if label == WEARING:
         status = "wearing"
     elif label == NOT_WEARING:
@@ -145,14 +224,15 @@ def _analyze_frame(
         if not reason:
             reason = "unable_to_determine" if label == UNKNOWN else "unrecognized_label"
     probabilities: dict[str, float] = {}
-    raw_probabilities = prediction.get("probabilities")
-    if isinstance(raw_probabilities, Mapping):
-        for key, value in raw_probabilities.items():
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                continue
-            number = float(value)
-            if math.isfinite(number):
-                probabilities[str(key)] = number
+    if not gate_implausible_box:
+        raw_probabilities = prediction.get("probabilities")
+        if isinstance(raw_probabilities, Mapping):
+            for key, value in raw_probabilities.items():
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    continue
+                number = float(value)
+                if math.isfinite(number):
+                    probabilities[str(key)] = number
     confidence: float | None = None
     if status in ("wearing", "not_wearing"):
         candidate = probabilities.get(label)
@@ -178,7 +258,7 @@ def _analyze_frame(
         "timestamp_s": round(timestamp_ms / 1000.0, 3),
         "width": width,
         "height": height,
-        "face_box": _normalize_face_box(prediction.get("face_box")),
+        "face_box": face_box,
         "label": label,
         "status": status,
         "status_cn": STATUS_CN[status],
@@ -186,6 +266,8 @@ def _analyze_frame(
         "reason_cn": reason_cn(reason),
         "confidence": confidence,
         "probabilities": probabilities,
+        "preprocessing": preprocessing,
+        "quality_fallback_attempted": fallback_attempted,
         "elapsed_ms": measured_elapsed_ms,
         "pipeline_elapsed_ms": pipeline_elapsed_ms,
         "encoded_bytes": len(content),

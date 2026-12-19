@@ -94,6 +94,7 @@ class ScriptedPipeline:
                 "include_face_box": include_face_box,
                 "size": len(content),
                 "is_jpeg": content[:2] == b"\xff\xd8",
+                "is_png": content[:8] == b"\x89PNG\r\n\x1a\n",
                 "decoded_shape": None if decoded is None else tuple(int(v) for v in decoded.shape),
             }
         )
@@ -502,6 +503,112 @@ class VideoEngineTests(unittest.TestCase):
         self.assertEqual(not_segment["start_ms"], 1000)
         self.assertEqual(not_segment["reason"], "hysteresis_confirmed")
         self.assert_timeline(switched, 2600)
+
+    def test_hysteresis_absorbs_short_leading_blip_but_preserves_clear_run(self) -> None:
+        # Clip20-style startup: 2-frame opposite blip (< min_consecutive) before
+        # the first clear run is absorbed inside the bounded confirmation window.
+        blip = self.aggregate(
+            ["wearing", "not_wearing", "not_wearing", "wearing", "wearing", "wearing"]
+        )
+        self.assertEqual(blip["overall"]["status"], "wearing_throughout")
+        self.assertEqual(blip["durations_ms"], {"wearing": 1200, "not_wearing": 0, "unable": 0})
+        self.assertEqual(blip["segments"][0]["reason"], "hysteresis_confirmed")
+        self.assert_timeline(blip, 1200)
+
+        # A clear 3-frame not-wearing run is confirmed first and never overwritten.
+        clear = self.aggregate(
+            ["not_wearing", "not_wearing", "not_wearing", "wearing", "wearing", "wearing"]
+        )
+        self.assertEqual(clear["overall"]["status"], "not_wearing_segment")
+        self.assertEqual(clear["durations_ms"], {"wearing": 600, "not_wearing": 600, "unable": 0})
+        self.assert_timeline(clear, 1200)
+
+        # A clear 3-frame opposite run is confirmed first; only the leading
+        # single-frame opposite noise inside the window is absorbed into it.
+        long_blip = self.aggregate(
+            ["wearing", "not_wearing", "not_wearing", "not_wearing", "wearing", "wearing", "wearing"]
+        )
+        self.assertEqual(long_blip["durations_ms"]["not_wearing"], 800)
+        self.assertEqual(long_blip["durations_ms"]["wearing"], 600)
+        self.assertEqual(long_blip["overall"]["status"], "not_wearing_segment")
+        self.assert_timeline(long_blip, 1400)
+
+    def test_quality_fallback_and_implausible_face_box_gate(self) -> None:
+        # Textured (non-blank) frame so the no-face deblocking fallback is eligible.
+        yy, xx = np.indices((48, 64))
+        textured = np.stack(
+            [
+                ((xx * 7 + yy * 3) % 256).astype(np.uint8),
+                ((xx * 5 + yy * 11) % 256).astype(np.uint8),
+                ((xx * 13 + yy * 2) % 256).astype(np.uint8),
+            ],
+            axis=-1,
+        )
+        metadata = VideoMetadata(duration_ms=5000, fps=5.0, frame_count=25, width=64, height=48)
+        frames = [(index * 200, textured.copy()) for index in range(25)]
+
+        # Base path returns no_reliable_face; the lossless deblocking fallback recovers wearing.
+        verdicts = []
+        for _ in range(25):
+            verdicts.append(make_verdict(UNKNOWN, "no_reliable_face", include_probabilities=False))
+            verdicts.append(make_verdict(WEARING, "yolo_classified", confidence=0.95, face_box=(4, 4, 20, 20)))
+        pipeline = ScriptedPipeline(verdicts)
+        result = analyze_video(source=MemoryFrameSource(metadata, frames), pipeline=pipeline, sample_fps=5.0)
+        self.assertEqual(len(pipeline.calls), 50)
+        self.assertTrue(all(call["is_jpeg"] for call in pipeline.calls[0::2]))
+        self.assertTrue(all(call["is_png"] for call in pipeline.calls[1::2]))
+        self.assertTrue(all(call["decoded_shape"] == (48, 64, 3) for call in pipeline.calls))
+        self.assertTrue(all(frame["status"] == "wearing" for frame in result["frames"]))
+        self.assertTrue(all(frame["preprocessing"] == "gaussian_blur_fallback" for frame in result["frames"]))
+        self.assertTrue(all(frame["quality_fallback_attempted"] for frame in result["frames"]))
+        self.assertEqual(result["overall"]["status"], "wearing_throughout")
+        self.assert_timeline(result, 5000)
+
+        # Blank frames skip the fallback entirely.
+        blank_frames = [(index * 200, np.zeros((48, 64, 3), np.uint8)) for index in range(25)]
+        blank_pipeline = ScriptedPipeline(make_verdict(UNKNOWN, "no_reliable_face", include_probabilities=False))
+        blank_result = analyze_video(
+            source=MemoryFrameSource(metadata, blank_frames), pipeline=blank_pipeline, sample_fps=5.0
+        )
+        self.assertEqual(len(blank_pipeline.calls), 25)
+        self.assertTrue(all(not frame["quality_fallback_attempted"] for frame in blank_result["frames"]))
+        self.assertEqual(blank_result["overall"]["status"], "unable_to_determine")
+        self.assert_timeline(blank_result, 5000)
+
+        # A near-full-frame face box on a valid verdict must never become not_wearing.
+        full_box_pipeline = ScriptedPipeline(
+            make_verdict(NOT_WEARING, "yolo_classified", confidence=0.99, face_box=(0, 0, 64, 48))
+        )
+        gated = analyze_video(
+            source=MemoryFrameSource(metadata, frames), pipeline=full_box_pipeline, sample_fps=5.0
+        )
+        self.assertEqual(len(full_box_pipeline.calls), 25)
+        self.assertTrue(all(frame["status"] == "unable" for frame in gated["frames"]))
+        self.assertTrue(all(frame["reason"] == "no_reliable_face" for frame in gated["frames"]))
+        self.assertTrue(all(frame["label"] == UNKNOWN for frame in gated["frames"]))
+        self.assertTrue(all(frame["face_box"] is None for frame in gated["frames"]))
+        self.assertTrue(all(frame["confidence"] is None for frame in gated["frames"]))
+        self.assertEqual(gated["durations_ms"], {"wearing": 0, "not_wearing": 0, "unable": 5000})
+        self.assertEqual(gated["overall"]["status"], "unable_to_determine")
+        self.assert_timeline(gated, 5000)
+
+        # If the fallback still yields a near-full-frame verdict, keep the base unable result.
+        rejected_verdicts = []
+        for _ in range(25):
+            rejected_verdicts.append(make_verdict(UNKNOWN, "no_reliable_face", include_probabilities=False))
+            rejected_verdicts.append(
+                make_verdict(NOT_WEARING, "yolo_classified", confidence=0.99, face_box=(0, 0, 64, 48))
+            )
+        rejected_fallback = ScriptedPipeline(rejected_verdicts)
+        result = analyze_video(
+            source=MemoryFrameSource(metadata, frames),
+            pipeline=rejected_fallback,
+            sample_fps=5.0,
+        )
+        self.assertEqual(len(rejected_fallback.calls), 50)
+        self.assertEqual(result["overall"]["status"], "unable_to_determine")
+        self.assertEqual(result["durations_ms"]["not_wearing"], 0)
+        self.assert_timeline(result, 5000)
 
     def test_validation_errors_use_clear_chinese_messages(self) -> None:
         with self.assertRaisesRegex(VideoValidationError, "未找到视频文件"):

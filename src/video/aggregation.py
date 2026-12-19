@@ -248,6 +248,7 @@ def _resolve_hysteresis(
             candidate.pop(0)
         if len(candidate) >= config.min_consecutive and timestamp - candidate[0][1] <= config.window_ms:
             start_index = candidate[0][0]
+            previously_unable = state == "unable"
             for position in range(start_index, index + 1):
                 if statuses[position] in VALID_STATUSES:
                     resolved[position] = status
@@ -255,6 +256,48 @@ def _resolve_hysteresis(
                 else:
                     resolved[position] = status
                     reasons[position] = "hysteresis_bridged_occlusion"
+            if previously_unable:
+                # Before the first confirmation there is no prior state to hold,
+                # so a short opposite blip (< min_consecutive frames) inside the
+                # confirmation window would otherwise leave a spurious unable
+                # prefix. Absorb only awaiting/unresolved frames inside the same
+                # bounded window; confirmed runs and long unable gaps stay intact.
+                cutoff = timestamp - config.window_ms
+                convertible: list[int] = []
+                opposite_run = 0
+                blocked = False
+                position = start_index - 1
+                while position >= 0 and times[position] >= cutoff:
+                    if resolved[position] is None:
+                        convertible.append(position)
+                        position -= 1
+                        continue
+                    if (
+                        resolved[position] == "unable"
+                        and reasons[position] == "awaiting_confirmation"
+                    ):
+                        if statuses[position] in VALID_STATUSES:
+                            if statuses[position] == status:
+                                opposite_run = 0
+                            else:
+                                opposite_run += 1
+                                if opposite_run >= config.min_consecutive:
+                                    blocked = True
+                                    break
+                        else:
+                            opposite_run = 0
+                        convertible.append(position)
+                        position -= 1
+                        continue
+                    break
+                if not blocked:
+                    for position in convertible:
+                        resolved[position] = status
+                        reasons[position] = (
+                            "hysteresis_confirmed"
+                            if statuses[position] in VALID_STATUSES
+                            else "hysteresis_bridged_occlusion"
+                        )
             state = status
             candidate_label = None
             candidate = []
