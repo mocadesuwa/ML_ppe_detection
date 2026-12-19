@@ -16,7 +16,7 @@
 - `weights/` 仅保留三条标准权重、`manifest.json`、`README.md`（可留 `.gitkeep`）。上一默认/正式生产 course300 分类权重（`goggles-yolo11n-cls-course300.pt`，SHA-256 `23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3`，3,189,378 字节）、2026-12-09 回滚分类权重（`goggles-yolo11n-cls-reverse-v1.pt`，`2488feb3…645`，3,199,713 字节）、face/reverse 旧名别名副本与无引用基础权重已离线归档到 `.archive/weights/offline/`（`CHECKSUMS.json`）。默认入口不自动加载回滚或候选权重；旧 classifier 别名不再映射到新 E06，避免静默替换/回退；历史候选与 S2 证据仅保留在 `results/`。
 - 旧 face/reverse 别名（`weights/yolov8n-face.onnx`、`weights/goggles-reverse-type.pt`）仍由 `create_inference_pipeline()` / `classify_weight_path()` 解析到标准名并校验 SHA；旧 `weights/goggles-yolo11n-cls-course300.pt` 不再作为别名映射，复现历史 E00 等配置需显式从 `.archive/weights/offline/` 恢复该文件或传显式路径。冻结 `configs/experiments/**` 保持原样。
 - 默认入口固定校验 E06 SHA，缺失/漂移 fail-closed，不静默回退 course300。校验命令 `.venv\Scripts\python.exe -B -X utf8 -m scripts.verify_r5_assets --root .`；回滚/恢复步骤见 `weights/README.md` 与 `docs/releases/demo-2026-12-19-course1000-e06-seed123.md`，需停止服务/worker、显式操作并核对 SHA；正式生产记录不改写。
-- 推理加载线程默认 OpenCV `8`（环境变量 `GOGGLES_CV_THREADS` 覆盖）、PyTorch `2`（`GOGGLES_TORCH_THREADS` 覆盖），覆盖值为整数并按 `1..64` clamp；阈值、有效性门控、反向排除和输出字段保持现役不变。完整权重/归档说明见 [weights/README.md](../weights/README.md)。
+- 推理加载线程默认 OpenCV `8`（环境变量 `GOGGLES_CV_THREADS` 覆盖）、PyTorch `2`（`GOGGLES_TORCH_THREADS` 覆盖），覆盖值为整数并按 `1..64` clamp；当前图片推理阈值与门控说明见 [weights/README.md](../weights/README.md) 及 [Round 13 交付报告](../docs/reports/round13-image-inference-delivery.md)（wearing 0.60 / not_wearing 0.50、反向强佩戴保护 0.75、眼遮挡门控仅明确佩戴放行），输出字段与默认 CPU 不变。完整权重/归档说明见 [weights/README.md](../weights/README.md)。
 
 预检、训练和验证均需固定实验名：第二阶段用 `--name <实验名>` 或 `train.name`，第一阶段用 `--stage face --name <实验名>` 或 `face_train.name`/`face_val.name`；留空或写 `auto` 会在预检时报错（自动编号已禁用）。
 
