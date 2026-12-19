@@ -2,8 +2,11 @@
 import io
 import json
 import struct
+import tempfile
+import threading
 import unittest
-from unittest.mock import Mock
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 from src.backend.application import DemoApplication
 from src.backend.inference_worker import (
@@ -144,6 +147,44 @@ class WorkerProtocolTests(unittest.TestCase):
                 self.assertEqual(code, 2)
                 self.assertEqual(len(frames), 1)
                 self.assertTrue(logs)
+
+    def test_read_request_rejects_removed_video_operations(self) -> None:
+        for operation in ("video", "video_probe", "video_cancel"):
+            with self.subTest(operation=operation), self.assertRaisesRegex(
+                ProtocolError, "unsupported operation"
+            ):
+                read_request(io.BytesIO(control_request({"op": operation, "id": "removed-1"})))
+
+    def test_removed_video_operations_fail_closed_without_results_temp_files_or_threads(self) -> None:
+        application = FakeApplication()
+        thread_count = threading.active_count()
+        with tempfile.TemporaryDirectory(prefix="worker-removed-op-") as temp_dir:
+            temp_path = Path(temp_dir)
+            before_entries = sorted(temp_path.iterdir())
+            for operation in ("video", "video_probe", "video_cancel"):
+                with self.subTest(operation=operation):
+                    output = io.BytesIO()
+                    logs: list[str] = []
+                    with (
+                        patch("tempfile.mkstemp", side_effect=AssertionError("unexpected temp file")),
+                        patch("tempfile.NamedTemporaryFile", side_effect=AssertionError("unexpected temp file")),
+                        patch("tempfile.TemporaryFile", side_effect=AssertionError("unexpected temp file")),
+                        patch("tempfile.mkdtemp", side_effect=AssertionError("unexpected temp directory")),
+                        patch("threading.Thread", side_effect=AssertionError("unexpected worker thread")),
+                    ):
+                        code = serve(
+                            io.BytesIO(control_request({"op": operation, "id": "removed-1"})),
+                            output,
+                            application,
+                            logs.append,
+                        )
+                    self.assertEqual(code, 2)
+                    frames = output_frames(output.getvalue())
+                    self.assertEqual([item["type"] for item in frames], ["ready"])
+                    self.assertEqual(logs, ["worker: unsupported operation"])
+                    self.assertEqual(application.calls, [])
+            self.assertEqual(sorted(temp_path.iterdir()), before_entries)
+            self.assertEqual(threading.active_count(), thread_count)
 
     def test_invalid_ids_and_declared_lengths_fail_closed(self):
         cases = (

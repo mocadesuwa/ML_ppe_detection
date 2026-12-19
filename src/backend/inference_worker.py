@@ -8,41 +8,22 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import struct
 import sys
-import threading
 import traceback
 from dataclasses import dataclass
 from time import strftime
 from typing import BinaryIO, Callable
 
 from src.backend.application import DemoApplication
-from src.backend.video_service import (
-    DEFAULT_VIDEO_METHOD,
-    DEFAULT_VIDEO_SAMPLE_FPS,
-    SerializedPipeline,
-    VideoApplication,
-    video_validation_status,
-)
 from src.inference import goggles_yolo
 from src.inference.image_io import MAX_UPLOAD_BYTES
 from src.inference.yolo_labels import NOT_WEARING, UNKNOWN, WEARING
-from src.video import VideoCancelledError, VideoValidationError
-from src.video.config import validate_method, validate_sample_fps
 
 MAX_HEADER_BYTES = 64 * 1024
 MAX_METADATA_BYTES = 64 * 1024
 MAX_REQUEST_ID_LENGTH = 128
-MAX_VIDEO_PATH_LENGTH = 4096
-MAX_METHOD_LENGTH = 64
 VERDICTS = {WEARING: "已佩戴护目镜", NOT_WEARING: "未佩戴护目镜", UNKNOWN: "无法判断"}
-VIDEO_VERDICTS = {
-    "wearing_throughout": "全程佩戴",
-    "not_wearing_segment": "存在未佩戴时段",
-    "not_wearing_throughout": "全程未佩戴",
-    "unable_to_determine": "无法判断",
-}
 
 
 class ProtocolError(Exception):
@@ -62,26 +43,7 @@ class MetadataRequest:
     request_id: str
 
 
-@dataclass(frozen=True)
-class VideoProbeRequest:
-    request_id: str
-    video_path: str
-
-
-@dataclass(frozen=True)
-class VideoRequest:
-    request_id: str
-    video_path: str
-    sample_fps: float
-    method: str
-
-
-@dataclass(frozen=True)
-class VideoCancelRequest:
-    request_id: str
-
-
-WorkerRequest = Request | MetadataRequest | VideoProbeRequest | VideoRequest | VideoCancelRequest
+WorkerRequest = Request | MetadataRequest
 
 
 def _read_exact(stream: BinaryIO, length: int) -> bytes:
@@ -147,14 +109,6 @@ def _read_predict_request(stream: BinaryIO, header: dict) -> Request:
     return Request(request_id, model_id, metadata, content)
 
 
-def _read_video_path(header: dict) -> str:
-    path = header.get("video_path")
-    if (not isinstance(path, str) or not 0 < len(path) <= MAX_VIDEO_PATH_LENGTH
-            or "\x00" in path or not os.path.isabs(path)):
-        raise ProtocolError("invalid video path")
-    return path
-
-
 def read_request(stream: BinaryIO) -> WorkerRequest | None:
     header = _read_frame(stream)
     if header is None:
@@ -167,28 +121,6 @@ def read_request(stream: BinaryIO) -> WorkerRequest | None:
         if not _valid_request_id(request_id):
             raise ProtocolError("invalid request id")
         return MetadataRequest(request_id)
-    if operation == "video_probe":
-        request_id = header.get("id")
-        if not _valid_request_id(request_id):
-            raise ProtocolError("invalid request id")
-        return VideoProbeRequest(request_id, _read_video_path(header))
-    if operation == "video":
-        request_id = header.get("id")
-        if not _valid_request_id(request_id):
-            raise ProtocolError("invalid request id")
-        video_path = _read_video_path(header)
-        sample_fps = header.get("sample_fps", DEFAULT_VIDEO_SAMPLE_FPS)
-        method = header.get("method", DEFAULT_VIDEO_METHOD)
-        if (isinstance(sample_fps, bool) or not isinstance(sample_fps, (int, float))):
-            raise ProtocolError("invalid sample_fps")
-        if not isinstance(method, str) or not 0 < len(method) <= MAX_METHOD_LENGTH:
-            raise ProtocolError("invalid method")
-        return VideoRequest(request_id, video_path, float(sample_fps), method)
-    if operation == "video_cancel":
-        request_id = header.get("id")
-        if not _valid_request_id(request_id):
-            raise ProtocolError("invalid request id")
-        return VideoCancelRequest(request_id)
     raise ProtocolError("unsupported operation")
 
 
@@ -199,22 +131,17 @@ def serve(
     log: Callable[[str], None],
     *,
     log_predictions: bool = False,
-    video_application: VideoApplication | None = None,
 ) -> int:
     """Run the frame loop; return a process exit code.
 
-    Image ``predict`` requests keep the original header/body framing and
-    response messages. ``metadata`` requests are answered synchronously with a
-    ``metadata_result`` frame. Video requests are executed on one background
-    thread so the main loop can keep reading ``video_cancel`` while a task is
-    running; at most one video task is active in this worker process.
+    Image ``predict`` and ``metadata`` requests are handled synchronously in
+    the main loop, keeping the original header/body framing and response
+    messages. Unsupported operations fail closed through the protocol error
+    path without starting workers or creating files.
     """
-    write_lock = threading.Lock()
-
     def send(value: dict, *, failure_message: str = "cannot send message") -> bool:
         try:
-            with write_lock:
-                _write_frame(sink, value)
+            _write_frame(sink, value)
             return True
         except (OSError, ValueError) as error:
             log(f"worker: {failure_message}: {error}")
@@ -225,9 +152,6 @@ def serve(
         failure_message="cannot send handshake",
     ):
         return 2
-
-    state_lock = threading.Lock()
-    active_video: dict = {"id": None, "cancel": None, "thread": None}
 
     def handle_metadata(request: MetadataRequest) -> None:
         try:
@@ -247,142 +171,6 @@ def serve(
             }
         send(response, failure_message="cannot send metadata result")
 
-    def handle_probe(request: VideoProbeRequest) -> None:
-        if video_application is None:
-            send({
-                "type": "error", "id": request.request_id, "status": 501,
-                "error": "视频分析未启用。", "code": "video_unavailable",
-            })
-            return
-        try:
-            metadata = video_application.probe_video(request.video_path)
-            response = {
-                "type": "video_probe_result", "id": request.request_id,
-                "status": 200, "metadata": metadata,
-            }
-        except VideoValidationError as error:
-            response = {
-                "type": "error", "id": request.request_id,
-                "status": video_validation_status(error),
-                "error": str(error), "code": error.code,
-            }
-        except ValueError as error:
-            response = {
-                "type": "error", "id": request.request_id, "status": 422,
-                "error": str(error), "code": "invalid_request",
-            }
-        except Exception as error:
-            log(f"worker: video probe failed: {error}\n{traceback.format_exc()}")
-            response = {
-                "type": "error", "id": request.request_id, "status": 500,
-                "error": "视频信息读取失败，请检查服务窗口中的提示。",
-                "code": "probe_failed",
-            }
-        send(response, failure_message="cannot send probe result")
-
-    def run_video(request: VideoRequest, cancel_event: threading.Event) -> None:
-        task_id = request.request_id
-
-        def on_progress(event: dict) -> None:
-            send({"type": "video_progress", "id": task_id, "event": event})
-
-        try:
-            result = video_application.analyze_video(  # type: ignore[union-attr]
-                request.video_path,
-                sample_fps=request.sample_fps,
-                method=request.method,
-                cancel=cancel_event,
-                progress=on_progress,
-            )
-            response = {"type": "video_result", "id": task_id, "status": 200, "body": result}
-        except VideoCancelledError:
-            response = {"type": "video_cancelled", "id": task_id}
-        except VideoValidationError as error:
-            response = {
-                "type": "error", "id": task_id,
-                "status": video_validation_status(error),
-                "error": str(error), "code": error.code,
-            }
-        except ValueError as error:
-            response = {
-                "type": "error", "id": task_id, "status": 422,
-                "error": str(error), "code": "invalid_request",
-            }
-        except Exception as error:
-            if isinstance(error, (OSError, RuntimeError, KeyError)):
-                log(f"worker: video analysis failed: {error}")
-            else:
-                log(
-                    f"worker: unexpected video analysis failure: {error}\n"
-                    f"{traceback.format_exc()}"
-                )
-            response = {
-                "type": "error", "id": task_id, "status": 500,
-                "error": "视频分析失败，请检查服务窗口中的提示。",
-                "code": "analysis_failed",
-            }
-        with state_lock:
-            if active_video["id"] == task_id:
-                active_video["id"] = None
-                active_video["cancel"] = None
-                active_video["thread"] = None
-        if log_predictions and response["type"] == "video_result":
-            overall = response["body"].get("overall", {})
-            verdict = VIDEO_VERDICTS.get(overall.get("status", ""), "未知结果")
-            elapsed = response["body"].get("resources", {}).get("processing_elapsed_ms")
-            log(f"视频分析完成 | {verdict} | 处理 {elapsed} ms")
-        send(response, failure_message="cannot send video result")
-
-    def handle_video(request: VideoRequest) -> None:
-        if video_application is None:
-            send({
-                "type": "error", "id": request.request_id, "status": 501,
-                "error": "视频分析未启用。", "code": "video_unavailable",
-            })
-            return
-        try:
-            validate_sample_fps(request.sample_fps)
-            validate_method(request.method)
-        except ValueError as error:
-            send({
-                "type": "error", "id": request.request_id, "status": 422,
-                "error": str(error), "code": "invalid_request",
-            })
-            return
-        cancel_event = threading.Event()
-        with state_lock:
-            if active_video["id"] is not None:
-                busy = True
-            else:
-                busy = False
-                active_video["id"] = request.request_id
-                active_video["cancel"] = cancel_event
-                thread = threading.Thread(
-                    target=run_video,
-                    args=(request, cancel_event),
-                    name="video-analysis",
-                    daemon=True,
-                )
-                active_video["thread"] = thread
-        if busy:
-            send({
-                "type": "error", "id": request.request_id, "status": 503,
-                "error": "已有视频任务正在处理中，请稍后再试。", "code": "busy",
-            })
-            return
-        thread.start()
-
-    def handle_cancel(request: VideoCancelRequest) -> None:
-        with state_lock:
-            cancel = active_video["cancel"] if active_video["id"] == request.request_id else None
-            if cancel is not None:
-                cancel.set()
-        if cancel is None:
-            send({
-                "type": "error", "id": request.request_id, "status": 404,
-                "error": "未找到正在运行的视频任务。", "code": "task_not_found",
-            })
-
     while True:
         try:
             request = read_request(source)
@@ -390,22 +178,9 @@ def serve(
             log(f"worker: {error}")
             return 2
         if request is None:
-            with state_lock:
-                thread = active_video["thread"]
-            if thread is not None:
-                thread.join()
             return 0
         if isinstance(request, MetadataRequest):
             handle_metadata(request)
-            continue
-        if isinstance(request, VideoProbeRequest):
-            handle_probe(request)
-            continue
-        if isinstance(request, VideoRequest):
-            handle_video(request)
-            continue
-        if isinstance(request, VideoCancelRequest):
-            handle_cancel(request)
             continue
         if log_predictions:
             size = len(request.content)
@@ -462,9 +237,7 @@ def main() -> int:
             log_message("权重文件检查完成，模型将在识别时按需加载。")
         else:
             yolo = goggles_yolo.create_inference_pipeline(args.device)
-        pipeline = SerializedPipeline(yolo)
-        application = DemoApplication(pipeline)
-        video_application = VideoApplication(pipeline)
+        application = DemoApplication(yolo)
     except (ValueError, OSError, KeyError) as error:
         if args.local_config:
             log_message(f"推理初始化失败：{error}")
@@ -474,7 +247,6 @@ def main() -> int:
     return serve(
         sys.stdin.buffer, sys.stdout.buffer, application, log_message,
         log_predictions=args.local_config,
-        video_application=video_application,
     )
 
 
