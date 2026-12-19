@@ -87,5 +87,3 @@ python -m scripts.predict photo.jpg --device cpu
 本机统一原图库位于 `dataset/raw/unified_originals/`，通过 `manifest.json` 和 `index.csv` 核对来源、原图和已有标注；`dataset/raw/originals/` 是按 `<sha256><ext>` 平铺的 901 张冻结清单原图稳定池（700 张 course1000 独有原图 + 201 张 challenge 原图），旧路径由本机 `dataset/path_map.v1.json` 与 `src/common.py` 的只读 resolver 映射。冻结的 v5 及历史保留集位于 `dataset/processed/`（`head_detection_v5` 150 图为独立副本，并非硬链接到 raw；`dataset/goggles/` 下保留 3 个 NTFS Junction 兼容入口），YOLO 数据格式、样本划分和指纹继续有效。请按只读数据使用这些路径；仓库仅发布代码和汇总报告。[实验版本与结果](../docs/reports/goggles_two_stage_benchmarks.md)
 
 正式训练辅助代码在 `scripts/goggles_training.py`。不含发布版反向排除的历史实验应在独立工作树使用历史提交 `4a8e5c2` 的代码复现，不要改用发布入口重算旧结果。
-
-旧头像裁剪工具、运行命令和示例清单可在归档前的 Git 快照中查阅。[历史头像裁剪说明](https://github.com/mocadesuwa/ML_ppe_detection/blob/eab5ffec7698e0787bd73c6659fd2d439771e8b3/docs/head_crops.md)

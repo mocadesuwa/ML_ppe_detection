@@ -1,3 +1,0 @@
-# Optional: historical perceptual-hash coverage and screening tools.
--r requirements.txt
-scipy>=1.16

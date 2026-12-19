@@ -76,7 +76,7 @@ cd .. && .venv/Scripts/python.exe -m unittest tests.test_inference_worker -v
 
 Node 测试覆盖六个静态路径与响应头、Host/Origin、上传限制与错误、模型选择、排队顺序、结果归属、满队拒绝和取消、上传和推理期间的连接中断、服务关闭、worker 请求关联和错误。Python 测试覆盖帧边界、损坏帧、截断正文、错误状态与连续请求。
 
-旧 Python HTTP 服务的迁移对照结果见[阶段 2 验收记录](../docs/language_architecture_plan.md)，常驻服务的实机验证与回退步骤见[部署说明](../deploy/README.md)。
+常驻服务的实机验证与回退步骤见[部署说明](../deploy/README.md)。
 
 ## 未包含
 

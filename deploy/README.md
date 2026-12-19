@@ -104,7 +104,7 @@ server {
 - `client_max_body_size` 与服务 8 MiB 上限一致，过大不会放宽接口限制。
 - 保持 `proxy_request_buffering on`（默认）。上游识别接口要求已知的 `Content-Length`；如果收到带 `Transfer-Encoding` 的请求，会返回 400。
 - 对外入口应加认证或来源限制，不要把识别接口直接公开。上传图片只在服务内存中处理，不落盘。
-- 以上 nginx 配置是部署写法，本轮未在真实 nginx 或云主机运行；本机用等价转发验证了同一套 Host/Origin 约定，结果见 [语言分层方案](../docs/language_architecture_plan.md#阶段-3-验收记录)。
+- 以上 nginx 配置是部署写法，本轮未在真实 nginx 或云主机运行；本机用等价转发验证了同一套 Host/Origin 约定。
 
 ### 外部页面提示
 

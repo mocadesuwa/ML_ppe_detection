@@ -26,7 +26,7 @@
 
 [下载项目 ZIP](https://github.com/mocadesuwa/ML_ppe_detection/archive/refs/heads/main.zip) 并解压，或克隆仓库。打开能同时看到 `README.md`、`scripts/`、`src/` 和 `configs/` 的文件夹。在资源管理器地址栏输入 `powershell` 并回车，后面的命令都在这里执行。
 
-**源码不包含模型权重和训练数据。** 只做识别时，将下列三个文件放入项目根目录的 `weights/`。旧版 `v2_control` 无法用于当前推理流程。
+**源码不包含模型权重和训练数据。** 只做识别时，将下列三个文件放入项目根目录的 `weights/`。旧版 MobileNet 分类权重无法用于当前推理流程。
 
 | 文件名 | 用途 | SHA-256 |
 | --- | --- | --- |
@@ -247,7 +247,7 @@ PowerShell 先找到当前环境的 `python`。`-m` 告诉 Python 按模块名�
 | [server/](server/README.md) 与 [src/backend/](src/backend/) | Node HTTP 服务与常驻 Python 推理进程 |
 | `dataset/`、`weights/`、`results/` | 本机数据、权重和实验产物，不随源码分发 |
 
-[部署与接口](deploy/README.md) · [生产发布记录](docs/releases/production-2026-12-16.md) · [双阶段实验报告](docs/reports/goggles_two_stage_benchmarks.md) · [历史实验](docs/history/README.md) · [版本记录](CHANGELOG.md)
+[部署与接口](deploy/README.md) · [生产发布记录](docs/releases/production-2026-12-16.md) · [双阶段实验报告](docs/reports/goggles_two_stage_benchmarks.md) · [版本记录](CHANGELOG.md)
 
 ## 许可证与数据使用
 
