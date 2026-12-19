@@ -1,0 +1,46 @@
+name: course1000_r5_e07_augment_v1_s42
+stage: E07
+experiment_id: E07
+description: >-
+  Round5 E07: E01 production-crop recipe plus deterministic train-only r5_photosem_v1
+  augmentation (1 copy/train image; photometric/grayscale/color-cast/mild geometry/blur/JPEG).
+  Val crops remain byte-identical to E01 baseline. Seed 42 is the preregistered screening run;
+  seeds 123/777 are trained only if all four development gates pass.
+data: dataset/processed/course1000_v1_20261219_yolo
+holdout: dataset/processed/course1000_v1_20261219_yolo/holdout
+source_frozen: dataset/processed/course1000_v1_20261219
+face_weights: weights/yolov8n-face.onnx
+initial_weights: results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt
+smoke_epochs: 2
+epochs: 50
+batch: 8
+seed: 42
+device: "0"
+dataloader_workers: 4
+cache: false
+crop_geometry: production
+augment:
+  mode: r5_photosem_v1
+  copies_per_train_image: 1
+  seed_from_training_seed: true
+  seed: 42
+  horizontal_flip_prob: 0.5
+  rotation_degrees: [-8.0, 8.0]
+  scale: [0.90, 1.10]
+  contrast_alpha: [0.80, 1.20]
+  brightness_delta: [-30.0, 30.0]
+  grayscale_prob: 0.15
+  color_cast_prob: 0.15
+  color_cast_channel_gain: [0.90, 1.10]
+  blur_prob: 0.10
+  blur_sigma: [0.20, 0.60]
+  jpeg_prob: 0.30
+  jpeg_quality: [70, 95]
+  semantic_guard: >-
+    Train split only. Mild photometric/grayscale/color-cast/geometry/blur/compression changes.
+    No erasing, occlusion, heavy cropping, or label-changing transforms. Val crops must remain
+    byte-identical (SHA-verified) to E01 val crops.
+hard_negative:
+  mode: none
+selection_rule: "val end-to-end correct desc, not_wearing false positives asc, wearing F1 desc, coverage decided desc, mean latency ms asc, experiment name asc"
+test_usage: "Round5 E07 uses course1000 train/val only; course1000_v1 test and all historical accessed test/holdout sets are never evaluated or reused. Any future new independent sealed test requires a final non-draft preregistration and one-shot claim_test_evaluation ledger guard."

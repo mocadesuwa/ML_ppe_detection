@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import csv
+import hashlib
 import json
 import math
 import os
@@ -26,6 +27,8 @@ from typing import TYPE_CHECKING, Any, Iterator, cast
 import cv2
 import numpy as np
 
+from scripts import r5_augment
+from scripts import r5_preregistration as r5_prereg
 from scripts.local_config import device_name
 from src.common import (
     dataset_config,
@@ -55,6 +58,7 @@ if TYPE_CHECKING:
     from src.inference.goggles_types import FaceBox, Frame
 
 CLASSES = ("wearing", "not_wearing")
+R5_AUGMENT_MODE = "r5_photosem_v1"
 BEIJING = timezone(timedelta(hours=8))
 SOURCE_FROZEN = "dataset/processed/course1000_v1_20261219"
 DATA = "dataset/processed/course1000_v1_20261219_yolo"
@@ -119,8 +123,15 @@ def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _parse_r5_name(name: str) -> dict[str, Any] | None:
+    try:
+        return r5_prereg.parse_experiment_name(name)
+    except r5_prereg.PreregistrationError:
+        return None
+
+
 def validate_experiment_name(name: object) -> str:
-    """Require an explicit course1000 experiment name; reject auto/debug names."""
+    """Require an explicit course1000 experiment name; reject auto/debug/E08 names."""
     if not isinstance(name, str) or not name or name != name.strip():
         raise ValueError("Experiment name must be a non-empty string without surrounding whitespace")
     validate_run_name(name)
@@ -128,14 +139,17 @@ def validate_experiment_name(name: object) -> str:
     if lowered in {"auto", "debug"} or "debug" in lowered:
         raise ValueError(
             "Automatic debug numbering and debug experiment names are disabled; "
-            "use an explicit course1000_e0x_<purpose> name"
+            "use an explicit course1000_e0x_<purpose> or course1000_r5_e07..e12_*_s<seed> name"
         )
-    if not re.fullmatch(r"course1000_e0[1-6]_[A-Za-z0-9][A-Za-z0-9_-]*", name):
+    if re.fullmatch(r"course1000_e0[1-6]_[A-Za-z0-9][A-Za-z0-9_-]*", name):
+        return name
+    try:
+        return r5_prereg.validate_experiment_name(name)
+    except ValueError as error:
         raise ValueError(
-            "Experiment name must match course1000_e01..e06_<explicit-purpose> "
-            "(for example course1000_e01_baseline)"
-        )
-    return name
+            "Experiment name must match course1000_e01..e06_<explicit-purpose> or an explicit "
+            f"Round5 course1000_r5_e07..e12_*_s<seed> name (E08 is not selected): {error}"
+        ) from error
 
 
 def _merge_defaults(value: object, defaults: dict[str, Any], label: str) -> dict[str, Any]:
@@ -169,6 +183,15 @@ def validate_experiment_config(
         value = plan.get(key)
         if type(value) is not int or value < minimum:
             raise ValueError(f"Invalid {key}: {value}")
+    r5_parsed = _parse_r5_name(name)
+    if r5_parsed is not None:
+        r5_prereg.validate_seed_suffix(name, plan["seed"])
+        for field in ("stage", "experiment_id"):
+            value = plan.get(field)
+            if value is not None and value != r5_parsed["stage"]:
+                raise ValueError(
+                    f"Config {field} {value!r} does not match experiment name stage {r5_parsed['stage']!r}"
+                )
     workers = plan.get("dataloader_workers", 0)
     if type(workers) is not int or workers < 0 or workers > 16:
         raise ValueError(f"Invalid dataloader_workers: {workers}")
@@ -210,23 +233,32 @@ def validate_experiment_config(
     plan["crop_params"] = _merge_defaults(
         plan.get("crop_params"), TIGHT_DEFAULTS if geometry == "tight_eye_v1" else {}, "crop_params"
     )
-    augment = _merge_defaults(plan.get("augment"), AUGMENT_DEFAULTS, "augment")
-    if augment["mode"] not in {"none", "offline_mild_v1"}:
-        raise ValueError(f"Unknown augment mode: {augment['mode']}")
-    if augment["mode"] != "none":
+    raw_augment = plan.get("augment")
+    raw_mode = raw_augment.get("mode") if isinstance(raw_augment, dict) else None
+    if raw_mode == R5_AUGMENT_MODE:
+        if r5_parsed is None:
+            raise ValueError("augment.mode=r5_photosem_v1 requires an explicit Round5 experiment name")
         if geometry != "production":
-            raise ValueError("Augmentation ablation keeps production crop geometry only")
-        copies = augment.get("copies_per_train_image")
-        if type(copies) is not int or copies < 1:
-            raise ValueError("augment.copies_per_train_image must be a positive integer")
-        for key in ("rotation_degrees", "scale", "contrast_alpha", "brightness_delta", "blur_sigma", "jpeg_quality"):
-            pair = augment[key]
-            if not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(v, (int, float)) for v in pair):
-                raise ValueError(f"augment.{key} must be a two-number list")
-            if float(pair[0]) > float(pair[1]):
-                raise ValueError(f"augment.{key} lower bound exceeds upper bound")
-        if float(augment["scale"][0]) <= 0 or float(augment["contrast_alpha"][0]) <= 0:
-            raise ValueError("augment scale/contrast bounds must be positive")
+            raise ValueError("r5_photosem_v1 keeps production crop geometry only")
+        augment = r5_augment.validate_params(raw_augment)
+    else:
+        augment = _merge_defaults(raw_augment, AUGMENT_DEFAULTS, "augment")
+        if augment["mode"] not in {"none", "offline_mild_v1"}:
+            raise ValueError(f"Unknown augment mode: {augment['mode']}")
+        if augment["mode"] != "none":
+            if geometry != "production":
+                raise ValueError("Augmentation ablation keeps production crop geometry only")
+            copies = augment.get("copies_per_train_image")
+            if type(copies) is not int or copies < 1:
+                raise ValueError("augment.copies_per_train_image must be a positive integer")
+            for key in ("rotation_degrees", "scale", "contrast_alpha", "brightness_delta", "blur_sigma", "jpeg_quality"):
+                pair = augment[key]
+                if not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(v, (int, float)) for v in pair):
+                    raise ValueError(f"augment.{key} must be a two-number list")
+                if float(pair[0]) > float(pair[1]):
+                    raise ValueError(f"augment.{key} lower bound exceeds upper bound")
+            if float(augment["scale"][0]) <= 0 or float(augment["contrast_alpha"][0]) <= 0:
+                raise ValueError("augment scale/contrast bounds must be positive")
     plan["augment"] = augment
     hard_negative = _merge_defaults(plan.get("hard_negative"), HARD_NEGATIVE_DEFAULTS, "hard_negative")
     if hard_negative["mode"] not in {"none", "e01_train_misclassification_oversample_v1"}:
@@ -352,6 +384,129 @@ def environment_info() -> dict[str, Any]:
     return info
 
 
+def module_sha256_map() -> dict[str, str]:
+    """Pin the runner, trainer and Round5 module sources used for an experiment."""
+    code_root = Path(__file__).resolve().parents[1]
+    locations = {
+        "course1000_experiments_module": code_root / "scripts" / "course1000_experiments.py",
+        "goggles_training_module": code_root / "scripts" / "goggles_training.py",
+        "r5_augment_module": code_root / "scripts" / "r5_augment.py",
+        "r5_preregistration_module": code_root / "scripts" / "r5_preregistration.py",
+    }
+    return {name: sha256(path) for name, path in locations.items()}
+
+
+def _resolve_base_path(value: str | Path, base: Path) -> Path:
+    path = Path(value)
+    return path.resolve() if path.is_absolute() else (base / path).resolve()
+
+
+def _combined_relative_sha(root: Path, relative_paths: list[str]) -> str:
+    digest = hashlib.sha256()
+    for relative in sorted(relative_paths):
+        digest.update(f"{relative}:{sha256(root / relative)}\n".encode("utf-8"))
+    return digest.hexdigest()
+
+
+def preflight_r5_augmentation(plan: dict[str, Any], *, root: Path | None = None) -> dict[str, Any]:
+    """Dry-run E07 train-only r5_photosem_v1 planning without creating any directory."""
+    base = (root or project_path(".")).resolve()
+    if plan["augment"]["mode"] != R5_AUGMENT_MODE:
+        raise ValueError(f"Not an {R5_AUGMENT_MODE} plan")
+    base_root = base / CROPS / "course1000_e01_baseline"
+    manifest_path = base_root / "crop_manifest.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"E01 baseline crop manifest is required for E07 preflight: {manifest_path}")
+    rows = cast(list[dict[str, Any]], read_json(manifest_path))
+    assert_train_val_rows(rows, "E01 baseline crop manifest")
+    output_root = base / CROPS / str(plan["name"])
+    result = r5_augment.apply_r5_photosem_augmentation(
+        manifest_path,
+        output_root,
+        params=plan["augment"],
+        training_seed=int(plan["seed"]),
+        experiment_name=str(plan["name"]),
+        dry_run=True,
+        base=base,
+    )
+    if not result.get("dry_run") or int(result.get("created", -1)) != 0:
+        raise RuntimeError("R5 augmentation preflight must be a zero-write dry-run")
+    assert_train_val_rows(result["records"], "r5 augmentation preflight records", train_only=True)
+    if result["val_combined_sha256_before"] != result["val_combined_sha256_after"]:
+        raise RuntimeError("Val source crops changed during E07 dry-run")
+    if output_root.exists() or output_root.is_symlink():
+        raise FileExistsError(f"E07 output directory exists after dry-run preflight: {output_root}")
+    return {
+        "dry_run": True,
+        "mode": result["mode"],
+        "schema_version": result["schema_version"],
+        "experiment_name": result["experiment_name"],
+        "training_seed": result["training_seed"],
+        "rng_seed": result["rng_seed"],
+        "planned_copies": result["planned_copies"],
+        "created_copies": result["created"],
+        "records_count": len(result["records"]),
+        "counts": result["counts"],
+        "params": result["params"],
+        "base_crops_root": str(base_root),
+        "base_crop_manifest_sha256": sha256(manifest_path),
+        "output_root": str(output_root),
+        "val_files_checked": result["val_files_checked"],
+        "val_combined_sha256_before": result["val_combined_sha256_before"],
+        "val_combined_sha256_after": result["val_combined_sha256_after"],
+        "val_files_sha256_match": result["val_combined_sha256_before"] == result["val_combined_sha256_after"],
+        "train_only": result["train_only"],
+        "val_test_untouched": result["val_test_untouched"],
+    }
+
+
+def validate_training_preregistration(
+    prereg_path: str | Path,
+    *,
+    plan: dict[str, Any],
+    config_path: Path,
+    frozen_manifest_path: Path,
+    derived_manifest_path: Path,
+    initial_weights_sha256: str,
+    base: Path,
+) -> tuple[dict[str, Any], str]:
+    """Require a final non-draft Round5 preregistration matching the training plan."""
+    resolved = _resolve_base_path(prereg_path, base)
+    record = r5_prereg.load_preregistration(resolved, base=base, require_final=True)
+    if record.get("experiment_name") != plan["name"]:
+        raise ValueError(
+            f"Preregistration experiment_name {record.get('experiment_name')!r} does not match plan {plan['name']!r}"
+        )
+    if record.get("seed") != plan["seed"]:
+        raise ValueError(f"Preregistration seed {record.get('seed')!r} does not match plan seed {plan['seed']!r}")
+    r5_prereg.verify_preregistration_match(
+        record,
+        config_snapshot_path=config_path,
+        data_manifest_path=frozen_manifest_path,
+        base=base,
+    )
+    if record.get("data_version") != "course1000_v1_20261219":
+        raise ValueError("Preregistration data_version must be course1000_v1_20261219")
+    frozen_sha = sha256(frozen_manifest_path)
+    derived_sha = sha256(derived_manifest_path)
+    if record.get("source_frozen_manifest_sha256") != frozen_sha:
+        raise ValueError("Preregistration must bind the frozen source manifest SHA-256")
+    if record.get("derived_training_manifest_sha256") != derived_sha:
+        raise ValueError("Preregistration must bind the derived training manifest SHA-256")
+    initial = cast(dict[str, Any], record["weights"])["initial_weights"]
+    if initial.get("sha256") != initial_weights_sha256:
+        raise ValueError("Preregistration initial_weights SHA-256 does not match the configured initial weights")
+    planned_initial = _resolve_base_path(str(plan["initial_weights"]), base)
+    recorded_initial = _resolve_base_path(str(initial.get("path")), base)
+    if planned_initial != recorded_initial:
+        raise ValueError(
+            f"Preregistration initial_weights path {initial.get('path')!r} does not match configured initial weights"
+        )
+    if record.get("thresholds") != r5_prereg.default_thresholds():
+        raise ValueError("Preregistration must keep production thresholds 0.70/0.50")
+    return record, sha256(resolved)
+
+
 # ----------------------------- crop building -----------------------------
 
 
@@ -372,6 +527,37 @@ def copy_base_crops(base_root: Path, target_root: Path) -> dict[str, Any]:
         "base_crops_root": str(base_root),
         "base_crop_manifest_sha256": sha256(base_root / "crop_manifest.json"),
         "copied_files": dict(copied),
+    }
+
+
+def merge_base_crops_without_overwrite(base_root: Path, target_root: Path) -> dict[str, Any]:
+    """Merge E01 base train+val crops into an already-augmented root; never overwrite files."""
+    base_crops = base_root / "crops"
+    manifest_path = base_root / "crop_manifest.json"
+    if not manifest_path.is_file() or not base_crops.is_dir():
+        raise FileNotFoundError(f"Missing E01 baseline crops: {base_root}")
+    if not target_root.is_dir():
+        raise FileNotFoundError(f"Target crop root must already exist before base merge: {target_root}")
+    if target_root.resolve() == base_root.resolve():
+        raise ValueError("Base and target crop roots must differ")
+    copied: Counter[str] = Counter()
+    for path in sorted(base_crops.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(base_root)
+        destination = target_root / relative
+        if destination.exists() or destination.is_symlink():
+            raise FileExistsError(f"Refusing to overwrite existing crop while merging base crops: {destination}")
+        copied[_hardlink_or_copy(path, destination)] += 1
+    manifest_destination = target_root / "crop_manifest.json"
+    if manifest_destination.exists() or manifest_destination.is_symlink():
+        raise FileExistsError(f"Refusing to overwrite existing crop manifest: {manifest_destination}")
+    shutil.copyfile(manifest_path, manifest_destination)
+    return {
+        "base_crops_root": str(base_root),
+        "base_crop_manifest_sha256": sha256(manifest_path),
+        "copied_files": dict(copied),
+        "overwrote_existing": False,
     }
 
 
@@ -679,20 +865,94 @@ def build_crops_for_plan(
     else:
         if not (base_crops_root / "crop_manifest.json").is_file():
             raise FileNotFoundError(f"E01 baseline crops are required first: {base_crops_root}")
-        if geometry == "production":
-            record.update(copy_base_crops(base_crops_root, crop_root))
-        else:
-            record.update(prepare_tight_crops(base_crops_root, crop_root, data_dir, plan["crop_params"]))
-        if augment["mode"] != "none":
-            record["augmentation"] = apply_offline_augmentation(crop_root, augment, int(plan["seed"]))
-        if hard_negative["mode"] != "none":
-            source_model_value = str(hard_negative["source_model"])
-            source_model = Path(source_model_value)
-            if not source_model.is_absolute():
-                source_model = base / source_model
-            record["hard_negative"] = apply_hard_negative_oversampling(
-                crop_root, hard_negative, source_model=source_model.resolve()
+        if augment["mode"] == R5_AUGMENT_MODE:
+            if geometry != "production":
+                raise ValueError("r5_photosem_v1 keeps production crop geometry only")
+            if hard_negative["mode"] != "none":
+                raise ValueError("r5_photosem_v1 cannot be combined with hard_negative resampling")
+            if crop_root.exists() or crop_root.is_symlink():
+                raise FileExistsError(f"E07 crop root already exists and is never overwritten: {crop_root}")
+            base_manifest_path = base_crops_root / "crop_manifest.json"
+            base_rows = cast(list[dict[str, Any]], read_json(base_manifest_path))
+            assert_train_val_rows(base_rows, "E01 baseline crop manifest")
+            r5_result = r5_augment.apply_r5_photosem_augmentation(
+                base_manifest_path,
+                crop_root,
+                params=augment,
+                training_seed=int(plan["seed"]),
+                experiment_name=name,
+                dry_run=False,
+                base=base,
             )
+            if r5_result.get("dry_run") or int(r5_result["created"]) != int(r5_result["planned_copies"]):
+                raise RuntimeError("R5 augmentation did not create the full planned train-only copies")
+            merge_record = merge_base_crops_without_overwrite(base_crops_root, crop_root)
+            if sha256(crop_root / "crop_manifest.json") != r5_result["source_manifest_sha256"]:
+                raise RuntimeError("Merged crop manifest differs from the E01 baseline manifest")
+            val_crops = [str(row["crop"]) for row in base_rows if row["split"] == "val" and row.get("crop")]
+            target_val_hash = _combined_relative_sha(crop_root, val_crops)
+            if target_val_hash != r5_result["val_combined_sha256_before"]:
+                raise RuntimeError("Target val crops do not match the E01 baseline SHA-256")
+            for relative in val_crops:
+                if (crop_root / relative).read_bytes() != (base_crops_root / relative).read_bytes():
+                    raise RuntimeError(f"Target val crop bytes differ from E01 baseline: {relative}")
+            val_dir = crop_root / "crops" / "val"
+            if val_dir.exists() and any(val_dir.rglob("*_aug*")):
+                raise RuntimeError("Augmented files are forbidden in the val split")
+            counts_path = crop_root / "crop_counts.json"
+            counts = r5_result["counts"]["effective_if_combined_with_base"]
+            write_json(counts_path, counts)
+            augmentation_manifest_path = crop_root / "augmentation_manifest.json"
+            augmentation_counts_path = crop_root / "augmentation_counts.json"
+            module_hashes = module_sha256_map()
+            record.update({
+                "base_counts": r5_result["counts"]["base"],
+                "effective_counts": counts,
+                "base_crops_merge": merge_record,
+                "augmentation": {
+                    "mode": R5_AUGMENT_MODE,
+                    "schema_version": r5_result["schema_version"],
+                    "split": r5_result["split"],
+                    "train_only": r5_result["train_only"],
+                    "val_test_untouched": r5_result["val_test_untouched"],
+                    "training_seed": r5_result["training_seed"],
+                    "rng_seed": r5_result["rng_seed"],
+                    "params": r5_result["params"],
+                    "planned_copies": r5_result["planned_copies"],
+                    "created_copies": r5_result["created"],
+                    "counts": r5_result["counts"],
+                    "val_files_checked": r5_result["val_files_checked"],
+                    "val_combined_sha256_before": r5_result["val_combined_sha256_before"],
+                    "val_combined_sha256_after": r5_result["val_combined_sha256_after"],
+                    "val_combined_sha256_target": target_val_hash,
+                    "val_bytes_unchanged": True,
+                    "val_files_sha256_match": target_val_hash == r5_result["val_combined_sha256_before"],
+                    "base_crop_manifest": str((base_crops_root / "crop_manifest.json").resolve()),
+                    "base_crop_manifest_sha256": r5_result["source_manifest_sha256"],
+                    "base_crop_manifest_merged_sha256": sha256(crop_root / "crop_manifest.json"),
+                    "augmentation_manifest": "augmentation_manifest.json",
+                    "augmentation_manifest_sha256": sha256(augmentation_manifest_path),
+                    "augmentation_counts": "augmentation_counts.json",
+                    "augmentation_counts_sha256": sha256(augmentation_counts_path),
+                    "r5_augment_module_sha256": module_hashes["r5_augment_module"],
+                    "r5_preregistration_module_sha256": module_hashes["r5_preregistration_module"],
+                },
+            })
+        else:
+            if geometry == "production":
+                record.update(copy_base_crops(base_crops_root, crop_root))
+            else:
+                record.update(prepare_tight_crops(base_crops_root, crop_root, data_dir, plan["crop_params"]))
+            if augment["mode"] != "none":
+                record["augmentation"] = apply_offline_augmentation(crop_root, augment, int(plan["seed"]))
+            if hard_negative["mode"] != "none":
+                source_model_value = str(hard_negative["source_model"])
+                source_model = Path(source_model_value)
+                if not source_model.is_absolute():
+                    source_model = base / source_model
+                record["hard_negative"] = apply_hard_negative_oversampling(
+                    crop_root, hard_negative, source_model=source_model.resolve()
+                )
         counts = cast(dict[str, dict[str, int]], read_json(crop_root / "crop_counts.json"))
         record["effective_counts"] = counts
         data_path = crop_root / "crops"
@@ -723,10 +983,17 @@ def preflight_plan(
     name_override: str | None = None,
     seed_override: int | None = None,
     root: Path | None = None,
+    preregistration_path: str | Path | None = None,
+    require_preregistration: bool = False,
 ) -> dict[str, Any]:
     base = (root or project_path(".")).resolve()
     raw = cast(dict[str, Any], load_yaml(config_path))
     plan = validate_experiment_config(raw, name_override=name_override, seed_override=seed_override, root=base)
+    is_r5_plan = _parse_r5_name(str(plan["name"])) is not None
+    if is_r5_plan and require_preregistration and preregistration_path is None:
+        raise ValueError(
+            "Round5 training --start requires a final non-draft preregistration JSON (--preregistration)"
+        )
     data = base / plan["data"]
     holdout = base / plan["holdout"]
     frozen = base / plan["source_frozen"]
@@ -755,7 +1022,13 @@ def preflight_plan(
         "holdout_manifest": sha256(holdout / "manifest.json"),
         "face_weights": sha256(face),
         "initial_weights": sha256(initial_path),
+        **module_sha256_map(),
     }
+    if plan["augment"]["mode"] == R5_AUGMENT_MODE:
+        base_crop_manifest = base / CROPS / "course1000_e01_baseline" / "crop_manifest.json"
+        if not base_crop_manifest.is_file():
+            raise FileNotFoundError(f"E01 baseline crop manifest is required for E07: {base_crop_manifest}")
+        expected_hashes["e01_base_crop_manifest"] = sha256(base_crop_manifest)
     if plan["hard_negative"]["mode"] != "none":
         source = Path(str(plan["hard_negative"]["source_model"]))
         source_path = source if source.is_absolute() else base / source
@@ -767,7 +1040,41 @@ def preflight_plan(
     for directory in (run, crops):
         if directory.exists():
             raise FileExistsError(f"Choose a new explicit experiment name: {directory}")
-    return {
+    prereg_metadata: dict[str, Any] | None = None
+    if preregistration_path is not None:
+        prereg_record, prereg_sha = validate_training_preregistration(
+            preregistration_path,
+            plan=plan,
+            config_path=config_path,
+            frozen_manifest_path=frozen / "manifest.json",
+            derived_manifest_path=data / "manifest.json",
+            initial_weights_sha256=expected_hashes["initial_weights"],
+            base=base,
+        )
+        expected_hashes["preregistration"] = prereg_sha
+        prereg_resolved = _resolve_base_path(preregistration_path, base)
+        prereg_metadata = {
+            "path": str(prereg_resolved),
+            "sha256": prereg_sha,
+            "experiment_name": prereg_record["experiment_name"],
+            "experiment_id": prereg_record.get("experiment_id"),
+            "seed": prereg_record["seed"],
+            "created_at_beijing": prereg_record.get("created_at_beijing"),
+            "preregistration_status": prereg_record.get("preregistration_status"),
+            "draft_only": prereg_record.get("draft_only"),
+            "config_snapshot_sha256": prereg_record.get("config_snapshot_sha256"),
+            "data_manifest_sha256": prereg_record.get("data_manifest_sha256"),
+            "derived_training_manifest_sha256": prereg_record.get("derived_training_manifest_sha256"),
+            "source_frozen_manifest_sha256": prereg_record.get("source_frozen_manifest_sha256"),
+            "initial_weights": cast(dict[str, Any], prereg_record["weights"])["initial_weights"],
+            "thresholds": prereg_record.get("thresholds"),
+            "one_shot_test_policy": prereg_record.get("test_split_policy"),
+            "candidate_weights": cast(dict[str, Any], prereg_record["weights"]).get("candidate_weights"),
+        }
+    r5_preflight: dict[str, Any] | None = None
+    if plan["augment"]["mode"] == R5_AUGMENT_MODE:
+        r5_preflight = preflight_r5_augmentation(plan, root=base)
+    payload: dict[str, Any] = {
         **plan,
         "config_path": str(config_path),
         "sha256": expected_hashes,
@@ -776,6 +1083,11 @@ def preflight_plan(
         "data_boundaries": DATA_BOUNDARIES,
         "selection_rule": plan.get("selection_rule", SELECTION_RULE),
     }
+    if prereg_metadata is not None:
+        payload["preregistration"] = prereg_metadata
+    if r5_preflight is not None:
+        payload["r5_augmentation_preflight"] = r5_preflight
+    return payload
 
 
 def run_training(
@@ -785,9 +1097,17 @@ def run_training(
     name_override: str | None = None,
     seed_override: int | None = None,
     root: Path | None = None,
+    preregistration_path: str | Path | None = None,
 ) -> dict[str, Any] | None:
     base = (root or project_path(".")).resolve()
-    plan = preflight_plan(config_path, name_override=name_override, seed_override=seed_override, root=base)
+    plan = preflight_plan(
+        config_path,
+        name_override=name_override,
+        seed_override=seed_override,
+        root=base,
+        preregistration_path=preregistration_path,
+        require_preregistration=start,
+    )
     print(json.dumps(plan, ensure_ascii=False, indent=2), flush=True)
     if not start:
         return None
@@ -812,12 +1132,26 @@ def run_training(
     try:
         write_json(run / "run.json", base_record)
         shutil.copyfile(config_path, run / "config_snapshot.yaml")
-        run_directory(base / CROPS, name)
+        if plan["augment"]["mode"] == R5_AUGMENT_MODE:
+            if crops_root.exists() or crops_root.is_symlink():
+                raise FileExistsError(f"E07 crop root already exists and is never overwritten: {crops_root}")
+        else:
+            run_directory(base / CROPS, name)
         crop_root = Path(str(plan["eye_crops"]))
         crop_data, crop_record = build_crops_for_plan(plan, crop_root, root=base)
         base_record["crop_build"] = crop_record
         base_record["data_version"] = "course1000_v1_20261219"
         base_record["frozen_manifest_sha256"] = plan["sha256"]["frozen_manifest"]
+        base_record["augmentation_manifest_sha256"] = (
+            crop_record.get("augmentation", {}).get("augmentation_manifest_sha256")
+            if isinstance(crop_record.get("augmentation"), dict)
+            else None
+        )
+        base_record["augmentation_counts_sha256"] = (
+            crop_record.get("augmentation", {}).get("augmentation_counts_sha256")
+            if isinstance(crop_record.get("augmentation"), dict)
+            else None
+        )
         write_json(run / "crop_build_record.json", crop_record)
         formal = run / "formal"
         stage_results: dict[str, Any] = {}
@@ -1118,6 +1452,11 @@ def run_evaluation(
     note: str = "",
     split_source: Path | None = None,
     root: Path | None = None,
+    preregistration_path: str | Path | None = None,
+    config_snapshot_path: str | Path | None = None,
+    ledger_path: str | Path | None = None,
+    results_root: str | Path | None = None,
+    data_manifest_path: str | Path | None = None,
 ) -> dict[str, Any]:
     from scripts.val import predict_validation_image
     from src.inference.goggles_yolo import create_inference_pipeline
@@ -1136,7 +1475,47 @@ def run_evaluation(
     if not reverse_enabled and crop_geometry != "production":
         raise ValueError("Reverse ablation keeps production crop geometry")
     source = split_source or (base / SOURCE_FROZEN)
-    manifest_path = source / "manifest.json"
+    frozen_manifest_path = source / "manifest.json"
+    prereg_resolved = _resolve_base_path(preregistration_path, base) if preregistration_path is not None else None
+    config_resolved = _resolve_base_path(config_snapshot_path, base) if config_snapshot_path is not None else None
+    data_resolved = _resolve_base_path(data_manifest_path, base) if data_manifest_path is not None else frozen_manifest_path
+    claim_record: dict[str, Any] | None = None
+    prereg_sha: str | None = None
+    if split == "test":
+        if prereg_resolved is None:
+            raise ValueError(
+                "Test evaluation requires a final non-draft preregistration (--preregistration); "
+                "refused before creating the output directory"
+            )
+        if config_resolved is None:
+            raise ValueError(
+                "Test evaluation requires --config-snapshot matching the preregistration; "
+                "refused before creating the output directory"
+            )
+        claim_record = r5_prereg.claim_test_evaluation(
+            prereg_resolved,
+            eval_dir=out_dir,
+            split=split,
+            config_snapshot_path=config_resolved,
+            data_manifest_path=data_resolved,
+            weights_path=weights,
+            ledger_path=ledger_path if ledger_path is not None else r5_prereg.DEFAULT_LEDGER_PATH,
+            expected_weights_sha256=digest,
+            results_root=results_root if results_root is not None else (base / "results"),
+            base=base,
+        )
+        prereg_sha = sha256(prereg_resolved)
+    elif prereg_resolved is not None:
+        record = r5_prereg.load_preregistration(prereg_resolved, base=base, require_final=True)
+        if config_resolved is not None:
+            r5_prereg.verify_preregistration_match(
+                record,
+                config_snapshot_path=config_resolved,
+                data_manifest_path=data_resolved,
+                base=base,
+            )
+        prereg_sha = sha256(prereg_resolved)
+    manifest_path = frozen_manifest_path
     manifest_sha = sha256(manifest_path)
     records = cast(list[dict[str, Any]], read_json(manifest_path).get("records", []))
     rows_source = [row for row in records if row.get("split") == split]
@@ -1240,6 +1619,10 @@ def run_evaluation(
         "note": note,
         "data_boundaries": DATA_BOUNDARIES,
         "test_used_for_selection": False,
+        "preregistration_path": str(prereg_resolved) if prereg_resolved is not None else None,
+        "preregistration_sha256": prereg_sha,
+        "one_shot_test_guard": "claim_test_evaluation_enforced" if split == "test" else "not_required_for_val",
+        "test_evaluation_claim": claim_record,
     }
     metrics_record, errors = summarize_evaluation(predictions, meta)
     write_json(out_dir / "metrics.json", metrics_record)
@@ -1359,6 +1742,7 @@ def main(argv: list[str] | None = None) -> None:
     train_parser.add_argument("--config", required=True, help="Explicit experiment YAML under configs/experiments/course1000/")
     train_parser.add_argument("--name", help="Explicit experiment name override (auto/debug forbidden)")
     train_parser.add_argument("--seed", type=int, help="Explicit fixed seed override")
+    train_parser.add_argument("--preregistration", help="Final non-draft Round5 preregistration JSON (required for Round5 --start)")
     train_parser.add_argument("--start", action="store_true", help="Actually run CUDA training after preflight")
 
     eval_parser = sub.add_parser("evaluate", help="Evaluate weights through the unified inference pipeline")
@@ -1370,6 +1754,10 @@ def main(argv: list[str] | None = None) -> None:
     eval_parser.add_argument("--crop-geometry", choices=("production", "tight_eye_v1"), default="production")
     eval_parser.add_argument("--resize-oversize", action="store_true")
     eval_parser.add_argument("--expected-sha256")
+    eval_parser.add_argument("--preregistration", help="Round5 preregistration JSON (required for --split test)")
+    eval_parser.add_argument("--config-snapshot", help="Config snapshot bound in preregistration (required for --split test)")
+    eval_parser.add_argument("--ledger", help="Append-only one-shot test evaluation ledger path")
+    eval_parser.add_argument("--results-root", help="Results root checked for existing test evaluations")
     eval_parser.add_argument("--note", default="")
 
     crop_parser = sub.add_parser("classify-crops", help="Evaluate classifier decisions directly on val crops")
@@ -1387,6 +1775,9 @@ def main(argv: list[str] | None = None) -> None:
                 start=args.start,
                 name_override=args.name,
                 seed_override=args.seed,
+                preregistration_path=(
+                    project_path(args.preregistration) if args.preregistration else None
+                ),
             )
         except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
             parser.error(str(error))
@@ -1402,6 +1793,14 @@ def main(argv: list[str] | None = None) -> None:
                 resize_oversize=args.resize_oversize,
                 expected_weights_sha256=args.expected_sha256,
                 note=args.note,
+                preregistration_path=(
+                    project_path(args.preregistration) if args.preregistration else None
+                ),
+                config_snapshot_path=(
+                    project_path(args.config_snapshot) if args.config_snapshot else None
+                ),
+                ledger_path=project_path(args.ledger) if args.ledger else None,
+                results_root=project_path(args.results_root) if args.results_root else None,
             )
         except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
             parser.error(str(error))
