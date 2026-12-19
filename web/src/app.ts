@@ -1963,12 +1963,25 @@
     updateVideoControls();
     const previousURL = videoObjectURL;
     const player = element("video-player");
+    const preview = element("video-preview");
+    const emptyPreview = element("video-empty-preview");
+    const dropzone = element("video-dropzone");
+    const previousPreviewHidden = preview.hidden;
+    const previousEmptyHidden = emptyPreview.hidden;
+    const previousMode = dropzone.dataset.mode ?? "empty";
     let candidateURL: string | null = URL.createObjectURL(nextFile);
     try {
+      // Chromium defers metadata loading for display:none video elements; keep
+      // the preview visible while probing the local blob and restore on failure.
+      preview.hidden = false;
+      emptyPreview.hidden = true;
       player.src = candidateURL;
       player.load();
       const info = await waitForVideoMetadata(player, 8000);
       if (current !== videoSelectionId) {
+        preview.hidden = previousPreviewHidden;
+        emptyPreview.hidden = previousEmptyHidden;
+        dropzone.dataset.mode = previousMode;
         return;
       }
       if (videoObjectURL) {
@@ -1985,9 +1998,9 @@
       element("video-file-details").textContent =
         `${VideoLogic.formatBytes(nextFile.size)} · 时长 ${VideoLogic.formatDurationSeconds(info.duration)} · `
         + `${info.width} × ${info.height} px`;
-      element("video-preview").hidden = false;
-      element("video-empty-preview").hidden = true;
-      element("video-dropzone").dataset.mode = "filled";
+      preview.hidden = false;
+      emptyPreview.hidden = true;
+      dropzone.dataset.mode = "filled";
       updateVideoControls();
     } catch {
       if (current === videoSelectionId) {
@@ -1998,6 +2011,9 @@
           player.removeAttribute("src");
           player.load();
         }
+        preview.hidden = previousPreviewHidden;
+        emptyPreview.hidden = previousEmptyHidden;
+        dropzone.dataset.mode = previousMode;
         setVideoBannerError("视频无法在浏览器中预览，请确认文件完整且为浏览器支持的 MP4 编码（如 H.264）。");
       }
     } finally {
