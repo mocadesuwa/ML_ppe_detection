@@ -12,6 +12,7 @@ __pycache__/
 /dataset/
 /docs/data_sources/*
 !/docs/data_sources/README.md
+/*.pt
 weights/*
 !weights/.gitkeep
 results/*
