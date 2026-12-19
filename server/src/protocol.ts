@@ -134,6 +134,13 @@ export interface VideoProgressEvent {
   timestamp_ms: number;
   duration_ms: number;
   frame_index: number;
+  pipeline_device?: string | null;
+  frame_device?: string | null;
+}
+
+function isOptionalNonEmptyString(value: unknown): boolean {
+  return value === undefined || value === null
+    || (typeof value === "string" && value.length > 0);
 }
 
 export function isVideoProgressEvent(value: unknown): value is VideoProgressEvent {
@@ -145,7 +152,9 @@ export function isVideoProgressEvent(value: unknown): value is VideoProgressEven
     && isNonNegativeInteger(value.sampled_frames)
     && isNonNegativeNumber(value.timestamp_ms)
     && isNonNegativeNumber(value.duration_ms)
-    && isNonNegativeInteger(value.frame_index);
+    && isNonNegativeInteger(value.frame_index)
+    && isOptionalNonEmptyString(value.pipeline_device)
+    && isOptionalNonEmptyString(value.frame_device);
 }
 
 export interface VideoOverallResult {
@@ -191,9 +200,30 @@ export interface VideoAnalysisResult {
   valid_wearing_rate: number | null;
   longest_unable_ms: number;
   total_duration_ms: number;
+  suppressed_raw_valid_frames?: number;
+  suppressed_raw_valid_by_status?: { wearing: number; not_wearing: number };
+  suppressed_raw_valid?: Array<{
+    timestamp_ms: number;
+    status: string;
+    reason: string;
+    resolved_reason: string;
+  }>;
   segments: VideoSegmentResult[];
   frames: Array<Record<string, unknown>>;
-  resources: { processing_elapsed_ms: number; peak_memory_mb: number | null; sampled_frames: number };
+  resources: {
+    processing_elapsed_ms: number;
+    peak_memory_mb: number | null;
+    sampled_frames: number;
+    requested_device?: string | null;
+    pipeline_device?: string | null;
+    frame_device_counts?: Record<string, number>;
+    fallback?: {
+      attempted_frames: number;
+      adopted_frames: number;
+      skipped_near_blank_frames: number;
+      skipped_dark_frames: number;
+    };
+  };
   [key: string]: unknown;
 }
 
@@ -229,12 +259,32 @@ export function isVideoAnalysisResult(value: unknown): value is VideoAnalysisRes
           && value.valid_wearing_rate >= 0 && value.valid_wearing_rate <= 1))
       || !isNonNegativeNumber(value.longest_unable_ms)
       || !isNonNegativeNumber(value.total_duration_ms)
+      || (value.suppressed_raw_valid_frames !== undefined
+        && !isNonNegativeInteger(value.suppressed_raw_valid_frames))
       || !Array.isArray(segments) || !Array.isArray(frames)
       || !isRecord(resources)
       || !isNonNegativeNumber(resources.processing_elapsed_ms)
       || !isNonNegativeInteger(resources.sampled_frames)
-      || !(resources.peak_memory_mb === null || isNonNegativeNumber(resources.peak_memory_mb))) {
+      || !(resources.peak_memory_mb === null || isNonNegativeNumber(resources.peak_memory_mb))
+      || !isOptionalNonEmptyString(resources.requested_device)
+      || !isOptionalNonEmptyString(resources.pipeline_device)) {
     return false;
+  }
+  if (resources.frame_device_counts !== undefined) {
+    if (!isRecord(resources.frame_device_counts)
+        || !Object.values(resources.frame_device_counts).every(isNonNegativeInteger)) {
+      return false;
+    }
+  }
+  if (resources.fallback !== undefined) {
+    const fallback = resources.fallback;
+    if (!isRecord(fallback)
+        || !isNonNegativeInteger(fallback.attempted_frames)
+        || !isNonNegativeInteger(fallback.adopted_frames)
+        || !isNonNegativeInteger(fallback.skipped_near_blank_frames)
+        || !isNonNegativeInteger(fallback.skipped_dark_frames)) {
+      return false;
+    }
   }
   return segments.every((segment) => isRecord(segment)
     && isNonNegativeInteger(segment.start_ms)

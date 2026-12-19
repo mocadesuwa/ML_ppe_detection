@@ -885,7 +885,7 @@
             metaParts.push(`${Math.round(frame.encoded_bytes)} 字节`);
         }
         if (typeof frame.device === "string" && frame.device) {
-            metaParts.push(frame.device);
+            metaParts.push(`设备 ${VideoLogic.deviceLabel(frame.device)}`);
         }
         element("video-detail-meta").textContent = metaParts.join(" · ");
     }
@@ -1120,6 +1120,10 @@
                 && Number.isFinite(result.resources.peak_memory_mb)) {
                 timingParts.push(`峰值内存 ${result.resources.peak_memory_mb} MB`);
             }
+            const deviceSummary = VideoLogic.formatDeviceSummary(result.resources);
+            if (deviceSummary) {
+                timingParts.push(deviceSummary);
+            }
         }
         element("video-result-timing").textContent = timingParts.join(" · ");
         element("video-result-meta").hidden = metaParts.length === 0 && timingParts.length === 0;
@@ -1212,6 +1216,16 @@
             ];
             if (progress && typeof progress.frame_index === "number" && Number.isFinite(progress.frame_index)) {
                 detailParts.push(`源帧 #${progress.frame_index}`);
+            }
+            const pipelineDevice = progress && typeof progress.pipeline_device === "string"
+                ? progress.pipeline_device.trim() : "";
+            const frameDevice = progress && typeof progress.frame_device === "string"
+                ? progress.frame_device.trim() : "";
+            if (frameDevice && (!pipelineDevice || frameDevice.toLowerCase() !== pipelineDevice.toLowerCase())) {
+                detailParts.push(`本帧设备 ${VideoLogic.deviceLabel(frameDevice)}`);
+            }
+            if (pipelineDevice) {
+                detailParts.push(`分类器设备 ${VideoLogic.deviceLabel(pipelineDevice)}`);
             }
             updateVideoProgressUI({ stage, percent, indeterminate: false, detail: detailParts.join(" · ") });
             return;

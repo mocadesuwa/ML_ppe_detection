@@ -95,6 +95,10 @@ function isVideoProbeInfo(value) {
         && isPositiveInteger(value.height)
         && typeof value.container === "string" && value.container.length > 0;
 }
+function isOptionalNonEmptyString(value) {
+    return value === undefined || value === null
+        || (typeof value === "string" && value.length > 0);
+}
 function isVideoProgressEvent(value) {
     if (!isRecord(value)) {
         return false;
@@ -104,7 +108,9 @@ function isVideoProgressEvent(value) {
         && isNonNegativeInteger(value.sampled_frames)
         && isNonNegativeNumber(value.timestamp_ms)
         && isNonNegativeNumber(value.duration_ms)
-        && isNonNegativeInteger(value.frame_index);
+        && isNonNegativeInteger(value.frame_index)
+        && isOptionalNonEmptyString(value.pipeline_device)
+        && isOptionalNonEmptyString(value.frame_device);
 }
 function isVideoAnalysisResult(value) {
     if (!isRecord(value)) {
@@ -138,12 +144,32 @@ function isVideoAnalysisResult(value) {
                 && value.valid_wearing_rate >= 0 && value.valid_wearing_rate <= 1))
         || !isNonNegativeNumber(value.longest_unable_ms)
         || !isNonNegativeNumber(value.total_duration_ms)
+        || (value.suppressed_raw_valid_frames !== undefined
+            && !isNonNegativeInteger(value.suppressed_raw_valid_frames))
         || !Array.isArray(segments) || !Array.isArray(frames)
         || !isRecord(resources)
         || !isNonNegativeNumber(resources.processing_elapsed_ms)
         || !isNonNegativeInteger(resources.sampled_frames)
-        || !(resources.peak_memory_mb === null || isNonNegativeNumber(resources.peak_memory_mb))) {
+        || !(resources.peak_memory_mb === null || isNonNegativeNumber(resources.peak_memory_mb))
+        || !isOptionalNonEmptyString(resources.requested_device)
+        || !isOptionalNonEmptyString(resources.pipeline_device)) {
         return false;
+    }
+    if (resources.frame_device_counts !== undefined) {
+        if (!isRecord(resources.frame_device_counts)
+            || !Object.values(resources.frame_device_counts).every(isNonNegativeInteger)) {
+            return false;
+        }
+    }
+    if (resources.fallback !== undefined) {
+        const fallback = resources.fallback;
+        if (!isRecord(fallback)
+            || !isNonNegativeInteger(fallback.attempted_frames)
+            || !isNonNegativeInteger(fallback.adopted_frames)
+            || !isNonNegativeInteger(fallback.skipped_near_blank_frames)
+            || !isNonNegativeInteger(fallback.skipped_dark_frames)) {
+            return false;
+        }
     }
     return segments.every((segment) => isRecord(segment)
         && isNonNegativeInteger(segment.start_ms)

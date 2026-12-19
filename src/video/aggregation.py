@@ -446,6 +446,34 @@ def _summarize(
     }
 
 
+def _suppressed_raw_valid(
+    frames: Sequence[Mapping[str, Any]],
+    resolved: Sequence[str],
+    reasons: Sequence[str],
+) -> tuple[int, dict[str, int], list[dict[str, Any]]]:
+    """Record raw valid verdicts that the state machine suppressed to unable.
+
+    This is observability only: it never changes the resolved timeline or
+    overall verdict (e.g. a single non-human false-positive frame inside a long
+    unable run stays unable, while the raw residual remains inspectable).
+    """
+    by_status = {"wearing": 0, "not_wearing": 0}
+    details: list[dict[str, Any]] = []
+    for frame, resolved_status, resolved_reason in zip(frames, resolved, reasons):
+        raw_status = frame["status"]
+        if raw_status in VALID_STATUSES and resolved_status == "unable":
+            by_status[raw_status] += 1
+            details.append(
+                {
+                    "timestamp_ms": frame["timestamp_ms"],
+                    "status": raw_status,
+                    "reason": str(frame.get("reason") or raw_status),
+                    "resolved_reason": str(resolved_reason),
+                }
+            )
+    return len(details), by_status, details
+
+
 def aggregate_frames(
     frames: Sequence[Mapping[str, Any]],
     duration_ms: int,
@@ -468,7 +496,16 @@ def aggregate_frames(
     else:
         resolved, reasons = _resolve_hysteresis(normalized, duration_ms, effective)
     segments = _build_segments(normalized, resolved, reasons, duration_ms)
-    return _summarize(selected_method, effective, segments, duration_ms)
+    summary = _summarize(selected_method, effective, segments, duration_ms)
+    suppressed_count, suppressed_by_status, suppressed_details = _suppressed_raw_valid(
+        normalized,
+        resolved,
+        reasons,
+    )
+    summary["suppressed_raw_valid_frames"] = suppressed_count
+    summary["suppressed_raw_valid_by_status"] = suppressed_by_status
+    summary["suppressed_raw_valid"] = suppressed_details
+    return summary
 
 
 def compact_aggregation(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -498,6 +535,10 @@ def compact_aggregation(result: Mapping[str, Any]) -> dict[str, Any]:
         "valid_coverage": result["valid_coverage"],
         "valid_wearing_rate": result["valid_wearing_rate"],
         "longest_unable_ms": result["longest_unable_ms"],
+        "suppressed_raw_valid_frames": result.get("suppressed_raw_valid_frames", 0),
+        "suppressed_raw_valid_by_status": dict(
+            result.get("suppressed_raw_valid_by_status", {"wearing": 0, "not_wearing": 0})
+        ),
         "segment_count": len(segments),
         "segments": segments,
     }

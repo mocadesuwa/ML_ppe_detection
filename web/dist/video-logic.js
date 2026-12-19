@@ -86,6 +86,59 @@
         }
         return typeof method === "string" && method ? method : "—";
     }
+    function deviceLabel(device) {
+        if (typeof device !== "string") {
+            return "—";
+        }
+        const value = device.trim();
+        if (!value) {
+            return "—";
+        }
+        if (/^cuda/i.test(value)) {
+            return `GPU（${value}）`;
+        }
+        if (/^cpu$/i.test(value)) {
+            return `CPU（${value}）`;
+        }
+        return value;
+    }
+    function deviceSortRank(device) {
+        const value = device.trim().toLowerCase();
+        if (value.startsWith("cuda") || value.includes("gpu")) {
+            return 0;
+        }
+        if (value === "cpu") {
+            return 1;
+        }
+        return 2;
+    }
+    function formatDeviceSummary(resources) {
+        if (!resources || typeof resources !== "object" || Array.isArray(resources)) {
+            return "";
+        }
+        const record = resources;
+        const parts = [];
+        const requested = typeof record.requested_device === "string" ? record.requested_device.trim() : "";
+        const pipeline = typeof record.pipeline_device === "string" ? record.pipeline_device.trim() : "";
+        if (requested && (!pipeline || requested.toLowerCase() !== pipeline.toLowerCase())) {
+            parts.push(`请求设备 ${deviceLabel(requested)}`);
+        }
+        if (pipeline) {
+            parts.push(`分类器设备 ${deviceLabel(pipeline)}`);
+        }
+        const counts = record.frame_device_counts;
+        if (counts && typeof counts === "object" && !Array.isArray(counts)) {
+            const entries = Object.entries(counts)
+                .filter((entry) => typeof entry[1] === "number" && Number.isFinite(entry[1]) && entry[1] > 0)
+                .map(([key, value]) => [key, Math.round(value)])
+                .filter(([key]) => key.trim().length > 0)
+                .sort((a, b) => deviceSortRank(a[0]) - deviceSortRank(b[0]) || a[0].localeCompare(b[0]));
+            if (entries.length > 0) {
+                parts.push(`帧设备 ${entries.map(([key, value]) => `${deviceLabel(key)} ${value} 帧`).join(" / ")}`);
+            }
+        }
+        return parts.join(" · ");
+    }
     function reasonLabel(reason, fallback) {
         if (typeof fallback === "string" && fallback) {
             return fallback;
@@ -362,6 +415,8 @@
         frameStatusLabel,
         stageLabel,
         methodLabel,
+        deviceLabel,
+        formatDeviceSummary,
         reasonLabel,
         formatBytes,
         formatDurationSeconds,

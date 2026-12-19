@@ -49,9 +49,10 @@ def write_mp4(path: Path, *, duration_s: float = 5.0, fps: float = 5.0, size=(64
 
 
 class FakePipeline:
-    def __init__(self, label: str = WEARING, *, delay: float = 0.0) -> None:
+    def __init__(self, label: str = WEARING, *, delay: float = 0.0, device: str = "cpu") -> None:
         self.label = label
         self.delay = delay
+        self.device = device
         self.calls: list[dict] = []
         self.first_call = threading.Event()
 
@@ -70,7 +71,7 @@ class FakePipeline:
             "reason": "yolo_classified" if self.label != UNKNOWN else "no_reliable_face",
             "face_box": (2, 2, 20, 20) if include_face_box else None,
             "elapsed_ms": 0.5,
-            "device": "cpu",
+            "device": self.device,
         }
         if self.label != UNKNOWN:
             result["probabilities"] = {self.label: 0.93, other: 0.07}
@@ -245,6 +246,11 @@ class VideoBackendTests(unittest.TestCase):
         percents = [item["event"]["percent"] for item in progress]
         self.assertEqual(percents, sorted(percents))
         self.assertEqual(progress[-1]["event"]["percent"], 100.0)
+        self.assertNotIn("pipeline_device", progress[0]["event"])
+        for item in progress[1:]:
+            self.assertEqual(item["event"]["pipeline_device"], "cpu")
+            if item["event"]["stage"] == "analyzing":
+                self.assertEqual(item["event"]["frame_device"], "cpu")
         for result in results:
             body = result["body"]
             self.assertEqual(body["overall"]["status"], "wearing_throughout")
@@ -253,6 +259,19 @@ class VideoBackendTests(unittest.TestCase):
             self.assertEqual(body["segments"][-1]["end_ms"], 5000)
             self.assertEqual(body["sample_fps"], 2.0)
             self.assertGreater(body["valid_coverage"], 0.9)
+            self.assertEqual(body["resources"]["requested_device"], "cpu")
+            self.assertEqual(body["resources"]["pipeline_device"], "cpu")
+            self.assertEqual(body["resources"]["frame_device_counts"], {"cpu": 10})
+            self.assertEqual(
+                body["resources"]["fallback"],
+                {
+                    "attempted_frames": 0,
+                    "adopted_frames": 0,
+                    "skipped_near_blank_frames": 0,
+                    "skipped_dark_frames": 0,
+                },
+            )
+            self.assertEqual(body["suppressed_raw_valid_frames"], 0)
         # Two 5s videos at 2 FPS = 10 sampled frames each, on one shared pipeline.
         self.assertEqual(len(pipeline.calls), 20)
         self.assertTrue(all(call["include_face_box"] for call in pipeline.calls))
@@ -391,6 +410,45 @@ class VideoBackendTests(unittest.TestCase):
         cancel.set()
         with self.assertRaises(VideoCancelledError):
             video_application.analyze_video(self.video_path, sample_fps=2.0, cancel=cancel)
+
+    def test_gpu_device_fields_survive_progress_and_result_protocol(self) -> None:
+        pipeline = FakePipeline(WEARING, device="cuda:0")
+        pipeline.requested_device = "auto"
+        video_application = VideoApplication(pipeline)
+        sink = io.BytesIO()
+        payload = video_request("gpu-video", self.video_path, sample_fps=2.0)
+        code = serve(
+            io.BytesIO(payload),
+            sink,
+            FakeImageApplication(),
+            lambda _message: None,
+            video_application=video_application,
+        )
+        self.assertEqual(code, 0)
+        frames = output_frames(sink.getvalue())
+        progress = [item for item in frames if item["type"] == "video_progress"]
+        analyzing = [item["event"] for item in progress if item["event"]["stage"] == "analyzing"]
+        self.assertEqual(len(analyzing), 10)
+        self.assertTrue(
+            all(
+                event["pipeline_device"] == "cuda:0" and event["frame_device"] == "cuda:0"
+                for event in analyzing
+            )
+        )
+        for event in progress:
+            if event["event"]["stage"] in ("aggregating", "completed"):
+                self.assertEqual(event["event"]["pipeline_device"], "cuda:0")
+        result_items = [item for item in frames if item["type"] == "video_result"]
+        self.assertEqual(len(result_items), 1)
+        body = result_items[0]["body"]
+        self.assertEqual(body["resources"]["requested_device"], "auto")
+        self.assertEqual(body["resources"]["pipeline_device"], "cuda:0")
+        self.assertEqual(body["resources"]["frame_device_counts"], {"cuda:0": 10})
+        self.assertEqual(body["resources"]["fallback"]["attempted_frames"], 0)
+        self.assertEqual(body["suppressed_raw_valid_frames"], 0)
+        self.assertEqual(len(body["frames"]), 10)
+        self.assertTrue(all(frame["device"] == "cuda:0" for frame in body["frames"]))
+        self.assertEqual(body["overall"]["status"], "wearing_throughout")
 
 
 if __name__ == "__main__":

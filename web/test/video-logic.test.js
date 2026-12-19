@@ -30,6 +30,35 @@ test("maps frame status, progress stages, methods and reasons", () => {
   assert.equal(logic.reasonLabel("insufficient_valid_coverage", "有效画面覆盖不足，无法判断"), "有效画面覆盖不足，无法判断");
 });
 
+test("labels GPU/CPU devices and formats resource device summaries", () => {
+  assert.equal(logic.deviceLabel("cuda:0"), "GPU（cuda:0）");
+  assert.equal(logic.deviceLabel("cpu"), "CPU（cpu）");
+  assert.equal(logic.deviceLabel("0"), "0");
+  assert.equal(logic.deviceLabel(""), "—");
+  assert.equal(logic.formatDeviceSummary(null), "");
+  assert.equal(logic.formatDeviceSummary({}), "");
+  assert.equal(
+    logic.formatDeviceSummary({
+      requested_device: "0",
+      pipeline_device: "cuda:0",
+      frame_device_counts: { cpu: 5, "cuda:0": 20 },
+    }),
+    "请求设备 0 · 分类器设备 GPU（cuda:0） · 帧设备 GPU（cuda:0） 20 帧 / CPU（cpu） 5 帧",
+  );
+  assert.equal(
+    logic.formatDeviceSummary({ requested_device: "cpu", pipeline_device: "cpu", frame_device_counts: { cpu: 10 } }),
+    "分类器设备 CPU（cpu） · 帧设备 CPU（cpu） 10 帧",
+  );
+  assert.equal(
+    logic.formatDeviceSummary({ requested_device: "auto", frame_device_counts: { cpu: 3 } }),
+    "请求设备 auto · 帧设备 CPU（cpu） 3 帧",
+  );
+  assert.equal(
+    logic.formatDeviceSummary({ pipeline_device: "cuda:0", frame_device_counts: { cpu: 0, "cuda:0": 4 } }),
+    "分类器设备 GPU（cuda:0） · 帧设备 GPU（cuda:0） 4 帧",
+  );
+});
+
 test("formats bytes, seconds, clocks and ratios without fabricating values", () => {
   assert.equal(logic.formatBytes(0), "0 B");
   assert.equal(logic.formatBytes(1024), "1.0 KiB");

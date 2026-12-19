@@ -739,7 +739,23 @@ function videoResultFixture(overrides: Partial<VideoAnalysisResult> = {}): Video
       encoded_bytes: 100,
       device: "cpu",
     }],
-    resources: { processing_elapsed_ms: 123, peak_memory_mb: 64, sampled_frames: 25 },
+    resources: {
+      processing_elapsed_ms: 123,
+      peak_memory_mb: 64,
+      sampled_frames: 25,
+      requested_device: "0",
+      pipeline_device: "cuda:0",
+      frame_device_counts: { "cuda:0": 20, cpu: 5 },
+      fallback: {
+        attempted_frames: 3,
+        adopted_frames: 1,
+        skipped_near_blank_frames: 0,
+        skipped_dark_frames: 2,
+      },
+    },
+    suppressed_raw_valid_frames: 0,
+    suppressed_raw_valid_by_status: { wearing: 0, not_wearing: 0 },
+    suppressed_raw_valid: [],
     ...overrides,
   };
 }
@@ -1064,6 +1080,7 @@ test("video task creation reports progress and result, hides temp paths and clea
     const taskId = String(snapshot.task_id);
     assert.match(taskId, /^[0-9a-f-]{36}$/);
     assert.equal(snapshot.status, "processing");
+    assert.equal((snapshot.progress as VideoProgressEvent).stage, "validating");
     assert.equal(snapshot.sample_fps, 5);
     assert.equal(snapshot.method, VIDEO_DEFAULT_METHOD);
     assert.deepEqual(snapshot.video, VIDEO_PROBE_FIXTURE);
@@ -1082,17 +1099,27 @@ test("video task creation reports progress and result, hides temp paths and clea
       timestamp_ms: 2000,
       duration_ms: 5000,
       frame_index: 20,
+      pipeline_device: "cuda:0",
+      frame_device: "cuda:0",
     };
     video.emitProgress(taskId, event);
     const processing = json(await requestServer(running.port, "GET", `/api/video/${taskId}`));
     assert.equal(processing.status, "processing");
     assert.deepEqual(processing.progress, event);
+    assert.equal((processing.progress as VideoProgressEvent).pipeline_device, "cuda:0");
+    assert.equal((processing.progress as VideoProgressEvent).frame_device, "cuda:0");
     assert.equal(JSON.stringify(processing).includes(tempRoot), false);
 
     const result = videoResultFixture();
     video.emitResult(taskId, result);
     const finished = await waitForTask(running.port, taskId, (body) => body.status === "succeeded");
     assert.deepEqual(finished.result, result);
+    const finishedResult = finished.result as VideoAnalysisResult;
+    assert.equal(finishedResult.resources.pipeline_device, "cuda:0");
+    assert.equal(finishedResult.resources.requested_device, "0");
+    assert.deepEqual(finishedResult.resources.frame_device_counts, { "cuda:0": 20, cpu: 5 });
+    assert.equal(finishedResult.resources.fallback?.skipped_dark_frames, 2);
+    assert.equal(finishedResult.suppressed_raw_valid_frames, 0);
     assert.equal(finished.error, null);
     assert.equal((finished.progress as Record<string, unknown>).stage, "completed");
     assert.equal((finished.progress as Record<string, unknown>).percent, 100);
@@ -1400,6 +1427,12 @@ test("real Python worker analyzes a synthetic MP4 through the video endpoints", 
     assert.equal(cursor, result.video.duration_ms);
     assert.equal(total, result.video.duration_ms);
     assert.ok(result.resources.processing_elapsed_ms >= 0);
+    assert.equal(result.resources.requested_device, "cpu");
+    assert.equal(result.resources.pipeline_device, "cpu");
+    assert.deepEqual(result.resources.frame_device_counts, { cpu: 10 });
+    assert.ok(result.resources.fallback);
+    assert.equal(result.resources.fallback.skipped_dark_frames, 0);
+    assert.equal(result.suppressed_raw_valid_frames, 0);
     assert.equal(result.sample_fps, 2);
     assert.deepEqual(readdirSync(server.videoTasks!.tempRoot), []);
 

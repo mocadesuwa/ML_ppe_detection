@@ -298,6 +298,23 @@ class VideoEngineTests(unittest.TestCase):
                     self.assertIn("probabilities", frame)
                 self.assertIn("processing_elapsed_ms", result["resources"])
                 self.assertIn("peak_memory_mb", result["resources"])
+                self.assertEqual(result["resources"]["requested_device"], "cpu")
+                self.assertIsNone(result["resources"]["pipeline_device"])
+                self.assertEqual(result["resources"]["frame_device_counts"], {"cpu": expected_count})
+                self.assertEqual(
+                    result["resources"]["fallback"],
+                    {
+                        "attempted_frames": 0,
+                        "adopted_frames": 0,
+                        "skipped_near_blank_frames": 0,
+                        "skipped_dark_frames": 0,
+                    },
+                )
+                self.assertEqual(result["suppressed_raw_valid_frames"], 0)
+                self.assertEqual(
+                    result["suppressed_raw_valid_by_status"],
+                    {"wearing": 0, "not_wearing": 0},
+                )
                 self.assert_timeline(result, 5000)
 
     def test_overall_four_statuses_and_timeline_invariants(self) -> None:
@@ -561,7 +578,17 @@ class VideoEngineTests(unittest.TestCase):
         self.assertTrue(all(frame["status"] == "wearing" for frame in result["frames"]))
         self.assertTrue(all(frame["preprocessing"] == "gaussian_blur_fallback" for frame in result["frames"]))
         self.assertTrue(all(frame["quality_fallback_attempted"] for frame in result["frames"]))
+        self.assertTrue(all(frame["quality_fallback_skipped_reason"] is None for frame in result["frames"]))
         self.assertEqual(result["overall"]["status"], "wearing_throughout")
+        self.assertEqual(
+            result["resources"]["fallback"],
+            {
+                "attempted_frames": 25,
+                "adopted_frames": 25,
+                "skipped_near_blank_frames": 0,
+                "skipped_dark_frames": 0,
+            },
+        )
         self.assert_timeline(result, 5000)
 
         # Blank frames skip the fallback entirely.
@@ -572,7 +599,19 @@ class VideoEngineTests(unittest.TestCase):
         )
         self.assertEqual(len(blank_pipeline.calls), 25)
         self.assertTrue(all(not frame["quality_fallback_attempted"] for frame in blank_result["frames"]))
+        self.assertTrue(
+            all(frame["quality_fallback_skipped_reason"] == "near_blank" for frame in blank_result["frames"])
+        )
         self.assertEqual(blank_result["overall"]["status"], "unable_to_determine")
+        self.assertEqual(
+            blank_result["resources"]["fallback"],
+            {
+                "attempted_frames": 0,
+                "adopted_frames": 0,
+                "skipped_near_blank_frames": 25,
+                "skipped_dark_frames": 0,
+            },
+        )
         self.assert_timeline(blank_result, 5000)
 
         # A near-full-frame face box on a valid verdict must never become not_wearing.
@@ -609,6 +648,203 @@ class VideoEngineTests(unittest.TestCase):
         self.assertEqual(result["overall"]["status"], "unable_to_determine")
         self.assertEqual(result["durations_ms"]["not_wearing"], 0)
         self.assert_timeline(result, 5000)
+
+    def test_fallback_dark_guard_skips_silhouette_but_keeps_recoverable_frames(self) -> None:
+        metadata = VideoMetadata(duration_ms=5000, fps=5.0, frame_count=25, width=64, height=48)
+        yy, xx = np.indices((48, 64))
+
+        def gray_bgr(gray: np.ndarray) -> np.ndarray:
+            return np.repeat(gray.astype(np.uint8)[:, :, None], 3, axis=2)
+
+        def luma_stats(frame: np.ndarray) -> tuple[float, float]:
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            mean, _ = cv2.meanStdDev(gray)
+            return float(mean[0][0]), float(np.percentile(gray, 95))
+
+        # Near-silhouette frames: below mean and P95 thresholds (clip25-like).
+        silhouette = gray_bgr((xx + yy) % 25)
+        silhouette_mean, silhouette_p95 = luma_stats(silhouette)
+        self.assertLess(silhouette_mean, 25.0)
+        self.assertLess(silhouette_p95, 80.0)
+
+        # Mean passes but P95 is too dark (isolates the P95 branch).
+        p95_dark = gray_bgr((xx * 3 + yy * 5) % 80)
+        p95_dark_mean, p95_dark_p95 = luma_stats(p95_dark)
+        self.assertGreaterEqual(p95_dark_mean, 25.0)
+        self.assertLess(p95_dark_p95, 80.0)
+
+        # Sparse bright pixels push P95 up while global mean stays under threshold (isolates mean branch).
+        mean_dark_gray = np.zeros((48, 64), np.uint8)
+        mean_dark_gray[:3, :] = 255
+        mean_dark = gray_bgr(mean_dark_gray)
+        mean_dark_mean, mean_dark_p95 = luma_stats(mean_dark)
+        self.assertLess(mean_dark_mean, 25.0)
+        self.assertGreaterEqual(mean_dark_p95, 80.0)
+
+        # Moderate-dark textured frame resembling kept M5b clip14/unit test recovery frames.
+        moderate_gray = ((xx + yy) % 31).astype(np.uint8)
+        moderate_gray[:10, :] = (
+            ((xx[:10, :] * 3 + yy[:10, :] * 5) % 30) + 170
+        ).astype(np.uint8)
+        moderate = gray_bgr(moderate_gray)
+        moderate_mean, moderate_p95 = luma_stats(moderate)
+        self.assertGreaterEqual(moderate_mean, 25.0)
+        self.assertGreaterEqual(moderate_p95, 80.0)
+
+        class FallbackWouldRecoverPipeline:
+            """Base JPEG always no-face; a PNG fallback would be adopted as wearing."""
+
+            def __init__(self) -> None:
+                self.calls: list[dict] = []
+
+            def predict(self, content: bytes, *, include_face_box: bool = False) -> dict:
+                is_png = content[:8] == b"\x89PNG\r\n\x1a\n"
+                decoded = cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR)
+                self.calls.append(
+                    {
+                        "is_png": is_png,
+                        "decoded_shape": None if decoded is None else tuple(int(v) for v in decoded.shape),
+                    }
+                )
+                if is_png:
+                    return make_verdict(WEARING, "yolo_classified", confidence=0.95, face_box=(4, 4, 20, 20))
+                return make_verdict(UNKNOWN, "no_reliable_face", include_probabilities=False)
+
+        for name, frame in (
+            ("silhouette", silhouette),
+            ("p95_dark", p95_dark),
+            ("mean_dark", mean_dark),
+        ):
+            with self.subTest(case=name):
+                pipeline = FallbackWouldRecoverPipeline()
+                result = analyze_video(
+                    source=MemoryFrameSource(metadata, [(index * 200, frame.copy()) for index in range(25)]),
+                    pipeline=pipeline,
+                    sample_fps=5.0,
+                )
+                self.assertEqual(len(pipeline.calls), 25)
+                self.assertTrue(all(not call["is_png"] for call in pipeline.calls))
+                self.assertTrue(all(item["status"] == "unable" for item in result["frames"]))
+                self.assertTrue(all(item["reason"] == "no_reliable_face" for item in result["frames"]))
+                self.assertTrue(all(not item["quality_fallback_attempted"] for item in result["frames"]))
+                self.assertTrue(
+                    all(item["quality_fallback_skipped_reason"] == "too_dark" for item in result["frames"])
+                )
+                self.assertTrue(all(item["preprocessing"] == "original" for item in result["frames"]))
+                self.assertEqual(
+                    result["resources"]["fallback"],
+                    {
+                        "attempted_frames": 0,
+                        "adopted_frames": 0,
+                        "skipped_near_blank_frames": 0,
+                        "skipped_dark_frames": 25,
+                    },
+                )
+                self.assertEqual(result["overall"]["status"], "unable_to_determine")
+                self.assert_timeline(result, 5000)
+
+        # Recoverable moderate-dark frame still runs and adopts the fallback.
+        pipeline = FallbackWouldRecoverPipeline()
+        result = analyze_video(
+            source=MemoryFrameSource(metadata, [(index * 200, moderate.copy()) for index in range(25)]),
+            pipeline=pipeline,
+            sample_fps=5.0,
+        )
+        self.assertEqual(len(pipeline.calls), 50)
+        self.assertTrue(all(item["status"] == "wearing" for item in result["frames"]))
+        self.assertTrue(all(item["preprocessing"] == "gaussian_blur_fallback" for item in result["frames"]))
+        self.assertTrue(all(item["quality_fallback_attempted"] for item in result["frames"]))
+        self.assertTrue(all(item["quality_fallback_skipped_reason"] is None for item in result["frames"]))
+        self.assertEqual(
+            result["resources"]["fallback"],
+            {
+                "attempted_frames": 25,
+                "adopted_frames": 25,
+                "skipped_near_blank_frames": 0,
+                "skipped_dark_frames": 0,
+            },
+        )
+        self.assertEqual(result["overall"]["status"], "wearing_throughout")
+        self.assert_timeline(result, 5000)
+
+    def test_progress_and_resources_report_device_usage(self) -> None:
+        metadata = VideoMetadata(duration_ms=5000, fps=5.0, frame_count=25, width=16, height=16)
+        frames = [(index * 200, self.tiny_frame) for index in range(25)]
+        verdicts = []
+        for index in range(25):
+            if index < 5:
+                verdict = make_verdict(UNKNOWN, "no_reliable_face", include_probabilities=False)
+                verdict["device"] = "cpu"
+            else:
+                verdict = make_verdict(WEARING, "yolo_classified", confidence=0.9)
+                verdict["device"] = "cuda:0"
+            verdicts.append(verdict)
+        pipeline = ScriptedPipeline(verdicts)
+        pipeline.device = "cuda:0"
+        pipeline.requested_device = "auto"
+        events = []
+        result = analyze_video(
+            source=MemoryFrameSource(metadata, frames),
+            pipeline=pipeline,
+            device="cpu",
+            sample_fps=5.0,
+            progress=events.append,
+        )
+        resources = result["resources"]
+        self.assertEqual(resources["requested_device"], "auto")
+        self.assertEqual(resources["pipeline_device"], "cuda:0")
+        self.assertEqual(resources["frame_device_counts"], {"cpu": 5, "cuda:0": 20})
+        self.assertEqual(resources["fallback"]["skipped_near_blank_frames"], 5)
+        self.assertEqual(events[0]["stage"], "validating")
+        self.assertNotIn("pipeline_device", events[0])
+        analyzing = [event for event in events if event["stage"] == "analyzing"]
+        self.assertEqual(len(analyzing), 25)
+        self.assertTrue(all(event["pipeline_device"] == "cuda:0" for event in analyzing))
+        self.assertEqual([event["frame_device"] for event in analyzing], ["cpu"] * 5 + ["cuda:0"] * 20)
+        for stage in ("aggregating", "completed"):
+            event = next(item for item in events if item["stage"] == stage)
+            self.assertEqual(event["pipeline_device"], "cuda:0")
+        self.assertTrue(all(frame["device"] == "cpu" for frame in result["frames"][:5]))
+        self.assertTrue(all(frame["device"] == "cuda:0" for frame in result["frames"][5:]))
+        self.assert_timeline(result, 5000)
+
+    def test_suppressed_raw_valid_frames_are_reported_without_changing_verdict(self) -> None:
+        result, _, _ = self.memory_analysis(
+            ["unable"] * 5 + ["not_wearing"] + ["unable"] * 5,
+            duration_ms=5000,
+        )
+        self.assertEqual(result["overall"]["status"], "unable_to_determine")
+        self.assertEqual(result["durations_ms"], {"wearing": 0, "not_wearing": 0, "unable": 5000})
+        self.assertEqual(result["suppressed_raw_valid_frames"], 1)
+        self.assertEqual(result["suppressed_raw_valid_by_status"], {"wearing": 0, "not_wearing": 1})
+        self.assertEqual(len(result["suppressed_raw_valid"]), 1)
+        detail = result["suppressed_raw_valid"][0]
+        self.assertEqual(detail["timestamp_ms"], 1000)
+        self.assertEqual(detail["status"], "not_wearing")
+        self.assertEqual(detail["reason"], "yolo_classified")
+        self.assertEqual(detail["resolved_reason"], "awaiting_confirmation")
+        self.assert_timeline(result, 5000)
+
+        preserved = self.aggregate(["unable"] * 5 + ["not_wearing"] * 3 + ["wearing"] * 17)
+        self.assertEqual(preserved["overall"]["status"], "not_wearing_segment")
+        self.assertEqual(preserved["suppressed_raw_valid_frames"], 0)
+        self.assert_timeline(preserved, 5000)
+
+        frames = []
+        for index, status in enumerate(["unable"] * 5 + ["not_wearing"] + ["unable"] * 5):
+            frames.append(
+                {
+                    "timestamp_ms": index * 200,
+                    "status": status,
+                    "reason": "no_reliable_face" if status == "unable" else "yolo_classified",
+                }
+            )
+        comparison = compare_aggregation_methods(frames, 5000)
+        self.assertEqual(comparison["hysteresis"]["suppressed_raw_valid_frames"], 1)
+        self.assertEqual(
+            comparison["hysteresis"]["suppressed_raw_valid_by_status"],
+            {"wearing": 0, "not_wearing": 1},
+        )
 
     def test_validation_errors_use_clear_chinese_messages(self) -> None:
         with self.assertRaisesRegex(VideoValidationError, "未找到视频文件"):
@@ -847,6 +1083,9 @@ class VideoEngineTests(unittest.TestCase):
         self.assertEqual(result["frames"][0]["probabilities"], {})
         self.assertIsNone(result["frames"][0]["confidence"])
         self.assertIsNone(result["frames"][0]["pipeline_elapsed_ms"])
+        self.assertEqual(result["resources"]["requested_device"], "cpu")
+        self.assertIsNone(result["resources"]["pipeline_device"])
+        self.assertEqual(result["resources"]["frame_device_counts"], {"cpu": 25})
         self.assert_timeline(result)
 
     def test_default_pipeline_factory_is_used_when_omitted(self) -> None:

@@ -42,6 +42,14 @@ MAX_PLAUSIBLE_FACE_AREA_RATIO = 0.75
 # Second-chance deblocking blur for frames where no reliable face was found.
 FALLBACK_BLUR_KERNEL = (3, 3)
 FALLBACK_BLUR_SIGMA = 0.8
+# Severe under-exposure/near-silhouette guard for the second-chance fallback.
+# Diagnostic basis (M5_real/M5b): fallback-adopted dark-silhouette frames
+# (clip25) had global mean 10.75-10.92 / P95 24, while kept recovery frames had
+# clip02/05 mean ~150 / P95 ~220, M5b clip14 mean 47.8 / P95 188-189, and the
+# unit-test textured frame mean 126.4 / P95 208. These thresholds are a
+# defensive candidate, not a calibrated production gate for all dark faces.
+FALLBACK_MIN_FRAME_MEAN = 25.0
+FALLBACK_MIN_FRAME_P95 = 80.0
 # Lossless PNG fallback payloads must still be accepted by the shared image
 # entry (8 MiB limit); otherwise the fallback is skipped.
 MAX_FALLBACK_PNG_BYTES = 8 * 1024 * 1024
@@ -72,6 +80,33 @@ def resolve_pipeline(pipeline: object, device: str) -> object:
     return create_inference_pipeline(device)
 
 
+def _string_attribute(obj: object, name: str) -> str | None:
+    try:
+        value = getattr(obj, name, None)
+    except Exception:
+        return None
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped:
+            return stripped
+    return None
+
+
+def _pipeline_device(pipeline: object) -> str | None:
+    """Report the pipeline's currently effective device string when available."""
+    return _string_attribute(pipeline, "device")
+
+
+def _requested_device(pipeline: object, engine_device: str) -> str | None:
+    """Report the requested device, preferring the injected pipeline's own setting."""
+    requested = _string_attribute(pipeline, "requested_device")
+    if requested is not None:
+        return requested
+    if isinstance(engine_device, str) and engine_device.strip():
+        return engine_device.strip()
+    return None
+
+
 def _emit_progress(
     progress: Callable[[dict[str, Any]], None] | None,
     *,
@@ -81,18 +116,23 @@ def _emit_progress(
     timestamp_ms: int,
     duration_ms: int,
     frame_index: int = 0,
+    pipeline_device: str | None = None,
+    frame_device: str | None = None,
 ) -> None:
     if progress is not None:
-        progress(
-            {
-                "stage": stage,
-                "percent": round(float(percent), 1),
-                "sampled_frames": sampled_frames,
-                "timestamp_ms": timestamp_ms,
-                "duration_ms": duration_ms,
-                "frame_index": frame_index,
-            }
-        )
+        event: dict[str, Any] = {
+            "stage": stage,
+            "percent": round(float(percent), 1),
+            "sampled_frames": sampled_frames,
+            "timestamp_ms": timestamp_ms,
+            "duration_ms": duration_ms,
+            "frame_index": frame_index,
+        }
+        if pipeline_device:
+            event["pipeline_device"] = pipeline_device
+        if frame_device:
+            event["frame_device"] = frame_device
+        progress(event)
 
 
 def _normalize_face_box(value: object) -> list[int] | None:
@@ -134,6 +174,26 @@ def _near_blank_frame(frame_image: object) -> bool:
         return True
 
 
+def _too_dark_for_fallback(frame_image: object) -> bool:
+    """True for severely under-exposed/near-silhouette frames.
+
+    Deblocking blur cannot recover facial structure from a near-silhouette;
+    running the second inference only adds cost and can create false faces.
+    """
+    import cv2
+    import numpy as np
+
+    try:
+        gray = cv2.cvtColor(frame_image, cv2.COLOR_BGR2GRAY)
+        mean, _ = cv2.meanStdDev(gray)
+        return (
+            float(mean[0][0]) < FALLBACK_MIN_FRAME_MEAN
+            or float(np.percentile(gray, 95)) < FALLBACK_MIN_FRAME_P95
+        )
+    except Exception:
+        return True
+
+
 def _analyze_frame(
     sampled: object,
     *,
@@ -166,39 +226,45 @@ def _analyze_frame(
     prediction = pipeline.predict(content, include_face_box=include_face_box)  # type: ignore[attr-defined]
     preprocessing = "original"
     fallback_attempted = False
+    fallback_skipped_reason: str | None = None
     if isinstance(prediction, Mapping):
         base_label_value = prediction.get("label")
         base_label = str(base_label_value) if base_label_value else UNKNOWN
         base_reason = prediction.get("reason")
-        if base_label == UNKNOWN and str(base_reason or "") == "no_reliable_face" and not _near_blank_frame(frame_image):
-            # A mild deblocking blur recovers faces lost to video codec artifacts
-            # while the lossless payload avoids a second lossy JPEG pass.
-            fallback_attempted = True
-            blurred = cv2.GaussianBlur(frame_image, FALLBACK_BLUR_KERNEL, FALLBACK_BLUR_SIGMA)
-            try:
-                fallback_ok, fallback_buffer = cv2.imencode(
-                    ".png",
-                    blurred,
-                    [int(cv2.IMWRITE_PNG_COMPRESSION), 3],
-                )
-                fallback_content = fallback_buffer.tobytes() if fallback_ok else b""
-            except Exception:
-                fallback_content = b""
-            if fallback_content and len(fallback_content) <= MAX_FALLBACK_PNG_BYTES:
-                fallback_prediction = pipeline.predict(  # type: ignore[attr-defined]
-                    fallback_content, include_face_box=include_face_box
-                )
-                if isinstance(fallback_prediction, Mapping):
-                    fallback_label_value = fallback_prediction.get("label")
-                    fallback_label = str(fallback_label_value) if fallback_label_value else UNKNOWN
-                    fallback_box = _normalize_face_box(fallback_prediction.get("face_box"))
-                    if (
-                        fallback_label in (WEARING, NOT_WEARING)
-                        and not _implausible_face_box(fallback_box, width, height)
-                    ):
-                        prediction = fallback_prediction
-                        content = fallback_content
-                        preprocessing = "gaussian_blur_fallback"
+        if base_label == UNKNOWN and str(base_reason or "") == "no_reliable_face":
+            if _near_blank_frame(frame_image):
+                fallback_skipped_reason = "near_blank"
+            elif _too_dark_for_fallback(frame_image):
+                fallback_skipped_reason = "too_dark"
+            else:
+                # A mild deblocking blur recovers faces lost to video codec artifacts
+                # while the lossless payload avoids a second lossy JPEG pass.
+                fallback_attempted = True
+                blurred = cv2.GaussianBlur(frame_image, FALLBACK_BLUR_KERNEL, FALLBACK_BLUR_SIGMA)
+                try:
+                    fallback_ok, fallback_buffer = cv2.imencode(
+                        ".png",
+                        blurred,
+                        [int(cv2.IMWRITE_PNG_COMPRESSION), 3],
+                    )
+                    fallback_content = fallback_buffer.tobytes() if fallback_ok else b""
+                except Exception:
+                    fallback_content = b""
+                if fallback_content and len(fallback_content) <= MAX_FALLBACK_PNG_BYTES:
+                    fallback_prediction = pipeline.predict(  # type: ignore[attr-defined]
+                        fallback_content, include_face_box=include_face_box
+                    )
+                    if isinstance(fallback_prediction, Mapping):
+                        fallback_label_value = fallback_prediction.get("label")
+                        fallback_label = str(fallback_label_value) if fallback_label_value else UNKNOWN
+                        fallback_box = _normalize_face_box(fallback_prediction.get("face_box"))
+                        if (
+                            fallback_label in (WEARING, NOT_WEARING)
+                            and not _implausible_face_box(fallback_box, width, height)
+                        ):
+                            prediction = fallback_prediction
+                            content = fallback_content
+                            preprocessing = "gaussian_blur_fallback"
     measured_elapsed_ms = round((perf_counter() - predict_started) * 1000.0, 2)
     if not isinstance(prediction, Mapping):
         raise RuntimeError("推理管线返回结果格式无效。")
@@ -268,6 +334,7 @@ def _analyze_frame(
         "probabilities": probabilities,
         "preprocessing": preprocessing,
         "quality_fallback_attempted": fallback_attempted,
+        "quality_fallback_skipped_reason": fallback_skipped_reason,
         "elapsed_ms": measured_elapsed_ms,
         "pipeline_elapsed_ms": pipeline_elapsed_ms,
         "encoded_bytes": len(content),
@@ -345,6 +412,7 @@ def analyze_video(
                     if metadata.duration_ms > 0
                     else 0.0
                 )
+                record_device = record.get("device")
                 _emit_progress(
                     progress,
                     stage="analyzing",
@@ -353,6 +421,8 @@ def analyze_video(
                     timestamp_ms=timestamp_ms,
                     duration_ms=metadata.duration_ms,
                     frame_index=int(record["frame_index"]),
+                    pipeline_device=_pipeline_device(pipeline_obj),
+                    frame_device=record_device if isinstance(record_device, str) and record_device else None,
                 )
         finally:
             close_iterator = getattr(iterator, "close", None)
@@ -368,6 +438,7 @@ def analyze_video(
             sampled_frames=len(frames),
             timestamp_ms=metadata.duration_ms,
             duration_ms=metadata.duration_ms,
+            pipeline_device=_pipeline_device(pipeline_obj),
         )
         aggregation = aggregate_frames(
             frames,
@@ -398,6 +469,9 @@ def analyze_video(
             "valid_wearing_rate": aggregation["valid_wearing_rate"],
             "longest_unable_ms": aggregation["longest_unable_ms"],
             "total_duration_ms": aggregation["total_duration_ms"],
+            "suppressed_raw_valid_frames": aggregation["suppressed_raw_valid_frames"],
+            "suppressed_raw_valid_by_status": aggregation["suppressed_raw_valid_by_status"],
+            "suppressed_raw_valid": aggregation["suppressed_raw_valid"],
             "segments": aggregation["segments"],
             "frames": frames,
         }
@@ -407,11 +481,38 @@ def analyze_video(
                 metadata.duration_ms,
                 config=aggregation_config,
             )
+        frame_device_counts: dict[str, int] = {}
+        fallback_attempted_frames = 0
+        fallback_adopted_frames = 0
+        fallback_skipped_near_blank = 0
+        fallback_skipped_dark = 0
+        for record in frames:
+            record_device = record.get("device")
+            if isinstance(record_device, str) and record_device:
+                frame_device_counts[record_device] = frame_device_counts.get(record_device, 0) + 1
+            if record.get("quality_fallback_attempted"):
+                fallback_attempted_frames += 1
+            if record.get("preprocessing") == "gaussian_blur_fallback":
+                fallback_adopted_frames += 1
+            skip_reason = record.get("quality_fallback_skipped_reason")
+            if skip_reason == "near_blank":
+                fallback_skipped_near_blank += 1
+            elif skip_reason == "too_dark":
+                fallback_skipped_dark += 1
         elapsed_ms = round((perf_counter() - started) * 1000.0, 2)
         result["resources"] = {
             "processing_elapsed_ms": elapsed_ms,
             "peak_memory_mb": peak_memory_mb(),
             "sampled_frames": len(frames),
+            "requested_device": _requested_device(pipeline_obj, device),
+            "pipeline_device": _pipeline_device(pipeline_obj),
+            "frame_device_counts": dict(sorted(frame_device_counts.items())),
+            "fallback": {
+                "attempted_frames": fallback_attempted_frames,
+                "adopted_frames": fallback_adopted_frames,
+                "skipped_near_blank_frames": fallback_skipped_near_blank,
+                "skipped_dark_frames": fallback_skipped_dark,
+            },
         }
         _emit_progress(
             progress,
@@ -420,6 +521,7 @@ def analyze_video(
             sampled_frames=len(frames),
             timestamp_ms=metadata.duration_ms,
             duration_ms=metadata.duration_ms,
+            pipeline_device=_pipeline_device(pipeline_obj),
         )
         return result
     finally:

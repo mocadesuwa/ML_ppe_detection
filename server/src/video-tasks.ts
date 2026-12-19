@@ -276,6 +276,9 @@ export class VideoTaskManager {
       this.active = record;
       record.status = "processing";
       record.startedAt = Date.now();
+      // The engine's first event is "validating"; do not report the queued
+      // stage while the task is already processing and waiting for it.
+      record.progress = { ...record.progress, stage: "validating" };
       const handlers: VideoAnalysisHandlers = {
         onProgress: (event) => {
           if (record.finishPromise || record.status !== "processing") {

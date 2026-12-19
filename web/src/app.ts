@@ -130,6 +130,8 @@
     timestamp_ms?: number;
     duration_ms?: number;
     frame_index?: number;
+    pipeline_device?: string | null;
+    frame_device?: string | null;
   }
 
   interface VideoFrame {
@@ -200,6 +202,15 @@
       processing_elapsed_ms?: number;
       peak_memory_mb?: number | null;
       sampled_frames?: number;
+      requested_device?: string | null;
+      pipeline_device?: string | null;
+      frame_device_counts?: Record<string, number>;
+      fallback?: {
+        attempted_frames?: number;
+        adopted_frames?: number;
+        skipped_near_blank_frames?: number;
+        skipped_dark_frames?: number;
+      };
     };
   }
 
@@ -225,6 +236,8 @@
     frameStatusLabel(status: unknown, fallback?: unknown): string;
     stageLabel(stage: unknown): string;
     methodLabel(method: unknown): string;
+    deviceLabel(device: unknown): string;
+    formatDeviceSummary(resources: unknown): string;
     reasonLabel(reason: unknown, fallback?: unknown): string;
     formatBytes(bytes: unknown): string;
     formatDurationSeconds(seconds: unknown): string;
@@ -1181,7 +1194,7 @@
       metaParts.push(`${Math.round(frame.encoded_bytes)} 字节`);
     }
     if (typeof frame.device === "string" && frame.device) {
-      metaParts.push(frame.device);
+      metaParts.push(`设备 ${VideoLogic.deviceLabel(frame.device)}`);
     }
     element("video-detail-meta").textContent = metaParts.join(" · ");
   }
@@ -1429,6 +1442,10 @@
           && Number.isFinite(result.resources.peak_memory_mb)) {
         timingParts.push(`峰值内存 ${result.resources.peak_memory_mb} MB`);
       }
+      const deviceSummary = VideoLogic.formatDeviceSummary(result.resources);
+      if (deviceSummary) {
+        timingParts.push(deviceSummary);
+      }
     }
     element("video-result-timing").textContent = timingParts.join(" · ");
     element("video-result-meta").hidden = metaParts.length === 0 && timingParts.length === 0;
@@ -1528,6 +1545,16 @@
       ];
       if (progress && typeof progress.frame_index === "number" && Number.isFinite(progress.frame_index)) {
         detailParts.push(`源帧 #${progress.frame_index}`);
+      }
+      const pipelineDevice = progress && typeof progress.pipeline_device === "string"
+        ? progress.pipeline_device.trim() : "";
+      const frameDevice = progress && typeof progress.frame_device === "string"
+        ? progress.frame_device.trim() : "";
+      if (frameDevice && (!pipelineDevice || frameDevice.toLowerCase() !== pipelineDevice.toLowerCase())) {
+        detailParts.push(`本帧设备 ${VideoLogic.deviceLabel(frameDevice)}`);
+      }
+      if (pipelineDevice) {
+        detailParts.push(`分类器设备 ${VideoLogic.deviceLabel(pipelineDevice)}`);
       }
       updateVideoProgressUI({ stage, percent, indeterminate: false, detail: detailParts.join(" · ") });
       return;

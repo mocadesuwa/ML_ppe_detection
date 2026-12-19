@@ -222,6 +222,22 @@ test("validates all three verdicts and rejects malformed prediction fields", () 
   }
 });
 
+test("accepts optional video progress device fields and rejects malformed ones", () => {
+  const event = {
+    stage: "analyzing",
+    percent: 40,
+    sampled_frames: 2,
+    timestamp_ms: 1000,
+    duration_ms: 5000,
+    frame_index: 5,
+  };
+  assert.equal(isVideoProgressEvent(event), true);
+  assert.equal(isVideoProgressEvent({ ...event, pipeline_device: "cuda:0", frame_device: "cpu" }), true);
+  assert.equal(isVideoProgressEvent({ ...event, pipeline_device: null, frame_device: null }), true);
+  assert.equal(isVideoProgressEvent({ ...event, pipeline_device: 7 }), false);
+  assert.equal(isVideoProgressEvent({ ...event, frame_device: "" }), false);
+});
+
 const FAKE_VIDEO_WORKER = String.raw`
 function frame(value) {
   const content = Buffer.from(JSON.stringify(value), "utf8");
@@ -242,7 +258,15 @@ const RESULT = {
   total_duration_ms: 5000,
   segments: [{ start_ms: 0, end_ms: 5000, duration_ms: 5000, start_s: 0, end_s: 5, duration_s: 5, status: "wearing", status_cn: "佩戴", reason: "x", reason_cn: "x", reasons: [], evidence_frames: [] }],
   frames: [],
-  resources: { processing_elapsed_ms: 10, peak_memory_mb: 10, sampled_frames: 10 }
+  resources: {
+    processing_elapsed_ms: 10,
+    peak_memory_mb: 10,
+    sampled_frames: 10,
+    requested_device: "0",
+    pipeline_device: "cuda:0",
+    frame_device_counts: { "cuda:0": 10 },
+    fallback: { attempted_frames: 0, adopted_frames: 0, skipped_near_blank_frames: 0, skipped_dark_frames: 0 }
+  }
 };
 process.stdout.write(frame({
   type: "ready",
@@ -279,8 +303,8 @@ function handle(header) {
       send({ type: "video_progress", id: header.id, event: { stage: "validating", percent: 0, sampled_frames: 0, timestamp_ms: 0, duration_ms: 5000, frame_index: 0 } });
       return;
     }
-    send({ type: "video_progress", id: header.id, event: { stage: "analyzing", percent: 40, sampled_frames: 2, timestamp_ms: 1000, duration_ms: 5000, frame_index: 5 } });
-    send({ type: "video_progress", id: header.id, event: { stage: "completed", percent: 100, sampled_frames: 10, timestamp_ms: 5000, duration_ms: 5000, frame_index: 0 } });
+    send({ type: "video_progress", id: header.id, event: { stage: "analyzing", percent: 40, sampled_frames: 2, timestamp_ms: 1000, duration_ms: 5000, frame_index: 5, pipeline_device: "cuda:0", frame_device: "cuda:0" } });
+    send({ type: "video_progress", id: header.id, event: { stage: "completed", percent: 100, sampled_frames: 10, timestamp_ms: 5000, duration_ms: 5000, frame_index: 0, pipeline_device: "cuda:0" } });
     send({ type: "video_result", id: header.id, status: 200, body: RESULT });
     return;
   }
@@ -350,7 +374,13 @@ test("streams video progress, returns results and cancels running tasks", async 
     assert.equal(resultError, null);
     assert.deepEqual(progress.map((event) => event.stage), ["analyzing", "completed"]);
     assert.equal(progress[1].percent, 100);
-    assert.equal((result as unknown as { overall: { status: string } }).overall.status, "wearing_throughout");
+    assert.equal(progress[0].pipeline_device, "cuda:0");
+    assert.equal(progress[0].frame_device, "cuda:0");
+    assert.equal(progress[1].pipeline_device, "cuda:0");
+    const resultBody = result as unknown as VideoAnalysisResult;
+    assert.equal(resultBody.overall.status, "wearing_throughout");
+    assert.equal(resultBody.resources.pipeline_device, "cuda:0");
+    assert.deepEqual(resultBody.resources.frame_device_counts, { "cuda:0": 10 });
 
     let cancelled = false;
     let progressSeen!: () => void;
