@@ -1,5 +1,7 @@
 # 护目镜识别 Round4 交付报告（2026-12-19）
 
+> Round10 退役注记（2026-12-19 北京时间）：视频模块已按用户决定彻底下线并归档至 `.archive/video/round10/`；本文保留当时历史事实与数据，不再作为现行操作/入口。
+
 本报告汇总 Round4 经理（OpenCode DeepSeek V4.1 Flash 1214 MAX）与工作组（`opencode` / `opencode-go/deepseek-v4.1-flash`，关键任务 `variant=max`）的执行结果。仅本机执行，未做远程部署/SSH；生产与回滚权重未替换。过程证据在本地忽略目录 `dataset/interim/codebuddy1/round4/`，逐图清单/原图/权重/日志不纳入 Git。详细阶段记录已追加到 [goggles-next-iteration-progress.md](goggles-next-iteration-progress.md)。
 
 ## 1. 里程碑结论

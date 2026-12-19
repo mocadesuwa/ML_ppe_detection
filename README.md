@@ -105,6 +105,7 @@ python -m scripts.predict --image "D:\照片"
 - 支持静态 JPG、JPEG、PNG、BMP 和 WebP。单张最多 8 MiB，宽高各至少 16 像素，总像素最多 1600 万。
 - 护目镜应正确覆盖双眼。普通眼镜、太阳镜和推到额头上的护目镜均按未佩戴处理。
 - 多人、背脸、没有可靠人脸或佩戴证据不足时，可能返回“无法判断”。建议换用眼部清晰、正面可见的单人照。
+- 活动应用仅支持本机静态单人图片与前后端。视频模块已按 Round 10 决定彻底下线，素材/代码/标注/许可归档至 `.archive/video/round10/`，不再作为活动入口。
 - 分类分数只反映模型对当前裁片的判断。项目用于课程演示和实验，实验室安全检查仍需人工确认。
 
 ## 个人配置
@@ -154,7 +155,7 @@ val:
 
 ### 启动训练
 
-训练默认读取 DS-REF-01 新布局的整图分类数据 `dataset/goggles`（1,000 张硬链接原图，train/val/test 700/150/150，附 `manifest.csv` 与 `groups.json`）、保留集 `dataset/goggles/test`，以及 [goggles_yolo.yaml](configs/goggles_yolo.yaml) 中的人脸定位权重和初始分类权重。训练用的眼部裁片在 `--start` 后由原图重建到 `.cache/dataset_work/temporary/course1000_eye_crops/<实验名>/`，不会写回 `dataset/`。`dataset/` 是只读 DS-REF-01 资产：`dataset/originals/` 保存原图与来源/许可，`dataset/goggles/` 是整图分类标签视图，`dataset/faces/` 保存真实人脸框图，`dataset/challenge/` 与 `dataset/videos/` 保存挑战与视频资产，`dataset/metadata/` 记录版本、统计、校验、排除与派生关系；布局见 [DS-REF-01 计划](docs/plans/dataset_physical_restructure.md)，来源与许可见[数据来源](docs/data_sources/README.md)。旧数据树、旧裁片缓存和旧转换命令已退役，历史复现按历史提交与归档记录处理，不作为现役入口。已有三份推理权重仍不足以复现训练。
+训练默认读取 DS-REF-01 新布局的整图分类数据 `dataset/goggles`（1,000 张硬链接原图，train/val/test 700/150/150，附 `manifest.csv` 与 `groups.json`）、保留集 `dataset/goggles/test`，以及 [goggles_yolo.yaml](configs/goggles_yolo.yaml) 中的人脸定位权重和初始分类权重。训练用的眼部裁片在 `--start` 后由原图重建到 `.cache/dataset_work/temporary/course1000_eye_crops/<实验名>/`，不会写回 `dataset/`。`dataset/` 是只读 DS-REF-01 资产：`dataset/originals/` 保存原图与来源/许可，`dataset/goggles/` 是整图分类标签视图，`dataset/faces/` 保存真实人脸框图，`dataset/challenge/` 保存挑战资产，`dataset/metadata/` 记录版本、统计、校验、排除、派生关系与冻结快照；活动 dataset 根仅含 `README.md` 与 `originals/`、`goggles/`、`faces/`、`challenge/`、`metadata/`。视频模块已按 Round 10 决定彻底下线，`dataset/videos/` 已退役移出活动目录，视频素材/代码/标注/许可归档至 `.archive/video/round10/`，不再作为活动入口；冻结快照中的历史视频引用只读保留。布局见 [DS-REF-01 计划](docs/plans/dataset_physical_restructure.md)，来源与许可见[数据来源](docs/data_sources/README.md)。旧数据树、旧裁片缓存和旧转换命令已退役，历史复现按历史提交与归档记录处理，不作为现役入口。已有三份推理权重仍不足以复现训练。
 
 ```powershell
 python -m scripts.train

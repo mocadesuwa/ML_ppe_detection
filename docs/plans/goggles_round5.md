@@ -1,5 +1,7 @@
 # Round 5 执行计划与任务板（2026-12-19 北京时间）
 
+> Round10 退役注记（2026-12-19 北京时间）：视频模块已按用户决定彻底下线并归档至 `.archive/video/round10/`；本文保留当时历史事实与数据，不再作为现行操作/入口。
+
 > **历史归档/收尾状态（2026-12-19 更新）**：本文为 Round5 原计划与过程任务板，仅作历史追溯，不再作为现行操作指南或派工依据。R5-01 已由 [DS-REF-01](dataset_physical_restructure.md) 取代并关闭；R5-04 约 250 张外部补样配额作废，外部检索/下载/扩充永久停止；E07 seed42 维持 `FAIL_STOP_NO_SEED_EXPANSION` 只读保留（未扩种子、未消费封存 test 选模、未替换生产/回滚权重）；临时产物统一在项目根 `.cache/dataset_work/`，正式数据仅按 DS-REF-01 布局使用，旧 `dataset/raw|processed|interim` 与 `path_map` 只用于显式历史复现，不得重建旧树；现行规范见 [AGENTS.md](../../AGENTS.md)、[开发规范 v1.0](../agent_development_standard.md) 与本地 `AGENT_HANDOFF.md`。
 
 - 经理：OpenCode DeepSeek V4.1 Flash 1214（opencode / opencode-go/deepseek-v4.1-flash，MAX）。工作组：同模型 1214 默认参数，实验设计/误判归因/独立复核/关键实现可用 `variant=max`。

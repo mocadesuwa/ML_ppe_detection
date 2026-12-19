@@ -1,5 +1,7 @@
 # 护目镜识别下一轮迭代进展（M0–M7）
 
+> Round10 退役注记（2026-12-19 北京时间）：视频模块已按用户决定彻底下线并归档至 `.archive/video/round10/`；本文保留当时历史事实与数据，不再作为现行操作/入口。
+
 北京时间 2026-12-19。经理：OpenCode DeepSeek V4.1 Flash 1214（`opencode` / `opencode-go/deepseek-v4.1-flash`，variant=max）。工作组：`opencode` / `opencode-go/deepseek-v4.1-flash` 默认参数；原指定的 Zcode GLM 5.4（`acpRegistry_glm_agent` / `glm-5.4`）因缺少 Z.AI API key 不可用，已上报并在用户明确授权后切换工作模型。本机数据、逐图评审与运行产物保留在忽略目录 `dataset/` 与 `.cache/`，不纳入 Git。
 
 ## M0 工程与性能基线（2026-12-19 01:10 验收通过）

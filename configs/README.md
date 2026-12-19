@@ -4,7 +4,7 @@
 
 ## 单一演示配置（演示选择：course1000-e06-seed123-demo）
 
-网页、单图/批量预测与开发集验证共用 `src/inference/goggles_yolo.py` 的 `create_inference_pipeline()` 和同一套常驻单管线（单 worker 只加载一套固定模型，不提供模型选择/切换 UI，不启用多模型或 S2/ensemble）。当前演示默认佩戴分类器为 course1000 训练的最佳单模型 E06 seed123（`course1000-e06-seed123-demo`，训练集 `course1000_v1_20261219`，**仅演示选择、非生产门槛达标**；正式生产记录仍为 `docs/releases/production-2026-12-16.md` 的 `course300-20261216`）。活跃配置只使用 `weights/` 下三条标准权重：
+网页、单图/批量预测与开发集验证共用 `src/inference/goggles_yolo.py` 的 `create_inference_pipeline()` 和同一套常驻单管线（单 worker 只加载一套固定模型，不提供模型选择/切换 UI，不启用多模型或 S2/ensemble）。当前活动应用仅支持本机静态单人图片与前后端；视频模块已按 Round 10 决定彻底下线并归档至 `.archive/video/round10/`，不再作为活动入口，下列命令与流程均为图片口径。当前演示默认佩戴分类器为 course1000 训练的最佳单模型 E06 seed123（`course1000-e06-seed123-demo`，训练集 `course1000_v1_20261219`，**仅演示选择、非生产门槛达标**；正式生产记录仍为 `docs/releases/production-2026-12-16.md` 的 `course300-20261216`）。活跃配置只使用 `weights/` 下三条标准权重：
 
 | 角色 | 标准路径 | 文档别名（旧名，仅历史兼容） | SHA-256 | 字节 |
 | --- | --- | --- | --- | ---: |
@@ -98,6 +98,6 @@ python -m scripts.predict photo.jpg --device cpu
 - 验证结束时，中文摘要写入标准错误流，原有 JSON 保留在标准输出。运行 `python -m scripts.val > val.json` 可将 JSON 单独保存，终端仍显示摘要。端到端准确率的分母包括输入被拒收的图片。
 - **预测**接受一张原图或一个图片文件夹，默认调用与网页相同的三份权重和推理代码。实验权重可通过 `--weights` 显式指定。
 
-当前 DS-REF-01 正式目录为：`dataset/originals/`（1,201 个原图/固定替代项规范文件及 `sources.csv`、`licenses.json`）、`dataset/goggles/`（1,000 张分类数据及 `manifest.csv`、`groups.json`）、`dataset/faces/`（255 图/255 标签的真实人脸框数据，`data.yaml` 相对路径 `path: .`，无 test 空壳）、`dataset/challenge/`、`dataset/videos/` 与 `dataset/metadata/`（版本、校验和、来源与冻结快照）。活动加载只读这些路径和 metadata 证据，不使用 `dataset/raw`、`dataset/processed`、`dataset/interim` 或 `dataset/path_map.v1.json`；旧路径、映射、归档与回滚副本仅用于显式历史复现，不得在正式 `dataset/` 重建。请按只读冻结数据使用这些路径；仓库仅发布代码和汇总报告。[实验版本与结果](../docs/reports/goggles_two_stage_benchmarks.md)
+当前 DS-REF-01 正式目录为：`dataset/originals/`（1,201 个原图/固定替代项规范文件及 `sources.csv`、`licenses.json`）、`dataset/goggles/`（1,000 张分类数据及 `manifest.csv`、`groups.json`）、`dataset/faces/`（255 图/255 标签的真实人脸框数据，`data.yaml` 相对路径 `path: .`，无 test 空壳）、`dataset/challenge/` 与 `dataset/metadata/`（版本、校验和、来源与冻结快照）；活动 dataset 根仅含 `README.md` 与 `originals/`、`goggles/`、`faces/`、`challenge/`、`metadata/`。`dataset/videos/` 已随 Round 10 视频模块退役移出活动目录，视频素材/代码/标注/许可归档至 `.archive/video/round10/`，不再作为活动入口；冻结快照中的历史视频引用只读保留。活动加载只读上述路径和 metadata 证据，不使用 `dataset/raw`、`dataset/processed`、`dataset/interim` 或 `dataset/path_map.v1.json`；旧路径、映射、归档与回滚副本仅用于显式历史复现，不得在正式 `dataset/` 重建。请按只读冻结数据使用这些路径；仓库仅发布代码和汇总报告。[实验版本与结果](../docs/reports/goggles_two_stage_benchmarks.md)
 
 正式训练辅助代码在 `scripts/goggles_training.py`。不含发布版反向排除的历史实验应在独立工作树使用历史提交 `4a8e5c2` 的代码复现，不要改用发布入口重算旧结果。

@@ -1,6 +1,6 @@
 # 网页服务部署、接口与资源占用
 
-识别页面没有桌面客户端：Node.js 服务提供 HTTP、静态文件与进程管理，常驻 Python 子进程负责模型推理。Python 环境、依赖和模型安装仍按 [README](../README.md) 完成，本页说明构建产物、启动停止、本机接口、回环访问、反向代理与资源占用。本机演示固定单一模型 `course1000-e06-seed123-demo`（course1000 训练 E06 seed123，训练集 `course1000_v1_20261219`，仅演示选择、非生产门槛达标；CPU、单 worker、单常驻管线；正式生产记录仍为 course300-20261216）。启动检查、三情景与故障处理见 [演示操作指南](../docs/round7-demo-guide.md)，演示切换记录见 [demo-2026-12-19-course1000-e06-seed123.md](../docs/releases/demo-2026-12-19-course1000-e06-seed123.md)。
+识别页面没有桌面客户端：Node.js 服务提供 HTTP、静态文件与进程管理，常驻 Python 子进程负责模型推理。Python 环境、依赖和模型安装仍按 [README](../README.md) 完成，本页说明构建产物、启动停止、本机接口、回环访问、反向代理与资源占用。本机演示固定单一模型 `course1000-e06-seed123-demo`（course1000 训练 E06 seed123，训练集 `course1000_v1_20261219`，仅演示选择、非生产门槛达标；CPU、单 worker、单常驻管线；正式生产记录仍为 course300-20261216）。Round 10 起视频模块已按用户决定彻底下线并归档至 `.archive/video/round10/`，活动服务仅支持本机静态单人图片与前后端，不再提供视频上传/分析入口；`/api/video`、`/api/video/*` 路由不可用（返回 404），`/video-logic.js` 不再提供，`/api/models` 不再暴露视频能力字段。启动检查、三情景与故障处理见 [演示操作指南](../docs/round7-demo-guide.md)，演示切换记录见 [demo-2026-12-19-course1000-e06-seed123.md](../docs/releases/demo-2026-12-19-course1000-e06-seed123.md)。
 
 ## 服务目录与请求路径
 
@@ -42,7 +42,7 @@ node server/dist/src/main.js --device cpu --port 8765
 Local goggles demo: http://127.0.0.1:8765
 ```
 
-浏览器打开该地址即可上传单人原图。停止时在运行窗口按 Ctrl+C（Windows 与 Linux 均可），Linux 下也可向 Node 进程发送 SIGTERM；服务会拒绝待处理请求、停止监听、结束自己启动的 Python 进程、取消并清理视频任务临时目录并释放端口。
+浏览器打开该地址即可上传单人原图。停止时在运行窗口按 Ctrl+C（Windows 与 Linux 均可），Linux 下也可向 Node 进程发送 SIGTERM；服务会拒绝待处理请求、停止监听、结束自己启动的 Python 进程并释放端口。
 
 常用参数：
 
@@ -54,7 +54,7 @@ Local goggles demo: http://127.0.0.1:8765
 
 反向代理需转发 `GET /api/queue` 和 `X-Queue-Id` 请求头，并在用户断开时关闭上游请求。读取超时需覆盖上传 15 秒、排队最长 60 秒和推理。若代理对 `POST /api/predict` 按 IP 限流，共用同一出口的用户可能在入队前收到 HTTP 429。
 
-首次请求需要加载模型，可能等待数秒到十几秒；之后同一进程复用单一常驻管线。服务不写入上传图片，也不保存识别结果；视频临时目录按任务隔离并在完成、失败、取消或关闭时清理。
+首次请求需要加载模型，可能等待数秒到十几秒；之后同一进程复用单一常驻管线。服务不写入上传图片，也不保存识别结果；上传图片只在服务内存中处理，不创建视频临时目录。视频模块已按 Round 10 决定退役归档，服务不接收视频请求。
 
 双阶段 YOLO 使用单人整图。YOLOv8n-face 在 CPU 上定位；常规定位没找到脸时可做旋转等补检。确认唯一可靠的人脸后，裁剪眼周交给使用 `--device` 的 YOLO11n-cls。最高分低于 0.70 时，主分类器初判为无法判断。对初判佩戴或低分拒判，普通眼镜反向排除可在两个裁剪均给出足够证据时改判未佩戴；不会将结果升为佩戴。辅助排除运行在 CPU，分类分数未经概率校准。历史结果仅供实验对照，不代表发布版准确率。
 
@@ -69,9 +69,11 @@ curl.exe --data-binary "@photo.jpg" http://127.0.0.1:8765/api/predict
 
 将 `photo.jpg` 换成单人原图。接口默认使用 `yolo_two_stage`，也接受显式指定该 ID。请求其他模型返回 HTTP 422。
 
-`GET /api/models` 的 `models` 在固定演示配置下只有 `id` 为 `yolo_two_stage` 的一项（即 `models[0]`）。该项除既有 `id`、`name`、`run_name`、`note` 外，还返回来自 `weights/manifest.json` 与实际加载状态的 `version`、`training_dataset`、`device`、`status`（字符串，不含本机路径）：当前演示默认版本为 `course1000-e06-seed123-demo`、训练集为 `course1000_v1_20261219`（仅演示选择、非生产门槛达标；正式生产记录仍为 course300-20261216/course300_20261216），未登记自定义权重为 `unregistered`；运行设备为 `cpu` 或 `cuda:N`；状态为 `standby`（待加载）、`loaded`（已加载）或 `error`（加载失败）。服务通过 worker 的 `metadata` op 取最新元数据并刷新缓存；网页首屏展示模型版本、训练集、运行设备、状态四项，并在连接、图片识别完成和视频分析完成后静默刷新 `/api/models`，缺失字段不导致页面崩溃也不展示本机路径。页面不提供模型选择界面。
+`GET /api/models` 的 `models` 在固定演示配置下只有 `id` 为 `yolo_two_stage` 的一项（即 `models[0]`）。该项除既有 `id`、`name`、`run_name`、`note` 外，还返回来自 `weights/manifest.json` 与实际加载状态的 `version`、`training_dataset`、`device`、`status`（字符串，不含本机路径）：当前演示默认版本为 `course1000-e06-seed123-demo`、训练集为 `course1000_v1_20261219`（仅演示选择、非生产门槛达标；正式生产记录仍为 course300-20261216/course300_20261216），未登记自定义权重为 `unregistered`；运行设备为 `cpu` 或 `cuda:N`；状态为 `standby`（待加载）、`loaded`（已加载）或 `error`（加载失败）。服务通过 worker 的 `metadata` op 取最新元数据并刷新缓存；网页首屏展示模型版本、训练集、运行设备、状态四项，并在连接和图片识别完成后静默刷新 `/api/models`，缺失字段不导致页面崩溃也不展示本机路径。页面不提供模型选择界面。
 
-页面使用十个静态路径：`/`（`index.html`）、`/favicon.svg`、`/theme.js`、`/model-status.js`、`/wenkai-ui.woff2`、`/video-logic.js`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`，均由 `web/dist` 提供。页面图标是 `web/dist/favicon.svg`，不另设 `favicon.ico`；浏览器请求图标时使用 HTML 中登记的这个路径。
+`GET /api/models` 顶层仅返回 `models`、`max_upload_bytes`（8 MiB）与 `server_preview`，不包含视频能力字段。`/api/video` 与 `/api/video/*` 路由不可用（返回 404），不接收上传、不创建临时目录、不占用图片队列。活动网页为纯图片单窗口：选择或拖入静态照片（JPG/PNG/BMP/WebP）→本地预览→点击“开始识别”→展示结果或可恢复错误；非图片文件在选择/拖入时即被拒绝，不上传也不发起推理。
+
+页面使用九个静态路径：`/`（`index.html`）、`/favicon.svg`、`/theme.js`、`/model-status.js`、`/wenkai-ui.woff2`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`，均由 `web/dist` 提供；已随视频模块退役的 `/video-logic.js` 不在静态资源表中，访问返回 404。页面图标是 `web/dist/favicon.svg`，不另设 `favicon.ico`；浏览器请求图标时使用 HTML 中登记的这个路径。
 
 ## 反向代理与外部入口
 

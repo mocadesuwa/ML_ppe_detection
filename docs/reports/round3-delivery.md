@@ -1,5 +1,7 @@
 # 护目镜识别下一轮迭代交付报告（Round3，2026-12-19）
 
+> Round10 退役注记（2026-12-19 北京时间）：视频模块已按用户决定彻底下线并归档至 `.archive/video/round10/`；本文保留当时历史事实与数据，不再作为现行操作/入口。
+
 本报告为 Round3 经理（OpenCode DeepSeek V4.1 Flash 1214 MAX；工作组经用户授权使用 `opencode` / `opencode-go/deepseek-v4.1-flash` 默认参数）在 M0–M7 规划下的本机交付汇总。原指定工作模型 `acpRegistry_glm_agent` / `glm-5.4` 因缺少 Z.AI API key 不可用，已立即上报、未自行替换，用户明确授权后切换并保持默认参数。详细过程与逐项证据在进展文档 [goggles-next-iteration-progress.md](goggles-next-iteration-progress.md) 及本机忽略目录 `dataset/interim/codebuddy1/round3/`。仅本机执行，未做远程部署/SSH 验证。
 
 ## 1. 里程碑结论

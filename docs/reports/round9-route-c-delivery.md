@@ -1,5 +1,7 @@
 # Round 9 路线 C 交付报告：第一阶段 YOLO 人脸检测强化与抑制非真人（2026-12-19）
 
+> Round10 退役注记（2026-12-19 北京时间）：视频模块已按用户决定彻底下线并归档至 `.archive/video/round10/`；本文保留当时历史事实与数据，不再作为现行操作/入口。
+
 - 任务范围：按用户批准执行 Round 9 **路线 C**，仅强化第一阶段 YOLO 人脸检测与抑制非真人；冻结 Course1000 E06 seed123 分类器（`weights/goggles.pt`，SHA-256 `d863fb2574ab3ebdc289196de4d6259e243afe058b1c02d7ac53b653ef593bff`）与反向排除（`weights/reverse.pt`，SHA-256 `18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626`），不训练/引入真人分类器、不集成额外常驻模型或单图特例；不搜图、不联网采图、不新增图片来源；仅使用本机现有已审核素材，派生物进 `.cache/dataset_work/` 与显式 `results/` 实验目录；不修改冻结数据集/默认权重/生产与回滚记录；本机执行。
 - 规范/基线：`docs/agent_development_standard.md` v1.0（2026-12-19 北京时间）、`AGENTS.md`、`AGENT_HANDOFF.md`；起点 `main` = `3569c41cb7602d3fc054f87bbdd47094016bc7e8`（与 `origin/main` 一致，初始工作树 clean）。
 - 结论：**三组正式候选均未同时达到 M5 联合验收门槛；保留现役 `weights/face.onnx`（SHA-256 `fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046`，未改），默认演示分类器 E06 seed123 与 reverse 未改，未切换权重/阈值/门控/反向排除，未远程部署。M5 结论为部分通过/未达标：现役默认 val 与性能指标满足，但非真人 holdout 拒识 22/32=68.75%<95%；候选 C03 在 dev val16 直接误检 7→3 有局部收益但端到端 val150 覆盖/P/FP/准确率不达标，按“候选无收益或不达标保留现役”停止，不针对 holdout 再调参/扩展/复验。**

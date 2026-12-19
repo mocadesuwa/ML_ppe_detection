@@ -71,7 +71,7 @@ Get-ChildItem .\.archive\weights\offline -File | Select-Object Name, Length
 
 ## 单常驻管线与线程配置
 
-- 全服务只维护一套固定佩戴主分类器（当前为演示选择 `weights/goggles.pt` E06）、一套人脸定位（`weights/face.onnx`）和反向排除（`weights/reverse.pt`）；网页、图片、视频、CLI、验证共用 `src/inference/goggles_yolo.py` 的 `create_inference_pipeline()`，仅一个常驻管线实例，无模型选择/切换 UI、无 S2/多模型加载。
+- 全服务只维护一套固定佩戴主分类器（当前为演示选择 `weights/goggles.pt` E06）、一套人脸定位（`weights/face.onnx`）和反向排除（`weights/reverse.pt`）；网页、图片、CLI、验证共用 `src/inference/goggles_yolo.py` 的 `create_inference_pipeline()`，仅一个常驻管线实例，无模型选择/切换 UI、无 S2/多模型加载。视频模块已按 Round10（2026-12-19）决定彻底下线并归档至 `.archive/video/round10/`，不再属于活动入口。
 - 推理加载默认使用 OpenCV 线程 `8`（`GOGGLES_CV_THREADS` 覆盖）与 PyTorch 线程 `2`（`GOGGLES_TORCH_THREADS` 覆盖），覆盖值整数按 `1..64` clamp；阈值/门控/反向规则/输出字段不变。
 - `runtime_info()` 当前演示默认返回 `model_version=course1000-e06-seed123-demo`、`training_dataset=course1000_v1_20261219`、`device=cpu`、`status=standby→loaded`；未登记/离线/回滚摘要返回 `unregistered`，不含本机路径。
 
