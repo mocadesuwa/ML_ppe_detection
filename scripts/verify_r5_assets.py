@@ -7,11 +7,14 @@ Checks:
    with the fixed published SHA-256 values, and the files match.
 2. The formal dataset root follows the new physical layout: only README.md and
    the allowed business directories, directory depth <= 3, no reparse points,
-   no empty directories and no legacy/agent trees.
+   no empty directories and no legacy/agent trees. The retired Round10
+   ``dataset/videos`` directory and its dedicated cache must be absent.
 3. New metadata (``metadata/versions.json``, ``statistics.json``,
    ``checksums.json``, ``exclusions.csv``) exists, parses and self-verifies:
    every checksum entry must resolve inside the new dataset tree and match its
-   declared SHA-256/size.
+   declared SHA-256/size. Active metadata must not list retired ``videos``
+   entries and must declare the Round10 ``video_retirement`` archive record
+   (frozen video snapshots under ``metadata/versions`` remain preserved).
 4. ``goggles/manifest.csv`` preserves 1000 records (450/550, 700/150/150, 922
    groups, zero cross-split groups) and ``challenge/manifest.csv`` preserves
    201 physical items (200 challenge + 1 fixed regression, dev 120/holdout 80).
@@ -46,7 +49,7 @@ from pathlib import Path
 from typing import Any
 
 TOOL_NAME = "scripts/verify_r5_assets.py"
-TOOL_VERSION = "1.1"
+TOOL_VERSION = "1.2"
 SCHEMA_VERSION = "r5_08_asset_version_manifest_v1"
 BEIJING_TZ = timezone(timedelta(hours=8))
 
@@ -60,7 +63,6 @@ NEW_LAYOUT_ALLOWED_ROOT = (
     "goggles",
     "faces",
     "challenge",
-    "videos",
     "metadata",
 )
 NEW_LAYOUT_REQUIRED_ROOT = (
@@ -103,6 +105,54 @@ NEW_LAYOUT_REQUIRED_DIRS = (
     "challenge/occlusion",
 )
 NEW_LAYOUT_FORBIDDEN_PART_PREFIXES = ("codebuddy", "path_map")
+RETIRED_VIDEOS_ROOT_NAME = "videos"
+RETIRED_VIDEOS_CACHE_REL = ".cache/dataset_work/conversion/challenge_videos"
+RETIRED_VIDEO_PACK_KEYS = ("m5_realvideo", "m5b_30clip")
+VIDEO_RETIREMENT_VERSION_REQUIRED_FIELDS = (
+    "retired_at_beijing",
+    "reason",
+    "active_removed",
+    "archive_root",
+    "archive_manifest",
+    "archive_manifest_sha256",
+    "archive_verify",
+    "archive_verify_sha256",
+    "restore_doc",
+    "counts",
+    "legacy_frozen_snapshot_refs",
+    "archived_paths",
+    "schema_note",
+)
+VIDEO_RETIREMENT_STATISTICS_REQUIRED_FIELDS = (
+    "active",
+    "retired_at_beijing",
+    "reason",
+    "active_path",
+    "active_files",
+    "active_bytes",
+    "archived_path",
+    "archive_root",
+    "archive_manifest",
+    "archive_manifest_sha256",
+    "restore_doc",
+    "challenge_videos_cache",
+    "frozen_snapshot_refs_preserved",
+)
+VIDEO_RETIREMENT_CHECKSUMS_REQUIRED_FIELDS = (
+    "retired_at_beijing",
+    "reason",
+    "active_removed",
+    "archive_root",
+    "archive_manifest",
+    "archive_manifest_sha256",
+    "archive_verify",
+    "archive_verify_sha256",
+    "restore_doc",
+    "removed_from_active",
+    "retired_cache",
+    "frozen_snapshot_refs_preserved",
+    "schema_note",
+)
 NEW_LAYOUT_LEGACY_PATH_FRAGMENTS = (
     "dataset/processed/",
     "dataset/raw/",
@@ -1155,8 +1205,8 @@ def verify_physical_structure(root: Path) -> dict[str, Any]:
         if required not in root_entries:
             missing_root.append(required)
             issues.append(f"required_root_entry_missing: {required}")
-    if "videos" in root_entries and root_entries.get("videos") != "dir":
-        issues.append("root_entry_wrong_type: videos (expected directory)")
+    if RETIRED_VIDEOS_ROOT_NAME in root_entries:
+        issues.append(f"retired_videos_still_active: {RETIRED_VIDEOS_ROOT_NAME}")
     if "README.md" in root_entries and root_entries.get("README.md") != "file":
         issues.append("root_entry_wrong_type: README.md (expected file)")
     for required_file in NEW_LAYOUT_REQUIRED_FILES:
@@ -1165,8 +1215,6 @@ def verify_physical_structure(root: Path) -> dict[str, Any]:
     for required_dir in NEW_LAYOUT_REQUIRED_DIRS:
         if required_dir not in seen_dirs:
             issues.append(f"required_new_layout_dir_missing: {required_dir}")
-    if "videos" in seen_dirs and "videos/annotations.json" not in seen_files:
-        issues.append("required_new_layout_file_missing: videos/annotations.json")
     readme = dataset / NEW_LAYOUT_ROOT_FILE
     if readme.is_file():
         try:
@@ -1181,6 +1229,7 @@ def verify_physical_structure(root: Path) -> dict[str, Any]:
     details.update(
         {
             "root_entries": root_entries,
+            "retired_videos_absent": RETIRED_VIDEOS_ROOT_NAME not in root_entries,
             "missing_required_root": missing_root,
             "unexpected_root_entries": unexpected_root[:30],
             "files_count": files_count,
@@ -1333,6 +1382,350 @@ def _check_csv_header(path: Path, label: str, issues: list[str]) -> bool:
     return True
 
 
+def _retired_video_path(value: object) -> bool:
+    """Return True when a path points at the retired active videos tree."""
+    if not isinstance(value, str):
+        return False
+    normalized = value.replace("\\", "/").strip("/")
+    if normalized.startswith(DATASET_REL + "/"):
+        normalized = normalized[len(DATASET_REL) + 1 :]
+    return normalized == RETIRED_VIDEOS_ROOT_NAME or normalized.startswith(RETIRED_VIDEOS_ROOT_NAME + "/")
+
+
+def _nonempty_str(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _sha256_str(value: object) -> bool:
+    return isinstance(value, str) and bool(SHA256_RE.fullmatch(value))
+
+
+def _check_text_fields(label: str, block: dict[str, Any], fields: tuple[str, ...], issues: list[str]) -> None:
+    for field in fields:
+        if not _nonempty_str(block.get(field)):
+            issues.append(f"{label}_invalid: {field}")
+
+
+def _check_archive_declaration(label: str, block: dict[str, Any], issues: list[str]) -> None:
+    """Validate archive path/SHA declarations shared by retirement metadata."""
+    archive_root = block.get("archive_root")
+    valid_root = isinstance(archive_root, str) and _safe_rel_path(archive_root.rstrip("/"))
+    if not valid_root:
+        issues.append(f"{label}_invalid: archive_root")
+    root_prefix = (archive_root or "").rstrip("/") + "/" if valid_root else None
+    for field in ("archive_manifest", "archive_verify", "restore_doc", "archived_path"):
+        if field not in block:
+            continue
+        value = block.get(field)
+        valid_path = isinstance(value, str) and _safe_rel_path(value)
+        if not valid_path or root_prefix is None or not value.startswith(root_prefix):
+            issues.append(f"{label}_invalid: {field}")
+    for field in ("archive_manifest_sha256", "archive_verify_sha256"):
+        if field not in block:
+            continue
+        if not _sha256_str(block.get(field)):
+            issues.append(f"{label}_invalid: {field}")
+
+
+def _validate_frozen_snapshot_refs(
+    root: Path,
+    refs: Any,
+    issues: list[str],
+    details: dict[str, Any],
+) -> None:
+    """Verify preserved frozen video snapshots under dataset/metadata/versions."""
+    if not isinstance(refs, dict) or not refs:
+        issues.append("versions_video_retirement_invalid: legacy_frozen_snapshot_refs must be non-empty object")
+        return
+    verified = 0
+    for key in RETIRED_VIDEO_PACK_KEYS:
+        entry = refs.get(key)
+        if not isinstance(entry, dict):
+            issues.append(f"versions_video_retirement_invalid: legacy_frozen_snapshot_refs.{key} missing")
+            continue
+        snapshot_dir = entry.get("snapshot_dir")
+        expected_prefix = "dataset/metadata/versions/"
+        if (
+            not isinstance(snapshot_dir, str)
+            or not snapshot_dir.startswith(expected_prefix)
+            or not _safe_rel_path(snapshot_dir.rstrip("/"))
+        ):
+            issues.append(f"versions_video_retirement_invalid: legacy_frozen_snapshot_refs.{key}.snapshot_dir")
+            continue
+        files = entry.get("files")
+        if not isinstance(files, dict) or not files:
+            issues.append(f"versions_video_retirement_invalid: legacy_frozen_snapshot_refs.{key}.files")
+            continue
+        for relative, spec in files.items():
+            if (
+                not isinstance(relative, str)
+                or not _safe_rel_path(relative)
+                or not relative.startswith(snapshot_dir.rstrip("/") + "/")
+            ):
+                issues.append(f"versions_video_retirement_invalid: legacy_frozen_snapshot_refs.{key}.files path")
+                continue
+            if (
+                not isinstance(spec, dict)
+                or not _sha256_str(spec.get("sha256"))
+                or not isinstance(spec.get("bytes"), int)
+                or isinstance(spec.get("bytes"), bool)
+                or spec["bytes"] < 0
+            ):
+                issues.append(f"versions_video_retirement_invalid: legacy_frozen_snapshot_refs.{key}.files[{relative}]")
+                continue
+            path = root / relative
+            if not path.is_file():
+                issues.append(f"frozen_video_snapshot_missing: {relative}")
+                continue
+            actual_sha = sha256_file(path)
+            if actual_sha != spec["sha256"]:
+                issues.append(
+                    f"frozen_video_snapshot_sha_mismatch: {relative} actual={actual_sha} expected={spec['sha256']}"
+                )
+                continue
+            actual_bytes = path.stat().st_size
+            if actual_bytes != spec["bytes"]:
+                issues.append(
+                    f"frozen_video_snapshot_bytes_mismatch: {relative} actual={actual_bytes} expected={spec['bytes']}"
+                )
+                continue
+            verified += 1
+    details["frozen_snapshot_files_verified"] = verified
+
+
+def _check_archive_files(
+    root: Path,
+    block: dict[str, Any],
+    issues: list[str],
+    details: dict[str, Any],
+) -> None:
+    """Verify archive manifest/verify/restore files when the archive is present.
+
+    Offline/sandbox fixtures may omit the archive; in that case metadata schema
+    is still validated without requiring .archive files.
+    """
+    archive_root = block.get("archive_root")
+    manifest = block.get("archive_manifest")
+    if not _nonempty_str(archive_root) or not _nonempty_str(manifest):
+        return
+    archive_root = archive_root.rstrip("/")
+    if not _safe_rel_path(archive_root) or not _safe_rel_path(manifest) or not manifest.startswith(archive_root + "/"):
+        return
+    details["archive_root"] = archive_root
+    if not (root / archive_root).exists():
+        details["archive_present"] = False
+        return
+    details["archive_present"] = True
+    manifest_path = root / manifest
+    expected_sha = block.get("archive_manifest_sha256")
+    details["archive_manifest"] = manifest
+    details["archive_manifest_sha256"] = expected_sha
+    if not manifest_path.is_file():
+        issues.append(f"video_retirement_archive_manifest_missing: {manifest}")
+    else:
+        try:
+            _read_json(manifest_path)
+        except (OSError, ValueError, UnicodeError) as error:
+            issues.append(f"video_retirement_archive_manifest_invalid_json: {manifest}: {error}")
+        actual_sha = sha256_file(manifest_path)
+        if isinstance(expected_sha, str) and actual_sha == expected_sha:
+            details["archive_manifest_verified"] = True
+        else:
+            issues.append(
+                f"video_retirement_archive_manifest_sha_mismatch: {manifest} actual={actual_sha} expected={expected_sha}"
+            )
+    verify_rel = block.get("archive_verify")
+    if _nonempty_str(verify_rel) and _safe_rel_path(verify_rel) and verify_rel.startswith(archive_root + "/"):
+        verify_path = root / verify_rel
+        expected_verify_sha = block.get("archive_verify_sha256")
+        if not verify_path.is_file():
+            issues.append(f"video_retirement_archive_verify_missing: {verify_rel}")
+        else:
+            try:
+                _read_json(verify_path)
+            except (OSError, ValueError, UnicodeError) as error:
+                issues.append(f"video_retirement_archive_verify_invalid_json: {verify_rel}: {error}")
+            actual_verify_sha = sha256_file(verify_path)
+            if isinstance(expected_verify_sha, str) and actual_verify_sha != expected_verify_sha:
+                issues.append(
+                    f"video_retirement_archive_verify_sha_mismatch: {verify_rel} "
+                    f"actual={actual_verify_sha} expected={expected_verify_sha}"
+                )
+    restore_rel = block.get("restore_doc")
+    if _nonempty_str(restore_rel) and _safe_rel_path(restore_rel) and restore_rel.startswith(archive_root + "/"):
+        if not (root / restore_rel).is_file():
+            issues.append(f"video_retirement_restore_doc_missing: {restore_rel}")
+
+
+def _validate_video_retirement(
+    root: Path,
+    dataset: Path,
+    versions: Any,
+    statistics: Any,
+    checksums: Any,
+    issues: list[str],
+) -> dict[str, Any]:
+    """Validate Round10 video retirement: active videos absent + traceability."""
+    details: dict[str, Any] = {
+        "active_dataset_videos_absent": not (dataset / RETIRED_VIDEOS_ROOT_NAME).exists(),
+        "active_cache_absent": not (root / RETIRED_VIDEOS_CACHE_REL).exists(),
+        "versions_declared": False,
+        "statistics_declared": False,
+        "checksums_declared": False,
+        "archive_present": False,
+        "archive_root": None,
+        "archive_manifest": None,
+        "archive_manifest_sha256": None,
+        "archive_manifest_verified": False,
+        "frozen_snapshot_files_verified": 0,
+        "ok": False,
+    }
+    issue_start = len(issues)
+    if not details["active_dataset_videos_absent"]:
+        issues.append(f"retired_videos_still_active: dataset/{RETIRED_VIDEOS_ROOT_NAME}")
+    if not details["active_cache_absent"]:
+        issues.append(f"retired_videos_cache_still_active: {RETIRED_VIDEOS_CACHE_REL}")
+
+    readme_path = dataset / "README.md"
+    if readme_path.is_file():
+        try:
+            readme_text = readme_path.read_text(encoding="utf-8-sig", errors="replace")
+        except (OSError, UnicodeError):
+            readme_text = ""
+        if (
+            "originals/goggles/faces/challenge/videos/metadata" in readme_text
+            or re.search(r"(?m)^\s{2}videos/\s", readme_text)
+        ):
+            issues.append("dataset_readme_lists_retired_videos_active")
+
+    archive_block: dict[str, Any] | None = None
+    if isinstance(versions, dict):
+        conventions = versions.get("path_conventions")
+        if isinstance(conventions, dict):
+            business_dirs = conventions.get("business_directories")
+            if isinstance(business_dirs, list) and RETIRED_VIDEOS_ROOT_NAME in business_dirs:
+                issues.append("versions_business_directories_include_retired_videos")
+        active_versions = versions.get("active_versions")
+        if isinstance(active_versions, dict):
+            for key, entry in active_versions.items():
+                if key in RETIRED_VIDEO_PACK_KEYS:
+                    issues.append(f"versions_active_versions_include_retired_video_pack: {key}")
+                    continue
+                for text in _iter_json_strings(entry):
+                    if _retired_video_path(text):
+                        issues.append(f"versions_active_version_references_retired_videos[{key}]: {text}")
+                        break
+        derived = versions.get("derived_records")
+        if isinstance(derived, dict):
+            for key, value in derived.items():
+                for text in _iter_json_strings(value):
+                    if _retired_video_path(text):
+                        issues.append(f"versions_derived_records_reference_retired_videos[{key}]: {text}")
+        retirement = versions.get("video_retirement")
+        if not isinstance(retirement, dict) or not retirement:
+            issues.append("versions_video_retirement_missing")
+        else:
+            details["versions_declared"] = True
+            archive_block = retirement
+            for field in VIDEO_RETIREMENT_VERSION_REQUIRED_FIELDS:
+                if field not in retirement:
+                    issues.append(f"versions_video_retirement_invalid: missing {field}")
+            if retirement.get("active_removed") is not True:
+                issues.append("versions_video_retirement_invalid: active_removed must be true")
+            _check_text_fields(
+                "versions_video_retirement", retirement, ("retired_at_beijing", "reason", "schema_note"), issues
+            )
+            _check_archive_declaration("versions_video_retirement", retirement, issues)
+            if details.get("archive_root") is None and _nonempty_str(retirement.get("archive_root")):
+                details["archive_root"] = retirement["archive_root"]
+            _validate_frozen_snapshot_refs(root, retirement.get("legacy_frozen_snapshot_refs"), issues, details)
+            archived_paths = retirement.get("archived_paths")
+            if not isinstance(archived_paths, dict) or not archived_paths:
+                issues.append("versions_video_retirement_invalid: archived_paths")
+            else:
+                archive_root = retirement.get("archive_root")
+                for key, value in archived_paths.items():
+                    if (
+                        not isinstance(value, str)
+                        or not _safe_rel_path(value)
+                        or not isinstance(archive_root, str)
+                        or not value.startswith(archive_root.rstrip("/") + "/")
+                    ):
+                        issues.append(f"versions_video_retirement_invalid: archived_paths.{key}")
+
+    if isinstance(statistics, dict) and statistics:
+        target_tree = statistics.get("target_tree")
+        if isinstance(target_tree, dict):
+            root_entries = target_tree.get("root_entries")
+            if isinstance(root_entries, list) and RETIRED_VIDEOS_ROOT_NAME in root_entries:
+                issues.append("statistics_root_entries_include_retired_videos")
+            for key in ("planned_ops_by_category", "planned_ops_by_top_dir"):
+                mapping = target_tree.get(key)
+                if isinstance(mapping, dict) and RETIRED_VIDEOS_ROOT_NAME in mapping:
+                    issues.append(f"statistics_{key}_include_retired_videos")
+        if RETIRED_VIDEOS_ROOT_NAME in statistics:
+            issues.append("statistics_active_videos_section_present")
+        retired = statistics.get("retired_videos")
+        if not isinstance(retired, dict) or not retired:
+            issues.append("statistics_retired_videos_missing")
+        else:
+            details["statistics_declared"] = True
+            for field in VIDEO_RETIREMENT_STATISTICS_REQUIRED_FIELDS:
+                if field not in retired:
+                    issues.append(f"statistics_retired_videos_invalid: missing {field}")
+            if retired.get("active") is not False:
+                issues.append("statistics_retired_videos_invalid: active must be false")
+            _check_text_fields("statistics_retired_videos", retired, ("retired_at_beijing", "reason"), issues)
+            if retired.get("active_path") != "dataset/videos":
+                issues.append("statistics_retired_videos_invalid: active_path")
+            for field in ("active_files", "active_bytes"):
+                value = retired.get(field)
+                if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                    issues.append(f"statistics_retired_videos_invalid: {field}")
+            _check_archive_declaration("statistics_retired_videos", retired, issues)
+            cache_info = retired.get("challenge_videos_cache")
+            if not isinstance(cache_info, dict) or not cache_info:
+                issues.append("statistics_retired_videos_invalid: challenge_videos_cache")
+            frozen_refs = retired.get("frozen_snapshot_refs_preserved")
+            if not isinstance(frozen_refs, (list, dict)) or not frozen_refs:
+                issues.append("statistics_retired_videos_invalid: frozen_snapshot_refs_preserved")
+            if archive_block is None:
+                archive_block = retired
+
+    if isinstance(checksums, dict):
+        retirement = checksums.get("video_retirement")
+        if not isinstance(retirement, dict) or not retirement:
+            issues.append("checksums_video_retirement_missing")
+        else:
+            details["checksums_declared"] = True
+            for field in VIDEO_RETIREMENT_CHECKSUMS_REQUIRED_FIELDS:
+                if field not in retirement:
+                    issues.append(f"checksums_video_retirement_invalid: missing {field}")
+            if retirement.get("active_removed") is not True:
+                issues.append("checksums_video_retirement_invalid: active_removed must be true")
+            _check_text_fields(
+                "checksums_video_retirement", retirement, ("retired_at_beijing", "reason", "schema_note"), issues
+            )
+            _check_archive_declaration("checksums_video_retirement", retirement, issues)
+            for field in ("removed_from_active", "retired_cache", "frozen_snapshot_files_preserved"):
+                value = retirement.get(field)
+                if not isinstance(value, dict) or not value:
+                    issues.append(f"checksums_video_retirement_invalid: {field}")
+            frozen_refs = retirement.get("frozen_snapshot_refs_preserved")
+            if not isinstance(frozen_refs, (list, dict)) or not frozen_refs:
+                issues.append("checksums_video_retirement_invalid: frozen_snapshot_refs_preserved")
+            if archive_block is None:
+                archive_block = retirement
+        tree_digests = checksums.get("tree_digests")
+        if isinstance(tree_digests, dict) and RETIRED_VIDEOS_ROOT_NAME in tree_digests:
+            issues.append("checksums_tree_digests_include_retired_videos")
+
+    if archive_block is not None:
+        _check_archive_files(root, archive_block, issues, details)
+    details["ok"] = len(issues) == issue_start
+    return details
+
+
 def verify_new_metadata(root: Path) -> dict[str, Any]:
     """Validate new-layout metadata, supporting files and checksum self-checks."""
     root = Path(root)
@@ -1423,10 +1816,6 @@ def verify_new_metadata(root: Path) -> dict[str, Any]:
     licenses = _load_json_file(dataset / "originals/licenses.json", "originals/licenses.json", issues)
     if licenses is not None and not isinstance(licenses, (dict, list)):
         issues.append("licenses_json_must_be_object_or_list")
-    if (dataset / "videos").is_dir():
-        annotations = _load_json_file(dataset / "videos/annotations.json", "videos/annotations.json", issues)
-        if annotations is not None and not isinstance(annotations, (dict, list)):
-            issues.append("videos_annotations_must_be_object_or_list")
 
     faces_yaml = dataset / "faces/data.yaml"
     if faces_yaml.is_file():
@@ -1485,6 +1874,9 @@ def verify_new_metadata(root: Path) -> dict[str, Any]:
     checksum_unsafe: list[dict[str, Any]] = []
     for entry in checksum_entries:
         raw_path = entry.get("path")
+        if _retired_video_path(raw_path):
+            issues.append(f"checksums_retired_videos_entry_present: {raw_path}")
+            continue
         declared_sha = entry.get("sha256")
         if not isinstance(declared_sha, str) or not SHA256_RE.fullmatch(declared_sha):
             issues.append(f"checksum_sha_invalid: {raw_path!r} -> {declared_sha!r}")
@@ -1517,6 +1909,20 @@ def verify_new_metadata(root: Path) -> dict[str, Any]:
         ):
             verified_files.append({"path": raw_path, "sha256": actual_sha, "bytes": actual_size})
 
+    if isinstance(checksums, dict) and isinstance(checksums.get("files"), dict):
+        counts = checksums.get("counts")
+        if isinstance(counts, dict) and "files" in counts:
+            declared_files_count = counts.get("files")
+            if (
+                not isinstance(declared_files_count, int)
+                or isinstance(declared_files_count, bool)
+                or declared_files_count != len(checksum_entries)
+            ):
+                issues.append(
+                    f"checksums_counts_files_mismatch: declared={declared_files_count!r} entries={len(checksum_entries)}"
+                )
+
+    video_retirement = _validate_video_retirement(root, dataset, versions, statistics, checksums, issues)
     details.update(
         {
             "checksum_entries": len(checksum_entries),
@@ -1525,6 +1931,7 @@ def verify_new_metadata(root: Path) -> dict[str, Any]:
             "checksum_mismatch": checksum_mismatch[:30],
             "checksum_unsafe": checksum_unsafe[:30],
             "checksum_verified_samples": verified_files[:5],
+            "video_retirement": video_retirement,
         }
     )
     return _result(issues, warnings, details)
@@ -3217,6 +3624,7 @@ def verify_assets(
                 "checksum_verified": metadata_details.get("checksum_verified"),
                 "checksum_mismatch": metadata_details.get("checksum_mismatch"),
                 "checksum_missing": metadata_details.get("checksum_missing"),
+                "video_retirement": metadata_details.get("video_retirement"),
             },
             "frozen_snapshots": checks["frozen_snapshots"]["details"].get("files", []),
             "goggles_manifest": manifest_inventory["goggles_manifest"],
@@ -3329,12 +3737,21 @@ def render_markdown_report(manifest: dict[str, Any]) -> str:
         "",
         "## 3. 新物理目录布局与元数据",
         "",
-        f"- 根目录条目：`{layout.get('root_entries')}`（仅允许 README.md 与 originals/goggles/faces/challenge/videos/metadata）。",
+        f"- 根目录条目：`{layout.get('root_entries')}`（仅允许 README.md 与 originals/goggles/faces/challenge/metadata；videos 已于 Round10 退役归档）。",
         f"- 文件数：{layout.get('files_count')}；目录数：{layout.get('dirs_count')}；最大目录深度：{layout.get('max_directory_depth')}（上限 3）。",
         f"- 重解析点（不跟随）：{len(layout.get('reparse_points') or [])}；空目录：{len(layout.get('empty_dirs') or [])}；额外根条目：{layout.get('unexpected_root_entries') or []}。",
         f"- `metadata/versions.json` schema：`{metadata.get('versions_schema')}`，结构检查：{'PASS' if metadata.get('versions_ok') else 'FAIL'}。",
         f"- `metadata/checksums.json` 自校验：声明 {metadata.get('checksum_entries')} 项，通过 {metadata.get('checksum_verified')} 项。",
     ]
+    video_retirement = metadata.get("video_retirement") or {}
+    if video_retirement:
+        lines.append(
+            f"- Round10 视频退役：活动 `dataset/videos` 不存在={video_retirement.get('active_dataset_videos_absent')}，"
+            f"专属缓存不存在={video_retirement.get('active_cache_absent')}，"
+            f"归档声明={'PASS' if video_retirement.get('ok') else 'FAIL'}"
+            f"（归档根 `{video_retirement.get('archive_root')}`，归档清单 SHA `{video_retirement.get('archive_manifest_sha256')}`，"
+            f"冻结视频快照校验 {video_retirement.get('frozen_snapshot_files_verified')} 个文件）。"
+        )
     if checks["new_structure"]["details"].get("issues_kind") == "waiting_for_cutover":
         lines.append("- 说明：当前目标根尚无新 `dataset/metadata/versions.json`，属于切换前等待状态；本脚本未放宽旧树约束。")
 

@@ -1,9 +1,11 @@
-"""Round 7 local single-model capacity harness.
+"""Round 7/10 local single-model pure-image capacity harness.
 
 Real model, real service entry, real local dataset files. Never used to mock
-model throughput: every image/video request goes through
+model throughput: every image request goes through
 `node server/dist/src/main.js --server-preview --device cpu` and the real
 persistent Python worker (create_inference_pipeline("cpu")).
+
+Round 10 pure-image scope: only the ``sessions`` and ``images`` scenarios remain.
 
 Usage (from project root):
   .venv\\Scripts\\python.exe server\\tools\\r7_loadtest\\loadtest_r7.py --scenario all
@@ -37,7 +39,7 @@ VENV_PYTHON = ROOT / ".venv" / "Scripts" / "python.exe"
 NODE_MAIN = ROOT / "server" / "dist" / "src" / "main.js"
 STATIC_PATHS = [
     "/favicon.svg", "/theme.js", "/model-status.js", "/wenkai-ui.woff2",
-    "/video-logic.js", "/app.js", "/style.css", "/training.js", "/training-summary.json",
+    "/app.js", "/style.css", "/training.js", "/training-summary.json",
 ]
 SAFE_TOTAL_RSS_MB = 3072.0
 SAFE_AVAILABLE_MB = 1536.0
@@ -292,10 +294,6 @@ def get_models(base_url: str) -> dict:
         "model": {key: model.get(key) for key in (
             "id", "version", "training_dataset", "device", "status", "name", "run_name")},
         "max_upload_bytes": payload.get("max_upload_bytes"),
-        "video_capabilities": {
-            key: (payload.get("video") or {}).get(key)
-            for key in ("max_active_tasks", "max_queued_tasks", "max_upload_bytes", "supported_sample_fps")
-        } if isinstance(payload.get("video"), dict) else None,
         "path_leaks": leaks,
     }
 
@@ -509,19 +507,10 @@ def run_images_level(port: int, run_dir: Path, images: list[dict], level: int,
 
 
 def temp_contents(temp_dir: Path) -> list[str]:
-    """List any files/task dirs under the per-instance TEMP (empty video root ignored)."""
+    """List any files/task dirs left under the per-instance TEMP."""
     if not temp_dir.exists():
         return []
-    entries = []
-    for path in sorted(temp_dir.rglob("*")):
-        relative = path.relative_to(temp_dir).as_posix()
-        parts = relative.split("/")
-        if len(parts) == 1 and path.is_dir() and path.name.startswith("goggles-video-"):
-            # The manager creates one empty root at startup; its task dirs are the
-            # meaningful entries we check for cleanup.
-            continue
-        entries.append(relative)
-    return entries
+    return [path.relative_to(temp_dir).as_posix() for path in sorted(temp_dir.rglob("*"))]
 
 
 def count_log_lines(run_dir: Path, needle: str) -> int:
@@ -532,54 +521,6 @@ def count_log_lines(run_dir: Path, needle: str) -> int:
             text = path.read_text(encoding="utf-8", errors="replace")
             count += text.count(needle)
     return count
-
-
-def run_watch(port: int, run_dir: Path, image: dict, video_path: Path, timeout: float) -> dict:
-    instance = start_instance(port, run_dir)
-    summary: dict = {"scenario": "watch_100_equivalent_single_presenter", "port": port,
-                     "run_dir": str(run_dir.relative_to(ROOT)), "started_at": now_bj()}
-    requests_log: list[dict] = []
-    try:
-        before = get_models(instance.base_url)
-        summary["models_before"] = {"models_count": before["models_count"],
-                                    "model": before["model"], "path_leaks": before["path_leaks"]}
-        started = time.perf_counter()
-        page = requests.get(f"{instance.base_url}/", timeout=10)
-        requests_log.append({"path": "/", "status": page.status_code,
-                             "bytes": len(page.content),
-                             "ms": round((time.perf_counter() - started) * 1000, 2)})
-        for path in STATIC_PATHS:
-            t0 = time.perf_counter()
-            response = requests.get(f"{instance.base_url}{path}", timeout=10)
-            requests_log.append({"path": path, "status": response.status_code,
-                                 "bytes": len(response.content),
-                                 "ms": round((time.perf_counter() - t0) * 1000, 2)})
-        models_elapsed = get_models(instance.base_url)
-        requests_log.append({"path": "/api/models", "status": models_elapsed["status_code"],
-                             "ms": models_elapsed["elapsed_ms"]})
-        summary["page_load"] = {"requests": requests_log,
-                                "total_ms": round((time.perf_counter() - started) * 1000, 2)}
-        image_result = post_image(instance.base_url, image, timeout=timeout,
-                                  queue_id=f"watch-img-{time.time_ns()}")
-        summary["image"] = {key: image_result.get(key) for key in (
-            "outcome", "status", "wall_ms", "elapsed_ms", "label", "reason", "device",
-            "sha_match", "weights_sha256", "face_weights_sha256")}
-        summary["models_after_image"] = {"model": (after := get_models(instance.base_url))["model"],
-                                         "path_leaks": after["path_leaks"]}
-        video_bytes = video_path.read_bytes()
-        video_info = post_and_poll_video(instance.base_url, video_bytes, video_path.name, timeout=timeout)
-        summary["video"] = video_info
-        summary["models_after_video"] = {"model": (after_v := get_models(instance.base_url))["model"],
-                                         "path_leaks": after_v["path_leaks"]}
-        summary["total_wall_s"] = round(time.perf_counter() - instance.started_at, 2)
-        summary["temp_entries_before_stop"] = temp_contents(instance.temp_dir)
-    finally:
-        summary["stop"] = stop_instance(instance)
-        summary["sampler"] = instance.sampler.summary() if instance.sampler else None
-        summary["finished_at"] = now_bj()
-        summary["server_log_ready_lines"] = count_log_lines(run_dir, "推理进程就绪")
-        summary["server_log_worker_exit"] = count_log_lines(run_dir, "推理进程意外退出")
-    return summary
 
 
 def run_sessions(port: int, run_dir: Path, sessions: int, timeout: float) -> dict:
@@ -651,229 +592,11 @@ def run_sessions(port: int, run_dir: Path, sessions: int, timeout: float) -> dic
     return summary
 
 
-def post_video_start(base_url: str, content: bytes, filename: str, timeout: float) -> dict:
-    started = time.perf_counter()
-    try:
-        response = requests.post(
-            f"{base_url}/api/video?sample_fps=5&method=hysteresis", data=content,
-            headers={"Content-Type": "video/mp4", "Content-Length": str(len(content))},
-            timeout=(5, timeout),
-        )
-        wall_ms = round((time.perf_counter() - started) * 1000, 2)
-    except requests.exceptions.Timeout as error:
-        return {"outcome": "timeout", "wall_ms": round((time.perf_counter() - started) * 1000, 2),
-                "error": str(error), "file": filename}
-    except requests.RequestException as error:
-        return {"outcome": "connection_error", "wall_ms": round((time.perf_counter() - started) * 1000, 2),
-                "error": str(error), "file": filename}
-    result = {"status": response.status_code, "wall_ms": wall_ms, "file": filename}
-    try:
-        payload = response.json()
-    except ValueError:
-        result["outcome"] = "invalid_json"
-        return result
-    if response.status_code == 202:
-        result["outcome"] = "accepted"
-        result["task"] = payload
-    elif response.status_code == 503:
-        result["outcome"] = "queue_full_503"
-        result["error"] = payload.get("error")
-    else:
-        result["outcome"] = f"http_{response.status_code}"
-        result["error"] = payload.get("error")
-    return result
-
-
-def poll_video_task(base_url: str, task_id: str, timeout: float = 120.0,
-                    poll_interval: float = 0.65) -> dict:
-    started = time.perf_counter()
-    polls = 0
-    last: dict = {}
-    statuses: list[str] = []
-    while time.perf_counter() - started < timeout:
-        time.sleep(poll_interval)
-        polls += 1
-        try:
-            response = requests.get(f"{base_url}/api/video/{task_id}", timeout=5)
-            if response.status_code != 200:
-                last = {"status": "http_error", "http_status": response.status_code}
-                break
-            snapshot = response.json()
-        except requests.RequestException as error:
-            last = {"status": "poll_error", "error": str(error)[:160]}
-            continue
-        last = snapshot
-        status = snapshot.get("status")
-        if not statuses or statuses[-1] != status:
-            statuses.append(status)
-        if status in ("succeeded", "failed", "cancelled"):
-            break
-    return {
-        "task_id": task_id,
-        "final_status": last.get("status"),
-        "statuses_seen": statuses,
-        "polls": polls,
-        "elapsed_wall_s": round(time.perf_counter() - started, 3),
-        "queue_position": last.get("queue_position"),
-        "overall": (last.get("result") or {}).get("overall") if isinstance(last.get("result"), dict) else None,
-        "processing_elapsed_ms": ((last.get("result") or {}).get("resources") or {}).get("processing_elapsed_ms")
-        if isinstance(last.get("result"), dict) else None,
-        "error": last.get("error"),
-        "progress": last.get("progress"),
-    }
-
-
-def post_and_poll_video(base_url: str, content: bytes, filename: str, timeout: float) -> dict:
-    start = post_video_start(base_url, content, filename, timeout=timeout)
-    if start.get("outcome") != "accepted":
-        return {"start": start}
-    task_id = (start.get("task") or {}).get("task_id")
-    polled = poll_video_task(base_url, task_id, timeout=timeout)
-    return {"start": {k: start[k] for k in ("outcome", "status", "wall_ms", "file")},
-            "task_id": task_id, "poll": polled,
-            "total_wall_s": round(start["wall_ms"] / 1000 + polled["elapsed_wall_s"], 3)}
-
-
-def run_mixed(port: int, run_dir: Path, images: list[dict], image_count: int,
-              video_path: Path, video_count: int, timeout: float) -> dict:
-    instance = start_instance(port, run_dir)
-    summary: dict = {
-        "scenario": "mixed_video_and_images", "port": port, "video_file": video_path.relative_to(ROOT).as_posix(),
-        "video_bytes": video_path.stat().st_size, "video_count": video_count,
-        "image_count": image_count, "run_dir": str(run_dir.relative_to(ROOT)), "started_at": now_bj(),
-    }
-    video_bytes = video_path.read_bytes()
-    image_results: list[dict | None] = [None] * image_count
-    video_starts: list[dict | None] = [None] * video_count
-
-    def video_start_worker(index: int, barrier: threading.Barrier, gate: threading.Event) -> None:
-        barrier.wait(timeout=60)
-        if index >= 3:
-            # Keep rejected video clients slightly behind the first accepted
-            # wave so admission order is deterministic (3 slots).
-            gate.wait(timeout=2)
-        video_starts[index] = post_video_start(
-            instance.base_url, video_bytes, f"{video_path.name}#{index}", timeout=timeout)
-
-    def image_worker(index: int, barrier: threading.Barrier, delay: float) -> None:
-        barrier.wait(timeout=60)
-        if delay:
-            time.sleep(delay)
-        queue_id = f"mixed-img-{index}-{int(time.time() * 1000)}"
-        image_results[index] = submit_image_with_polling(
-            instance.base_url, images[index], queue_id, timeout)
-
-    try:
-        models_before = get_models(instance.base_url)
-        summary["models_before"] = {"model": models_before["model"], "path_leaks": models_before["path_leaks"]}
-        summary["cold_warmup"] = warmup_image(instance.base_url, images[0], timeout=timeout)
-        barrier = threading.Barrier(video_count + image_count)
-        gate = threading.Event()
-        video_pool = concurrent.futures.ThreadPoolExecutor(max_workers=video_count)
-        image_pool = concurrent.futures.ThreadPoolExecutor(max_workers=image_count)
-        started = time.perf_counter()
-        video_futures = [video_pool.submit(video_start_worker, index, barrier, gate)
-                         for index in range(video_count)]
-        image_futures = [image_pool.submit(image_worker, index, barrier, 0.5)
-                         for index in range(image_count)]
-        # Wait for the three video uploads to be admitted/queued (or fail), then release rest.
-        time.sleep(1.2)
-        gate.set()
-        for future in video_futures:
-            future.result()
-        for future in image_futures:
-            future.result()
-        image_done_wall = time.perf_counter() - started
-        accepted = [item for item in video_starts if item and item.get("outcome") == "accepted"]
-        rejected = [item for item in video_starts if item and item.get("outcome") != "accepted"]
-        summary["video_submissions"] = {
-            "submitted": video_count,
-            "accepted": len(accepted),
-            "outcomes": {outcome: sum(1 for item in video_starts if item and item.get("outcome") == outcome)
-                         for outcome in sorted({item.get("outcome") for item in video_starts if item})},
-            "rejected_sample": [{"outcome": item.get("outcome"), "status": item.get("status"),
-                                 "error": item.get("error"), "wall_ms": item.get("wall_ms")}
-                                for item in rejected[:6]],
-            "accepted_wall_ms": stats([item["wall_ms"] for item in accepted]),
-            "accepted_task_ids": [item["task"]["task_id"] for item in accepted],
-        }
-        summary["images_metrics_during_video"] = summarize_image_results(
-            [item for item in image_results if item is not None], image_done_wall, image_count,
-            summary.get("cold_warmup"))
-        # Poll all accepted tasks to terminal.
-        video_finals = []
-        for item in accepted:
-            task_id = item["task"]["task_id"]
-            polled = poll_video_task(instance.base_url, task_id, timeout=timeout)
-            video_finals.append({"submission": {k: item.get(k) for k in ("wall_ms", "task")},
-                                 "poll": polled})
-        summary["videos_accepted_final"] = video_finals
-        summary["total_wall_to_all_terminal_s"] = round(time.perf_counter() - started, 3)
-        summary["temp_entries_after_tasks_before_stop"] = temp_contents(instance.temp_dir)
-        summary["models_after"] = {"model": (after := get_models(instance.base_url))["model"],
-                                   "path_leaks": after["path_leaks"]}
-        summary["recovery_probe"] = post_image(instance.base_url, images[0], timeout=timeout,
-                                               queue_id=f"recover-mixed-{time.time_ns()}")
-    finally:
-        summary["stop"] = stop_instance(instance)
-        summary["sampler"] = instance.sampler.summary() if instance.sampler else None
-        summary["finished_at"] = now_bj()
-        summary["server_log_ready_lines"] = count_log_lines(run_dir, "推理进程就绪")
-        summary["server_log_worker_exit"] = count_log_lines(run_dir, "推理进程意外退出")
-    return summary
-
-
-def run_cancel(port: int, run_dir: Path, video_path: Path, timeout: float) -> dict:
-    instance = start_instance(port, run_dir)
-    content = video_path.read_bytes()
-    summary: dict = {"scenario": "video_cancel_release_and_cleanup", "port": port,
-                     "video_file": video_path.relative_to(ROOT).as_posix(),
-                     "run_dir": str(run_dir.relative_to(ROOT)), "started_at": now_bj()}
-    try:
-        first = post_video_start(instance.base_url, content, video_path.name + "#active", timeout=timeout)
-        time.sleep(0.5)
-        second = post_video_start(instance.base_url, content, video_path.name + "#queued", timeout=timeout)
-        summary["first_submission"] = {k: first.get(k) for k in ("outcome", "status", "wall_ms")}
-        summary["second_submission"] = {k: second.get(k) for k in ("outcome", "status", "wall_ms")}
-        second_id = (second.get("task") or {}).get("task_id")
-        first_id = (first.get("task") or {}).get("task_id")
-        summary["queued_delete"] = delete_video(instance.base_url, second_id) if second_id else None
-        time.sleep(0.4)
-        summary["active_delete"] = delete_video(instance.base_url, first_id) if first_id else None
-        time.sleep(0.3)
-        third = post_video_start(instance.base_url, content, video_path.name + "#after-cancel", timeout=timeout)
-        summary["post_cancel_admission"] = {k: third.get(k) for k in ("outcome", "status", "wall_ms")}
-        if third.get("outcome") == "accepted":
-            summary["post_cancel_delete"] = delete_video(instance.base_url, third["task"]["task_id"])
-        summary["temp_entries_after_cancel_before_stop"] = temp_contents(instance.temp_dir)
-    finally:
-        summary["stop"] = stop_instance(instance)
-        summary["sampler"] = instance.sampler.summary() if instance.sampler else None
-        summary["finished_at"] = now_bj()
-        summary["server_log_ready_lines"] = count_log_lines(run_dir, "推理进程就绪")
-        summary["server_log_worker_exit"] = count_log_lines(run_dir, "推理进程意外退出")
-    return summary
-
-
-def delete_video(base_url: str, task_id: str, timeout: float = 30.0) -> dict:
-    started = time.perf_counter()
-    try:
-        response = requests.delete(f"{base_url}/api/video/{task_id}", timeout=(5, timeout))
-        elapsed = round((time.perf_counter() - started) * 1000, 2)
-        payload = response.json()
-        return {"status": response.status_code, "wall_ms": elapsed,
-                "task_status": payload.get("status"), "error": payload.get("error"),
-                "elapsed_ms": payload.get("elapsed_ms")}
-    except requests.RequestException as error:
-        return {"status": 0, "error": str(error)[:160],
-                "wall_ms": round((time.perf_counter() - started) * 1000, 2)}
-
-
 def git_info() -> dict:
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     status = subprocess.run(["git", "status", "--short"], cwd=ROOT, capture_output=True, text=True).stdout
     hashes = {}
-    for relative in ("server/src/http.ts", "server/src/main.ts", "server/src/video-tasks.ts",
+    for relative in ("server/src/http.ts", "server/src/main.ts",
                      "web/src/app.ts", "web/dist/app.js", "weights/manifest.json",
                      "weights/face.onnx", "weights/goggles.pt", "weights/reverse.pt",
                      "src/inference/goggles_yolo.py", "src/inference/weights_manifest.py",
@@ -887,14 +610,10 @@ def git_info() -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", default="all",
-                        choices=["all", "watch", "sessions", "images", "mixed", "cancel"])
+                        choices=["all", "sessions", "images"])
     parser.add_argument("--port", type=int, default=8796)
     parser.add_argument("--levels", default="1,10,25,50,75,100")
     parser.add_argument("--sessions", type=int, default=100)
-    parser.add_argument("--mixed-images", type=int, default=25)
-    parser.add_argument("--mixed-videos", type=int, default=6)
-    parser.add_argument("--video", default="dataset/videos/m5_realvideo/clips/clip05_full_wearing_closeup_ppe_goggles.mp4")
-    parser.add_argument("--watch-video", default="dataset/videos/m5_realvideo/clips/clip05_full_wearing_closeup_ppe_goggles.mp4")
     parser.add_argument("--out-dir", default="")
     parser.add_argument("--no-warmup", action="store_true")
     parser.add_argument("--no-poll", action="store_true")
@@ -910,8 +629,6 @@ def main() -> int:
     images = select_images(100)
     if len(images) < 100:
         raise RuntimeError(f"expected 100 val images, found {len(images)}")
-    video_path = ROOT / args.video
-    watch_video = ROOT / args.watch_video
     levels = [int(item) for item in args.levels.split(",") if item.strip()]
     run_report: dict = {
         "tool": "server/tools/r7_loadtest/loadtest_r7.py",
@@ -922,19 +639,9 @@ def main() -> int:
         "scenarios": {},
         "image_fixture": [{"path": item["path"], "bytes": item["bytes"], "sha256": item["sha256"]}
                           for item in images],
-        "video_fixture": {"path": video_path.relative_to(ROOT).as_posix(),
-                          "bytes": video_path.stat().st_size, "sha256": sha256_file(video_path)},
     }
     selected = args.scenario
     phase = lambda name: [name] if selected == "all" else [name] if selected == name else []
-
-    for name in phase("watch"):
-        run_dir = out_root / "watch"
-        result = run_watch(args.port, run_dir, images[0], watch_video, args.request_timeout)
-        run_report["scenarios"]["watch"] = result
-        write_json(run_dir / "summary.json", result)
-        print(f"[watch] image={result['image']} total_wall_s={result.get('total_wall_s')} "
-              f"rss_peak={result['sampler']['node_plus_worker_rss_peak_mb']}MB")
 
     for name in phase("sessions"):
         run_dir = out_root / "sessions"
@@ -966,25 +673,6 @@ def main() -> int:
     if images_reports:
         run_report["scenarios"]["images"] = images_reports
 
-    for name in phase("mixed"):
-        run_dir = out_root / "mixed"
-        result = run_mixed(args.port, run_dir, images, args.mixed_images, video_path,
-                           args.mixed_videos, args.request_timeout)
-        run_report["scenarios"]["mixed"] = result
-        write_json(run_dir / "summary.json", result)
-        print(f"[mixed] videos={result['video_submissions']['outcomes']} "
-              f"images={result['images_metrics_during_video']['completed_success']}/{args.mixed_images} "
-              f"drain_s={result['total_wall_to_all_terminal_s']} "
-              f"rss_peak={result['sampler']['node_plus_worker_rss_peak_mb']}MB")
-
-    for name in phase("cancel"):
-        run_dir = out_root / "cancel"
-        result = run_cancel(args.port, run_dir, video_path, args.request_timeout)
-        run_report["scenarios"]["cancel"] = result
-        write_json(run_dir / "summary.json", result)
-        print(f"[cancel] queued={result.get('queued_delete')} active={result.get('active_delete')} "
-              f"post_admit={result.get('post_cancel_admission')}")
-
     run_report["finished_at"] = now_bj()
     run_report["git_after"] = git_info()
     write_json(out_root / "run.json", run_report)
@@ -999,15 +687,8 @@ def write_json(path: Path, value: object) -> None:
 
 
 def write_markdown(path: Path, report: dict) -> None:
-    lines = ["# Round 7 local capacity run", "", f"- started: {report['started_at']}",
+    lines = ["# Round 10 local pure-image capacity run", "", f"- started: {report['started_at']}",
              f"- finished: {report['finished_at']}", f"- head: {report['git']['head']}", ""]
-    watch = report["scenarios"].get("watch")
-    if watch:
-        lines += ["## watch (single presenter)", "",
-                  f"- image: {watch['image']['outcome']} wall={watch['image']['wall_ms']}ms "
-                  f"elapsed={watch['image'].get('elapsed_ms')}ms label={watch['image'].get('label')}",
-                  f"- video: {json.dumps(watch['video'], ensure_ascii=False)[:400]}",
-                  f"- rss peak: {watch['sampler']['node_plus_worker_rss_peak_mb']} MB", ""]
     sessions = report["scenarios"].get("sessions")
     if sessions:
         lines += ["## sessions", "",
@@ -1029,19 +710,6 @@ def write_markdown(path: Path, report: dict) -> None:
                 f"{m['throughput_success_per_s']} | {item['sampler']['node_plus_worker_rss_peak_mb']} | "
                 f"{m['result_isolation_mismatches']} |")
         lines.append("")
-    mixed = report["scenarios"].get("mixed")
-    if mixed:
-        lines += ["## mixed", "",
-                  f"- video outcomes: {mixed['video_submissions']['outcomes']}",
-                  f"- images: {mixed['images_metrics_during_video']['outcomes']} "
-                  f"drain={mixed['images_metrics_during_video']['drain_wall_s']}s "
-                  f"P50={mixed['images_metrics_during_video']['wall_ms_warm_success']['p50']}ms "
-                  f"P95={mixed['images_metrics_during_video']['wall_ms_warm_success']['p95']}ms",
-                  f"- total wall to terminal: {mixed['total_wall_to_all_terminal_s']}s",
-                  f"- rss peak: {mixed['sampler']['node_plus_worker_rss_peak_mb']} MB", ""]
-    cancel = report["scenarios"].get("cancel")
-    if cancel:
-        lines += ["## cancel", "", f"- {json.dumps(cancel, ensure_ascii=False)[:800]}", ""]
     path.write_text("\n".join(lines), encoding="utf-8")
 
 

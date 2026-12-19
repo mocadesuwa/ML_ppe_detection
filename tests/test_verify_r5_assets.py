@@ -25,6 +25,13 @@ def _sha_file(path: Path) -> str:
     return _sha(path.read_bytes())
 
 
+FIXTURE_ARCHIVE_ROOT = ".archive/video/round10/nonweb_snapshot"
+FIXTURE_ARCHIVE_MANIFEST = b'{"schema":"fixture-archive-manifest"}'
+FIXTURE_ARCHIVE_VERIFY = b'{"schema":"fixture-archive-verify","verified":true}'
+FIXTURE_FROZEN_REAL = b"frozen-m5-real-clip-manifest"
+FIXTURE_FROZEN_M5B = b"frozen-m5b-clip-manifest"
+
+
 class VerifyR5AssetsTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -410,6 +417,77 @@ class VerifyR5AssetsTests(unittest.TestCase):
 
     # -- new physical layout fixture ---------------------------------------
 
+    def _video_retirement_versions(self, frozen_refs: dict) -> dict:
+        manifest = f"{FIXTURE_ARCHIVE_ROOT}/MANIFEST.json"
+        verify = f"{FIXTURE_ARCHIVE_ROOT}/ARCHIVE_VERIFY.json"
+        return {
+            "retired_at_beijing": "2026-12-19T20:10:24+08:00",
+            "reason": "user_decided_remove_video_round10",
+            "active_removed": True,
+            "archive_root": FIXTURE_ARCHIVE_ROOT,
+            "archive_manifest": manifest,
+            "archive_manifest_sha256": _sha(FIXTURE_ARCHIVE_MANIFEST),
+            "archive_verify": verify,
+            "archive_verify_sha256": _sha(FIXTURE_ARCHIVE_VERIFY),
+            "restore_doc": f"{FIXTURE_ARCHIVE_ROOT}/RESTORE.md",
+            "counts": {"active_dataset_videos_files": 456, "active_dataset_videos_bytes": 1745653581},
+            "legacy_frozen_snapshot_refs": frozen_refs,
+            "archived_paths": {
+                "dataset_videos": f"{FIXTURE_ARCHIVE_ROOT}/dataset/videos",
+                "challenge_videos_cache": f"{FIXTURE_ARCHIVE_ROOT}/.cache/dataset_work/conversion/challenge_videos",
+            },
+            "schema_note": "fixture additive traceability record",
+        }
+
+    def _video_retirement_statistics(self) -> dict:
+        return {
+            "active": False,
+            "retired_at_beijing": "2026-12-19T20:10:24+08:00",
+            "reason": "user_decided_remove_video_round10",
+            "active_path": "dataset/videos",
+            "active_files": 456,
+            "active_bytes": 1745653581,
+            "archived_path": f"{FIXTURE_ARCHIVE_ROOT}/dataset/videos",
+            "archive_root": FIXTURE_ARCHIVE_ROOT,
+            "archive_manifest": f"{FIXTURE_ARCHIVE_ROOT}/MANIFEST.json",
+            "archive_manifest_sha256": _sha(FIXTURE_ARCHIVE_MANIFEST),
+            "archive_verify": f"{FIXTURE_ARCHIVE_ROOT}/ARCHIVE_VERIFY.json",
+            "archive_verify_sha256": _sha(FIXTURE_ARCHIVE_VERIFY),
+            "restore_doc": f"{FIXTURE_ARCHIVE_ROOT}/RESTORE.md",
+            "challenge_videos_cache": {
+                "original_path": ".cache/dataset_work/conversion/challenge_videos",
+                "files": 13,
+            },
+            "frozen_snapshot_refs_preserved": [
+                "dataset/metadata/versions/m5_realvideo/",
+                "dataset/metadata/versions/m5b_30clip/",
+            ],
+        }
+
+    def _video_retirement_checksums(self) -> dict:
+        return {
+            "retired_at_beijing": "2026-12-19T20:10:24+08:00",
+            "reason": "user_decided_remove_video_round10",
+            "active_removed": True,
+            "archive_root": FIXTURE_ARCHIVE_ROOT,
+            "archive_manifest": f"{FIXTURE_ARCHIVE_ROOT}/MANIFEST.json",
+            "archive_manifest_sha256": _sha(FIXTURE_ARCHIVE_MANIFEST),
+            "archive_verify": f"{FIXTURE_ARCHIVE_ROOT}/ARCHIVE_VERIFY.json",
+            "archive_verify_sha256": _sha(FIXTURE_ARCHIVE_VERIFY),
+            "restore_doc": f"{FIXTURE_ARCHIVE_ROOT}/RESTORE.md",
+            "removed_from_active": {"prefix": "videos/", "files": 456, "bytes": 1745653581},
+            "retired_cache": {
+                "original_path": ".cache/dataset_work/conversion/challenge_videos",
+                "files": 13,
+            },
+            "frozen_snapshot_refs_preserved": [
+                "dataset/metadata/versions/m5_realvideo/",
+                "dataset/metadata/versions/m5b_30clip/",
+            ],
+            "frozen_snapshot_files_preserved": {"versions_dir_total": 41, "compat_frozen_total": 8},
+            "schema_note": "fixture checksums traceability",
+        }
+
     def _new_layout_fixture(self, *, resolver_limit: int = 10) -> dict:
         """Create a synthetic target dataset tree with valid metadata/manifests."""
         dataset = self.root / "dataset"
@@ -431,7 +509,6 @@ class VerifyR5AssetsTests(unittest.TestCase):
             "challenge/eyewear",
             "challenge/low_quality",
             "challenge/occlusion",
-            "videos",
         ):
             directory_path = dataset / directory
             directory_path.mkdir(parents=True, exist_ok=True)
@@ -444,14 +521,50 @@ class VerifyR5AssetsTests(unittest.TestCase):
             "path: .\ntrain: images/train\nval: images/val\ntest: images/test\n"
             "names:\n  0: wearing_goggles\n  1: not_wearing_goggles\n",
         )
-        self.write("dataset/videos/annotations.json", json.dumps({"clips": []}))
-        self.write("dataset/metadata/statistics.json", json.dumps({"course1000": {"total": 1000}}))
+        # Frozen video snapshots are preserved under metadata/versions (traceability only).
+        self.write("dataset/metadata/versions/m5_realvideo/clips_manifest.json", FIXTURE_FROZEN_REAL)
+        self.write("dataset/metadata/versions/m5b_30clip/clips_manifest.json", FIXTURE_FROZEN_M5B)
+        frozen_refs = {
+            "m5_realvideo": {
+                "snapshot_dir": "dataset/metadata/versions/m5_realvideo/",
+                "files": {
+                    "dataset/metadata/versions/m5_realvideo/clips_manifest.json": {
+                        "sha256": _sha(FIXTURE_FROZEN_REAL),
+                        "bytes": len(FIXTURE_FROZEN_REAL),
+                    }
+                },
+                "preserved_byte_identical": True,
+            },
+            "m5b_30clip": {
+                "snapshot_dir": "dataset/metadata/versions/m5b_30clip/",
+                "files": {
+                    "dataset/metadata/versions/m5b_30clip/clips_manifest.json": {
+                        "sha256": _sha(FIXTURE_FROZEN_M5B),
+                        "bytes": len(FIXTURE_FROZEN_M5B),
+                    }
+                },
+                "preserved_byte_identical": True,
+            },
+        }
+        statistics = {
+            "course1000": {"total": 1000},
+            "target_tree": {
+                "root_entries": ["README.md", "originals", "goggles", "faces", "challenge", "metadata"],
+                "planned_ops_by_category": {"originals": 1, "metadata": 1},
+                "planned_ops_by_top_dir": {"README.md": 1},
+            },
+            "retired_videos": self._video_retirement_statistics(),
+        }
+        self.write("dataset/metadata/statistics.json", json.dumps(statistics))
         self.write("dataset/metadata/exclusions.csv", "uid,reason\n")
         self.write(
             "dataset/metadata/versions.json",
             json.dumps(
                 {
                     "schema_version": "dataset_versions_v1",
+                    "path_conventions": {
+                        "business_directories": ["originals", "goggles", "faces", "challenge", "metadata"],
+                    },
                     "active": {
                         "course1000": "course1000_v1_20261219",
                         "challenge200": "challenge200_m2_20261219",
@@ -460,6 +573,7 @@ class VerifyR5AssetsTests(unittest.TestCase):
                         "course1000_v1_20261219": {"split": "goggles"},
                         "challenge200_m2_20261219": {"split": "challenge"},
                     },
+                    "video_retirement": self._video_retirement_versions(frozen_refs),
                 }
             ),
         )
@@ -627,6 +741,7 @@ class VerifyR5AssetsTests(unittest.TestCase):
                 {
                     "schema_version": "dataset_checksums_v1",
                     "algorithm": "sha256",
+                    "video_retirement": self._video_retirement_checksums(),
                     "files": {relative: _sha_file(dataset / relative) for relative in checksum_paths},
                 }
             ),
@@ -795,6 +910,7 @@ class VerifyR5AssetsTests(unittest.TestCase):
             "draft": False,
             "status": "final",
             "hash_algorithm": "SHA-256",
+            "video_retirement": self._video_retirement_checksums(),
             "target_files": target_files,
         }
         self.write("dataset/metadata/checksums.json", json.dumps(final_checksums))
@@ -837,6 +953,7 @@ class VerifyR5AssetsTests(unittest.TestCase):
             "generated_at_beijing": "2026-12-19T13:00:00+08:00",
             "path_base": "project_root",
             "algorithm": "sha256",
+            "video_retirement": self._video_retirement_checksums(),
             "counts": {"files": len(checksum_paths), "bytes": 0},
             "files": {
                 rel: {
@@ -852,6 +969,159 @@ class VerifyR5AssetsTests(unittest.TestCase):
         self.assertTrue(result["ok"], result["issues"])
         self.assertEqual(result["details"]["checksum_entries"], len(checksum_paths))
         self.assertEqual(result["details"]["checksum_verified"], len(checksum_paths))
+
+    def test_retired_videos_active_scanner_and_metadata_reject_regressions(self) -> None:
+        import shutil
+
+        self._new_layout_fixture(resolver_limit=5)
+        baseline = v.verify_new_metadata(self.root)
+        self.assertTrue(baseline["ok"], baseline["issues"])
+        retirement = baseline["details"]["video_retirement"]
+        self.assertTrue(retirement["ok"], retirement)
+        self.assertFalse(retirement["archive_present"])
+        self.assertEqual(retirement["frozen_snapshot_files_verified"], 2)
+
+        # Active dataset/videos must be rejected by both structure and metadata checks.
+        self.write("dataset/videos/annotations.json", json.dumps({"clips": []}))
+        structure = v.verify_physical_structure(self.root)
+        self.assertFalse(structure["ok"])
+        self.assertTrue(any("retired_videos_still_active" in issue for issue in structure["issues"]))
+        self.assertTrue(any("unexpected_root_entry: videos" in issue for issue in structure["issues"]))
+        metadata = v.verify_new_metadata(self.root)
+        self.assertFalse(metadata["ok"])
+        self.assertTrue(any("retired_videos_still_active: dataset/videos" in issue for issue in metadata["issues"]))
+        shutil.rmtree(self.root / "dataset/videos")
+
+        # README listing the retired active root entry fails.
+        readme_path = self.root / "dataset/README.md"
+        readme_text = readme_path.read_text(encoding="utf-8")
+        self.write("dataset/README.md", "originals/goggles/faces/challenge/videos/metadata\n")
+        result = v.verify_new_metadata(self.root)
+        self.assertTrue(any("dataset_readme_lists_retired_videos_active" in issue for issue in result["issues"]))
+        readme_path.write_text(readme_text, encoding="utf-8")
+
+        # versions.json active entries must not list videos; video_retirement must exist.
+        versions_path = self.root / "dataset/metadata/versions.json"
+        versions_text = versions_path.read_text(encoding="utf-8")
+        cases = []
+        versions = json.loads(versions_text)
+        versions["path_conventions"]["business_directories"].append("videos")
+        cases.append(("versions_business_directories_include_retired_videos", versions))
+        versions = json.loads(versions_text)
+        versions["active_versions"] = {"m5_realvideo": {"status": "finalized_online"}}
+        cases.append(("versions_active_versions_include_retired_video_pack", versions))
+        versions = json.loads(versions_text)
+        versions["derived_records"] = {"video_annotations": "dataset/videos/annotations.json"}
+        cases.append(("versions_derived_records_reference_retired_videos", versions))
+        versions = json.loads(versions_text)
+        versions.pop("video_retirement")
+        cases.append(("versions_video_retirement_missing", versions))
+        for needle, payload in cases:
+            self.write("dataset/metadata/versions.json", json.dumps(payload))
+            result = v.verify_new_metadata(self.root)
+            self.assertFalse(result["ok"], needle)
+            self.assertTrue(any(needle in issue for issue in result["issues"]), result["issues"])
+        versions_path.write_text(versions_text, encoding="utf-8")
+
+        # statistics.json must not list active videos; retired_videos declaration must stay valid.
+        stats_path = self.root / "dataset/metadata/statistics.json"
+        stats_text = stats_path.read_text(encoding="utf-8")
+        cases = []
+        stats = json.loads(stats_text)
+        stats["target_tree"]["root_entries"].append("videos")
+        cases.append(("statistics_root_entries_include_retired_videos", stats))
+        stats = json.loads(stats_text)
+        stats["target_tree"]["planned_ops_by_category"]["videos"] = 456
+        cases.append(("statistics_planned_ops_by_category_include_retired_videos", stats))
+        stats = json.loads(stats_text)
+        stats["videos"] = {"clips_total": 60}
+        cases.append(("statistics_active_videos_section_present", stats))
+        stats = json.loads(stats_text)
+        stats["retired_videos"]["active"] = True
+        cases.append(("statistics_retired_videos_invalid: active must be false", stats))
+        stats = json.loads(stats_text)
+        stats.pop("retired_videos")
+        cases.append(("statistics_retired_videos_missing", stats))
+        for needle, payload in cases:
+            self.write("dataset/metadata/statistics.json", json.dumps(payload))
+            result = v.verify_new_metadata(self.root)
+            self.assertFalse(result["ok"], needle)
+            self.assertTrue(any(needle in issue for issue in result["issues"]), result["issues"])
+        stats_path.write_text(stats_text, encoding="utf-8")
+
+        # checksums.json must not contain videos entries/tree digest and keeps declaration.
+        checksums_path = self.root / "dataset/metadata/checksums.json"
+        checksums_text = checksums_path.read_text(encoding="utf-8")
+        cases = []
+        checksums = json.loads(checksums_text)
+        checksums["files"]["videos/annotations.json"] = {"sha256": "0" * 64, "bytes": 0, "mode": "hardlink"}
+        cases.append(("checksums_retired_videos_entry_present", checksums))
+        checksums = json.loads(checksums_text)
+        checksums["tree_digests"] = {"videos": {"files": 456, "bytes": 1, "manifest_sha256": "0" * 64}}
+        cases.append(("checksums_tree_digests_include_retired_videos", checksums))
+        checksums = json.loads(checksums_text)
+        checksums.pop("video_retirement")
+        cases.append(("checksums_video_retirement_missing", checksums))
+        checksums = json.loads(checksums_text)
+        checksums["counts"] = {"files": 999, "bytes": 0}
+        cases.append(("checksums_counts_files_mismatch", checksums))
+        for needle, payload in cases:
+            self.write("dataset/metadata/checksums.json", json.dumps(payload))
+            result = v.verify_new_metadata(self.root)
+            self.assertFalse(result["ok"], needle)
+            self.assertTrue(any(needle in issue for issue in result["issues"]), result["issues"])
+        checksums_path.write_text(checksums_text, encoding="utf-8")
+
+        # Active retired video cache must be absent.
+        cache_dir = self.root / ".cache/dataset_work/conversion/challenge_videos"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        (cache_dir / "leftover.bin").write_bytes(b"leftover")
+        result = v.verify_new_metadata(self.root)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("retired_videos_cache_still_active" in issue for issue in result["issues"]))
+        shutil.rmtree(cache_dir)
+
+        # Preserved frozen video snapshots are still verified byte-for-byte.
+        frozen_path = self.root / "dataset/metadata/versions/m5_realvideo/clips_manifest.json"
+        frozen_path.write_bytes(b"tampered-frozen")
+        result = v.verify_new_metadata(self.root)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("frozen_video_snapshot_sha_mismatch" in issue for issue in result["issues"]))
+        frozen_path.unlink()
+        result = v.verify_new_metadata(self.root)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("frozen_video_snapshot_missing" in issue for issue in result["issues"]))
+        frozen_path.write_bytes(FIXTURE_FROZEN_REAL)
+        self.assertTrue(v.verify_new_metadata(self.root)["ok"])
+
+    def test_retired_video_archive_manifest_verified_when_present(self) -> None:
+        self._new_layout_fixture(resolver_limit=5)
+        archive_root = self.root / FIXTURE_ARCHIVE_ROOT
+        archive_root.mkdir(parents=True, exist_ok=True)
+        result = v.verify_new_metadata(self.root)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("video_retirement_archive_manifest_missing" in issue for issue in result["issues"]))
+
+        self.write(f"{FIXTURE_ARCHIVE_ROOT}/MANIFEST.json", FIXTURE_ARCHIVE_MANIFEST)
+        self.write(f"{FIXTURE_ARCHIVE_ROOT}/ARCHIVE_VERIFY.json", FIXTURE_ARCHIVE_VERIFY)
+        self.write(f"{FIXTURE_ARCHIVE_ROOT}/RESTORE.md", "# fixture restore\n")
+        result = v.verify_new_metadata(self.root)
+        self.assertTrue(result["ok"], result["issues"])
+        retirement = result["details"]["video_retirement"]
+        self.assertTrue(retirement["archive_present"])
+        self.assertTrue(retirement["archive_manifest_verified"])
+        self.assertEqual(retirement["archive_manifest"], f"{FIXTURE_ARCHIVE_ROOT}/MANIFEST.json")
+
+        self.write(f"{FIXTURE_ARCHIVE_ROOT}/MANIFEST.json", b'{"schema":"tampered"}')
+        result = v.verify_new_metadata(self.root)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("video_retirement_archive_manifest_sha_mismatch" in issue for issue in result["issues"]))
+        self.write(f"{FIXTURE_ARCHIVE_ROOT}/MANIFEST.json", FIXTURE_ARCHIVE_MANIFEST)
+
+        self.write(f"{FIXTURE_ARCHIVE_ROOT}/ARCHIVE_VERIFY.json", b'{"verified":false}')
+        result = v.verify_new_metadata(self.root)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("video_retirement_archive_verify_sha_mismatch" in issue for issue in result["issues"]))
 
     # -- legacy path_map helpers (reproduction compatibility) --------------
 
