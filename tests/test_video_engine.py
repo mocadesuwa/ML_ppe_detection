@@ -45,7 +45,15 @@ def write_mp4(path: Path, *, fps: float = 20.0, frame_count: int = 100, size: tu
     try:
         width, height = size
         for index in range(frame_count):
-            frame = np.full((height, width, 3), ((index * 7) % 256, (index * 13) % 256, (index * 3) % 256), np.uint8)
+            frame = np.full(
+                (height, width, 3),
+                (
+                    96 + (index * 7) % 96,
+                    96 + (index * 13) % 96,
+                    96 + (index * 3) % 96,
+                ),
+                np.uint8,
+            )
             frame[2:6, 2:6] = (255, 255, 255)
             writer.write(frame)
     finally:
@@ -716,20 +724,35 @@ class VideoEngineTests(unittest.TestCase):
             ("mean_dark", mean_dark),
         ):
             with self.subTest(case=name):
+                # silhouette now short-circuits before any model inference; the
+                # other two frames keep exercising the pre-fallback dark guard.
+                mean, p95 = luma_stats(frame)
+                strict_short_circuit = mean < 15.0 and p95 < 48.0
                 pipeline = FallbackWouldRecoverPipeline()
                 result = analyze_video(
                     source=MemoryFrameSource(metadata, [(index * 200, frame.copy()) for index in range(25)]),
                     pipeline=pipeline,
                     sample_fps=5.0,
                 )
-                self.assertEqual(len(pipeline.calls), 25)
+                self.assertEqual(len(pipeline.calls), 0 if strict_short_circuit else 25)
                 self.assertTrue(all(not call["is_png"] for call in pipeline.calls))
                 self.assertTrue(all(item["status"] == "unable" for item in result["frames"]))
                 self.assertTrue(all(item["reason"] == "no_reliable_face" for item in result["frames"]))
                 self.assertTrue(all(not item["quality_fallback_attempted"] for item in result["frames"]))
-                self.assertTrue(
-                    all(item["quality_fallback_skipped_reason"] == "too_dark" for item in result["frames"])
-                )
+                if strict_short_circuit:
+                    self.assertTrue(
+                        all(item["quality_fallback_skipped_reason"] is None for item in result["frames"])
+                    )
+                    self.assertTrue(
+                        all(item["quality_short_circuit_reason"] == "too_dark" for item in result["frames"])
+                    )
+                else:
+                    self.assertTrue(
+                        all(item["quality_fallback_skipped_reason"] == "too_dark" for item in result["frames"])
+                    )
+                    self.assertTrue(
+                        all(item["quality_short_circuit_reason"] is None for item in result["frames"])
+                    )
                 self.assertTrue(all(item["preprocessing"] == "original" for item in result["frames"]))
                 self.assertEqual(
                     result["resources"]["fallback"],
@@ -737,8 +760,12 @@ class VideoEngineTests(unittest.TestCase):
                         "attempted_frames": 0,
                         "adopted_frames": 0,
                         "skipped_near_blank_frames": 0,
-                        "skipped_dark_frames": 25,
+                        "skipped_dark_frames": 0 if strict_short_circuit else 25,
                     },
+                )
+                self.assertEqual(
+                    result["resources"]["quality_short_circuit"],
+                    {"too_dark_frames": 25 if strict_short_circuit else 0},
                 )
                 self.assertEqual(result["overall"]["status"], "unable_to_determine")
                 self.assert_timeline(result, 5000)
@@ -765,6 +792,290 @@ class VideoEngineTests(unittest.TestCase):
             },
         )
         self.assertEqual(result["overall"]["status"], "wearing_throughout")
+        self.assert_timeline(result, 5000)
+
+    def test_severe_dark_silhouette_short_circuits_inference_but_keeps_other_frames(self) -> None:
+        metadata = VideoMetadata(duration_ms=5000, fps=5.0, frame_count=25, width=64, height=48)
+        yy, xx = np.indices((48, 64))
+
+        def gray_bgr(gray: np.ndarray) -> np.ndarray:
+            return np.repeat(gray.astype(np.uint8)[:, :, None], 3, axis=2)
+
+        def stats(frame: np.ndarray) -> tuple[float, float, float]:
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            mean, std = cv2.meanStdDev(gray)
+            return float(mean[0][0]), float(std[0][0]), float(np.percentile(gray, 95))
+
+        silhouette = gray_bgr((xx * 3 + yy * 7) % 25)
+        s_mean, s_std, s_p95 = stats(silhouette)
+        self.assertLess(s_mean, 15.0)
+        self.assertLess(s_p95, 48.0)
+        self.assertGreaterEqual(s_std, 1.0)
+
+        # Mean >= 15 with P95 < 48: must not short-circuit (AND rule).
+        dark_mean_above = gray_bgr((xx * 7 + yy * 3) % 40)
+        dm_mean, dm_std, dm_p95 = stats(dark_mean_above)
+        self.assertGreaterEqual(dm_mean, 15.0)
+        self.assertLess(dm_p95, 48.0)
+        self.assertGreaterEqual(dm_std, 1.0)
+
+        # Mean < 15 with P95 >= 48 (some brighter pixels): must not short-circuit.
+        sparse_gray = np.zeros((48, 64), np.uint8)
+        sparse_gray[:3, :] = 200
+        sparse_bright = gray_bgr(sparse_gray)
+        sb_mean, sb_std, sb_p95 = stats(sparse_bright)
+        self.assertLess(sb_mean, 15.0)
+        self.assertGreaterEqual(sb_p95, 48.0)
+        self.assertGreaterEqual(sb_std, 1.0)
+
+        # Clip14-like dark-but-valid frame: both metrics stay above threshold.
+        dark_real_like = gray_bgr((xx * 3 + yy * 5) % 64)
+        dr_mean, dr_std, dr_p95 = stats(dark_real_like)
+        self.assertGreaterEqual(dr_mean, 15.0)
+        self.assertGreaterEqual(dr_p95, 48.0)
+        self.assertGreaterEqual(dr_std, 1.0)
+
+        bright_textured = np.stack(
+            [
+                ((xx * 7 + yy * 3) % 256).astype(np.uint8),
+                ((xx * 5 + yy * 11) % 256).astype(np.uint8),
+                ((xx * 13 + yy * 2) % 256).astype(np.uint8),
+            ],
+            axis=-1,
+        )
+        bt_mean, _, bt_p95 = stats(bright_textured)
+        self.assertGreaterEqual(bt_mean, 15.0)
+        self.assertGreaterEqual(bt_p95, 48.0)
+
+        pipeline = ScriptedPipeline(make_verdict(WEARING, "yolo_classified", confidence=0.99))
+        result = analyze_video(
+            source=MemoryFrameSource(metadata, [(index * 200, silhouette.copy()) for index in range(25)]),
+            pipeline=pipeline,
+            sample_fps=5.0,
+        )
+        self.assertEqual(len(pipeline.calls), 0)
+        self.assertEqual(result["overall"]["status"], "unable_to_determine")
+        self.assertEqual(result["durations_ms"], {"wearing": 0, "not_wearing": 0, "unable": 5000})
+        self.assertEqual(result["suppressed_raw_valid_frames"], 0)
+        for item in result["frames"]:
+            self.assertEqual(item["label"], UNKNOWN)
+            self.assertEqual(item["status"], "unable")
+            self.assertEqual(item["reason"], "no_reliable_face")
+            self.assertEqual(item["reason_cn"], "未定位到可靠人脸")
+            self.assertIsNone(item["face_box"])
+            self.assertIsNone(item["confidence"])
+            self.assertEqual(item["probabilities"], {})
+            self.assertEqual(item["preprocessing"], "original")
+            self.assertFalse(item["quality_fallback_attempted"])
+            self.assertIsNone(item["quality_fallback_skipped_reason"])
+            self.assertEqual(item["quality_short_circuit_reason"], "too_dark")
+            self.assertIsNone(item["pipeline_elapsed_ms"])
+            self.assertEqual(item["encoded_bytes"], 0)
+            self.assertIsNone(item["device"])
+            self.assertIsInstance(item["elapsed_ms"], (int, float))
+        resources = result["resources"]
+        self.assertEqual(resources["sampled_frames"], 25)
+        self.assertEqual(resources["requested_device"], "cpu")
+        self.assertIsNone(resources["pipeline_device"])
+        self.assertEqual(resources["frame_device_counts"], {})
+        self.assertEqual(
+            resources["fallback"],
+            {
+                "attempted_frames": 0,
+                "adopted_frames": 0,
+                "skipped_near_blank_frames": 0,
+                "skipped_dark_frames": 0,
+            },
+        )
+        self.assertEqual(resources["quality_short_circuit"], {"too_dark_frames": 25})
+        self.assert_timeline(result, 5000)
+
+        for name, frame in (
+            ("dark_mean_above", dark_mean_above),
+            ("sparse_bright", sparse_bright),
+            ("dark_real_like", dark_real_like),
+            ("bright_textured", bright_textured),
+        ):
+            with self.subTest(case=name):
+                pipeline = ScriptedPipeline(make_verdict(WEARING, "yolo_classified", confidence=0.9))
+                result = analyze_video(
+                    source=MemoryFrameSource(metadata, [(index * 200, frame.copy()) for index in range(25)]),
+                    pipeline=pipeline,
+                    sample_fps=5.0,
+                )
+                self.assertEqual(len(pipeline.calls), 25)
+                self.assertTrue(all(item["status"] == "wearing" for item in result["frames"]))
+                self.assertTrue(all(item["quality_short_circuit_reason"] is None for item in result["frames"]))
+                self.assertEqual(result["resources"]["quality_short_circuit"], {"too_dark_frames": 0})
+                self.assertEqual(result["overall"]["status"], "wearing_throughout")
+                self.assert_timeline(result, 5000)
+
+    def test_dark_short_circuit_bridges_short_gap_and_preserves_not_wearing(self) -> None:
+        metadata = VideoMetadata(duration_ms=5000, fps=5.0, frame_count=25, width=64, height=48)
+        yy, xx = np.indices((48, 64))
+
+        def gray_bgr(gray: np.ndarray) -> np.ndarray:
+            return np.repeat(gray.astype(np.uint8)[:, :, None], 3, axis=2)
+
+        bright = gray_bgr(((xx * 7 + yy * 3) % 206 + 25).astype(np.uint8))
+        silhouette = gray_bgr((xx * 3 + yy * 7) % 25)
+        black = np.zeros((48, 64, 3), np.uint8)
+
+        # Two short-circuited dark frames (0.4s gap) stay bridgeable.
+        frames = [bright.copy() for _ in range(5)] + [silhouette.copy() for _ in range(2)] + [
+            bright.copy() for _ in range(18)
+        ]
+        pipeline = ScriptedPipeline(
+            [make_verdict(WEARING, "yolo_classified", confidence=0.9) for _ in range(23)]
+        )
+        result = analyze_video(
+            source=MemoryFrameSource(metadata, [(index * 200, frame) for index, frame in enumerate(frames)]),
+            pipeline=pipeline,
+            sample_fps=5.0,
+        )
+        self.assertEqual(len(pipeline.calls), 23)
+        self.assertEqual(result["overall"]["status"], "wearing_throughout")
+        self.assertEqual(result["durations_ms"], {"wearing": 5000, "not_wearing": 0, "unable": 0})
+        self.assertEqual(len(result["segments"]), 1)
+        self.assertIn("hysteresis_bridged_occlusion", result["segments"][0]["reasons"])
+        for index in (5, 6):
+            item = result["frames"][index]
+            self.assertEqual((item["status"], item["reason"], item["reason_cn"]),
+                             ("unable", "no_reliable_face", "未定位到可靠人脸"))
+            self.assertEqual(item["quality_short_circuit_reason"], "too_dark")
+        self.assertEqual(result["resources"]["quality_short_circuit"]["too_dark_frames"], 2)
+        self.assertEqual(result["resources"]["fallback"]["skipped_dark_frames"], 0)
+        self.assert_timeline(result, 5000)
+
+        # A clear explicit not-wearing run after a dark gap is preserved.
+        verdicts = (
+            [make_verdict(WEARING, "yolo_classified", confidence=0.9) for _ in range(5)]
+            + [make_verdict(NOT_WEARING, "yolo_classified", confidence=0.85) for _ in range(4)]
+            + [make_verdict(WEARING, "yolo_classified", confidence=0.9) for _ in range(14)]
+        )
+        pipeline = ScriptedPipeline(verdicts)
+        result = analyze_video(
+            source=MemoryFrameSource(metadata, [(index * 200, frame) for index, frame in enumerate(frames)]),
+            pipeline=pipeline,
+            sample_fps=5.0,
+        )
+        self.assertEqual(len(pipeline.calls), 23)
+        self.assertEqual(result["overall"]["status"], "not_wearing_segment")
+        self.assertEqual(result["durations_ms"], {"wearing": 4200, "not_wearing": 800, "unable": 0})
+        not_segment = next(segment for segment in result["segments"] if segment["status"] == "not_wearing")
+        self.assertEqual((not_segment["start_ms"], not_segment["end_ms"]), (1400, 2200))
+        self.assertEqual(result["suppressed_raw_valid_frames"], 0)
+        self.assert_timeline(result, 5000)
+
+        # Pure black near-blank frames keep the existing base-inference + near_blank
+        # fallback-skip path and still bridge a short occlusion.
+        class BrightnessAwarePipeline:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def predict(self, content: bytes, *, include_face_box: bool = False) -> dict:
+                self.calls += 1
+                decoded = cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR)
+                gray = cv2.cvtColor(decoded, cv2.COLOR_BGR2GRAY)
+                mean, _ = cv2.meanStdDev(gray)
+                if float(mean[0][0]) < 1.0:
+                    return make_verdict(UNKNOWN, "no_reliable_face", include_probabilities=False)
+                return make_verdict(WEARING, "yolo_classified", confidence=0.9)
+
+        black_frames = [bright.copy() for _ in range(5)] + [black.copy() for _ in range(2)] + [
+            bright.copy() for _ in range(18)
+        ]
+        near_blank_pipeline = BrightnessAwarePipeline()
+        result = analyze_video(
+            source=MemoryFrameSource(
+                metadata, [(index * 200, frame) for index, frame in enumerate(black_frames)]
+            ),
+            pipeline=near_blank_pipeline,
+            sample_fps=5.0,
+        )
+        self.assertEqual(near_blank_pipeline.calls, 25)
+        self.assertEqual(result["overall"]["status"], "wearing_throughout")
+        self.assertEqual(result["durations_ms"], {"wearing": 5000, "not_wearing": 0, "unable": 0})
+        for index in (5, 6):
+            item = result["frames"][index]
+            self.assertEqual(item["status"], "unable")
+            self.assertEqual(item["quality_fallback_skipped_reason"], "near_blank")
+            self.assertIsNone(item["quality_short_circuit_reason"])
+        self.assertEqual(result["resources"]["fallback"]["skipped_near_blank_frames"], 2)
+        self.assertEqual(result["resources"]["quality_short_circuit"]["too_dark_frames"], 0)
+        self.assert_timeline(result, 5000)
+
+    def test_dark_short_circuit_never_emits_not_wearing_and_keeps_progress_fields(self) -> None:
+        metadata = VideoMetadata(duration_ms=5000, fps=5.0, frame_count=25, width=64, height=48)
+        yy, xx = np.indices((48, 64))
+
+        def gray_bgr(gray: np.ndarray) -> np.ndarray:
+            return np.repeat(gray.astype(np.uint8)[:, :, None], 3, axis=2)
+
+        silhouette = gray_bgr((xx * 3 + yy * 7) % 25)
+        bright = gray_bgr(((xx * 7 + yy * 3) % 206 + 25).astype(np.uint8))
+
+        # Even if a pipeline would classify the silhouette as not_wearing, the
+        # short-circuit returns unable/no_reliable_face and never not_wearing.
+        pipeline = ScriptedPipeline(make_verdict(NOT_WEARING, "yolo_classified", confidence=0.99))
+        result = analyze_video(
+            source=MemoryFrameSource(metadata, [(index * 200, silhouette.copy()) for index in range(25)]),
+            pipeline=pipeline,
+            sample_fps=5.0,
+        )
+        self.assertEqual(len(pipeline.calls), 0)
+        self.assertEqual(result["overall"]["status"], "unable_to_determine")
+        self.assertEqual(result["durations_ms"], {"wearing": 0, "not_wearing": 0, "unable": 5000})
+        self.assertTrue(all(item["status"] == "unable" for item in result["frames"]))
+        self.assertTrue(all(item["reason"] == "no_reliable_face" for item in result["frames"]))
+        self.assert_timeline(result, 5000)
+
+        # Mixed frames keep progress/device/resources fields compatible.
+        verdicts = []
+        for _ in range(20):
+            verdict = make_verdict(WEARING, "yolo_classified", confidence=0.9)
+            verdict["device"] = "cuda:0"
+            verdicts.append(verdict)
+        mixed_pipeline = ScriptedPipeline(verdicts)
+        mixed_pipeline.device = "cuda:0"
+        mixed_pipeline.requested_device = "auto"
+        frames = [bright.copy() for _ in range(20)] + [silhouette.copy() for _ in range(5)]
+        events: list[dict] = []
+        result = analyze_video(
+            source=MemoryFrameSource(metadata, [(index * 200, frame) for index, frame in enumerate(frames)]),
+            pipeline=mixed_pipeline,
+            sample_fps=5.0,
+            progress=events.append,
+        )
+        self.assertEqual(len(mixed_pipeline.calls), 20)
+        self.assertEqual(result["overall"]["status"], "wearing_throughout")
+        self.assertEqual(result["durations_ms"], {"wearing": 4000, "not_wearing": 0, "unable": 1000})
+        self.assertTrue(all(item["status"] == "wearing" for item in result["frames"][:20]))
+        self.assertTrue(all(item["device"] == "cuda:0" for item in result["frames"][:20]))
+        self.assertTrue(all(item["quality_short_circuit_reason"] is None for item in result["frames"][:20]))
+        self.assertTrue(all(item["status"] == "unable" for item in result["frames"][20:]))
+        self.assertTrue(all(item["device"] is None for item in result["frames"][20:]))
+        self.assertTrue(
+            all(item["quality_short_circuit_reason"] == "too_dark" for item in result["frames"][20:])
+        )
+        resources = result["resources"]
+        self.assertEqual(resources["requested_device"], "auto")
+        self.assertEqual(resources["pipeline_device"], "cuda:0")
+        self.assertEqual(resources["frame_device_counts"], {"cuda:0": 20})
+        self.assertEqual(resources["quality_short_circuit"], {"too_dark_frames": 5})
+        self.assertEqual(resources["fallback"]["skipped_dark_frames"], 0)
+        self.assertEqual(events[0]["stage"], "validating")
+        self.assertNotIn("pipeline_device", events[0])
+        self.assertEqual(events[-1]["stage"], "completed")
+        analyzing = [event for event in events if event["stage"] == "analyzing"]
+        self.assertEqual(len(analyzing), 25)
+        self.assertTrue(all(event["pipeline_device"] == "cuda:0" for event in analyzing))
+        self.assertEqual(
+            [event.get("frame_device") for event in analyzing],
+            ["cuda:0"] * 20 + [None] * 5,
+        )
+        percents = [event["percent"] for event in events]
+        self.assertEqual(percents, sorted(percents))
         self.assert_timeline(result, 5000)
 
     def test_progress_and_resources_report_device_usage(self) -> None:

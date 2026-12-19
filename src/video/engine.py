@@ -50,6 +50,19 @@ FALLBACK_BLUR_SIGMA = 0.8
 # defensive candidate, not a calibrated production gate for all dark faces.
 FALLBACK_MIN_FRAME_MEAN = 25.0
 FALLBACK_MIN_FRAME_P95 = 80.0
+# Pre-inference severe under-exposure/near-silhouette short-circuit. Unlike the
+# fallback guard this gate can suppress an otherwise valid verdict, so it uses
+# a stricter AND condition. Diagnostic basis: M5_real clip25 raw false-wearing
+# frames had global gray mean 9.9-10.9 / P95 24, whereas the darkest genuine
+# wearing frames elsewhere (M5_real clip14) had mean 20.6-24.0 / P95 81-85,
+# M2 challenge dev min-mean image had P95 85, and course1000 val min-mean image
+# had mean 28.7 / P95 113. A looser OR or 25/80 AND rule would leave only a
+# 1-level P95 margin (or misclassify 6 genuine clip14 wearing frames), so
+# 15/48 keeps a wide safety margin on real dark faces while still catching all
+# observed clip25 dark-silhouette frames. This is a defensive candidate gate,
+# not a calibrated production threshold for all dark footage.
+DARK_ANALYSIS_MAX_FRAME_MEAN = 15.0
+DARK_ANALYSIS_MAX_FRAME_P95 = 48.0
 # Lossless PNG fallback payloads must still be accepted by the shared image
 # entry (8 MiB limit); otherwise the fallback is skipped.
 MAX_FALLBACK_PNG_BYTES = 8 * 1024 * 1024
@@ -162,16 +175,50 @@ def _implausible_face_box(
     return (clipped_width * clipped_height) / float(width * height) >= MAX_PLAUSIBLE_FACE_AREA_RATIO
 
 
-def _near_blank_frame(frame_image: object) -> bool:
-    """True for uniform/black frames where a no-face fallback inference is pointless."""
+def _frame_luma_metrics(frame_image: object) -> tuple[float, float, float] | None:
+    """Return global gray (mean, std, P95) on the 0-255 scale, or None on error."""
     import cv2
+    import numpy as np
 
     try:
-        gray = cv2.cvtColor(frame_image, cv2.COLOR_BGR2GRAY)
+        if getattr(frame_image, "ndim", 3) == 2:
+            gray = frame_image
+        else:
+            gray = cv2.cvtColor(frame_image, cv2.COLOR_BGR2GRAY)
         mean, std = cv2.meanStdDev(gray)
-        return float(mean[0][0]) < 1.0 or float(std[0][0]) < 1.0
+        return (
+            float(mean[0][0]),
+            float(std[0][0]),
+            float(np.percentile(gray, 95)),
+        )
     except Exception:
-        return True
+        return None
+
+
+def _is_near_blank_metrics(metrics: tuple[float, float, float] | None) -> bool:
+    return metrics is None or metrics[0] < 1.0 or metrics[1] < 1.0
+
+
+def _is_fallback_dark_metrics(metrics: tuple[float, float, float] | None) -> bool:
+    return (
+        metrics is None
+        or metrics[0] < FALLBACK_MIN_FRAME_MEAN
+        or metrics[2] < FALLBACK_MIN_FRAME_P95
+    )
+
+
+def _is_analysis_dark_metrics(metrics: tuple[float, float, float] | None) -> bool:
+    """True only for near-black, textureless silhouettes (mean AND P95 below)."""
+    return (
+        metrics is not None
+        and metrics[0] < DARK_ANALYSIS_MAX_FRAME_MEAN
+        and metrics[2] < DARK_ANALYSIS_MAX_FRAME_P95
+    )
+
+
+def _near_blank_frame(frame_image: object) -> bool:
+    """True for uniform/black frames where a no-face fallback inference is pointless."""
+    return _is_near_blank_metrics(_frame_luma_metrics(frame_image))
 
 
 def _too_dark_for_fallback(frame_image: object) -> bool:
@@ -180,18 +227,7 @@ def _too_dark_for_fallback(frame_image: object) -> bool:
     Deblocking blur cannot recover facial structure from a near-silhouette;
     running the second inference only adds cost and can create false faces.
     """
-    import cv2
-    import numpy as np
-
-    try:
-        gray = cv2.cvtColor(frame_image, cv2.COLOR_BGR2GRAY)
-        mean, _ = cv2.meanStdDev(gray)
-        return (
-            float(mean[0][0]) < FALLBACK_MIN_FRAME_MEAN
-            or float(np.percentile(gray, 95)) < FALLBACK_MIN_FRAME_P95
-        )
-    except Exception:
-        return True
+    return _is_fallback_dark_metrics(_frame_luma_metrics(frame_image))
 
 
 def _analyze_frame(
@@ -211,6 +247,40 @@ def _analyze_frame(
     if shape is None or len(shape) < 2:
         raise RuntimeError("视频帧格式无效，无法进行图片推理。")
     height, width = int(shape[0]), int(shape[1])
+    timestamp_ms = max(0, min(int(sampled.timestamp_ms), metadata.duration_ms))
+    frame_index = int(sampled.source_index)
+    analysis_started = perf_counter()
+    luma_metrics = _frame_luma_metrics(frame_image)
+    near_blank = _is_near_blank_metrics(luma_metrics)
+    if not near_blank and _is_analysis_dark_metrics(luma_metrics):
+        # Severe near-black silhouette: no facial structure can be recovered by
+        # inference/fallback, and running the model can create false personas or
+        # high-confidence false wearing. Return conservative unable before any
+        # JPEG encoding or model call. Near-blank frames keep their existing
+        # base-inference + fallback-skip path for compatibility.
+        return {
+            "frame_index": frame_index,
+            "timestamp_ms": timestamp_ms,
+            "timestamp_s": round(timestamp_ms / 1000.0, 3),
+            "width": width,
+            "height": height,
+            "face_box": None,
+            "label": UNKNOWN,
+            "status": "unable",
+            "status_cn": STATUS_CN["unable"],
+            "reason": "no_reliable_face",
+            "reason_cn": reason_cn("no_reliable_face"),
+            "confidence": None,
+            "probabilities": {},
+            "preprocessing": "original",
+            "quality_fallback_attempted": False,
+            "quality_fallback_skipped_reason": None,
+            "quality_short_circuit_reason": "too_dark",
+            "elapsed_ms": round((perf_counter() - analysis_started) * 1000.0, 2),
+            "pipeline_elapsed_ms": None,
+            "encoded_bytes": 0,
+            "device": None,
+        }
     try:
         encoded_ok, buffer = cv2.imencode(
             ".jpg",
@@ -232,9 +302,9 @@ def _analyze_frame(
         base_label = str(base_label_value) if base_label_value else UNKNOWN
         base_reason = prediction.get("reason")
         if base_label == UNKNOWN and str(base_reason or "") == "no_reliable_face":
-            if _near_blank_frame(frame_image):
+            if near_blank:
                 fallback_skipped_reason = "near_blank"
-            elif _too_dark_for_fallback(frame_image):
+            elif _is_fallback_dark_metrics(luma_metrics):
                 fallback_skipped_reason = "too_dark"
             else:
                 # A mild deblocking blur recovers faces lost to video codec artifacts
@@ -316,8 +386,6 @@ def _analyze_frame(
             pipeline_elapsed_ms = round(value, 2)
     raw_device = prediction.get("device")
     device = raw_device if isinstance(raw_device, str) else None
-    timestamp_ms = max(0, min(int(sampled.timestamp_ms), metadata.duration_ms))
-    frame_index = int(sampled.source_index)
     return {
         "frame_index": frame_index,
         "timestamp_ms": timestamp_ms,
@@ -335,6 +403,7 @@ def _analyze_frame(
         "preprocessing": preprocessing,
         "quality_fallback_attempted": fallback_attempted,
         "quality_fallback_skipped_reason": fallback_skipped_reason,
+        "quality_short_circuit_reason": None,
         "elapsed_ms": measured_elapsed_ms,
         "pipeline_elapsed_ms": pipeline_elapsed_ms,
         "encoded_bytes": len(content),
@@ -486,6 +555,7 @@ def analyze_video(
         fallback_adopted_frames = 0
         fallback_skipped_near_blank = 0
         fallback_skipped_dark = 0
+        quality_short_circuit_dark = 0
         for record in frames:
             record_device = record.get("device")
             if isinstance(record_device, str) and record_device:
@@ -499,6 +569,8 @@ def analyze_video(
                 fallback_skipped_near_blank += 1
             elif skip_reason == "too_dark":
                 fallback_skipped_dark += 1
+            if record.get("quality_short_circuit_reason") == "too_dark":
+                quality_short_circuit_dark += 1
         elapsed_ms = round((perf_counter() - started) * 1000.0, 2)
         result["resources"] = {
             "processing_elapsed_ms": elapsed_ms,
@@ -512,6 +584,9 @@ def analyze_video(
                 "adopted_frames": fallback_adopted_frames,
                 "skipped_near_blank_frames": fallback_skipped_near_blank,
                 "skipped_dark_frames": fallback_skipped_dark,
+            },
+            "quality_short_circuit": {
+                "too_dark_frames": quality_short_circuit_dark,
             },
         }
         _emit_progress(
