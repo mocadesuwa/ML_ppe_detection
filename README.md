@@ -92,7 +92,7 @@ python -m scripts.predict --image "D:\照片"
 
 单图输出包含判定、原因、图片尺寸、模型校验值和耗时。有分类分数时还会显示各类别分数。文件夹模式按文件名顺序处理当前层的图片，跳过其他文件和子目录。遇到损坏或超限图片会记录失败并继续，其余图片仍可得到结果。
 
-批量汇总把“无法判断”和“处理失败”分开计数。文件夹里的图片无需标注，因此这里只统计识别结果的分布。要计算准确率，请使用[开发集验证](#开发集验证)。
+批量汇总把“无法判断”和“处理失败”分开计数。文件夹里的图片无需标注，因此这里只统计识别结果的分布。要计算准确率，请使用[双阶段验证](#双阶段验证)。
 
 ### 识别范围
 
@@ -138,23 +138,23 @@ val:
 
 如果使用上面的 `input/`，请在项目根目录创建该文件夹并放入照片。以后运行 `python -m scripts.predict` 即可。网页始终使用你上传的图片。`configs/local.yaml` 和 `input/` 均已加入 Git 忽略列表。
 
-命令行显式参数优先于个人配置。训练不再自动编号：必须在 `configs/local.yaml` 的 `train.name` 填写固定实验名，或在命令中传入 `--name <实验名>`；留空或写 `auto` 会在预检时报错。训练未填写的其他参数沿用 [goggles_yolo.yaml](configs/goggles_yolo.yaml)。训练和验证显式传入 `--config` 时会跳过个人配置。更多路径、设备和权重选项见[配置说明](configs/README.md)。
+命令行显式参数优先于个人配置。训练不再自动编号：必须在 `configs/local.yaml` 的 `train.name` 填写固定实验名，或在命令中传入 `--name <实验名>`；留空或写 `auto` 会在预检时报错。训练未填写的其他参数沿用 [goggles_yolo.yaml](configs/goggles_yolo.yaml)。训练和验证显式传入 `--config <YAML>` 时完全跳过 `configs/local.yaml`，不叠加本机覆盖；个人配置若仍写 `dataset/processed/`、`dataset/interim/` 等已退役路径会被训练预检拒绝，需删除该覆盖或改用 `dataset/...` 新入口。更多路径、设备和权重选项见[配置说明](configs/README.md)。
 
 ## 训练与验证
 
 ### 单独训练第一阶段（人脸定位）
 
-第一阶段和第二阶段是独立任务。要训练人脸框，请走[第一阶段训练流程](docs/face_stage_training.md)：整图预标 → 人工审核 → 单类检测训练 → ONNX 验收。默认短跑 2 轮，成功后从初始权重另跑正式训练 20 轮。本机参数在 `local.yaml` 的 `face_train:` 中覆盖。第一阶段同样不再自动编号：用 `--stage face --name <实验名>` 或在 `local.yaml` 的 `face_train.name` 指定固定实验名，留空或写 `auto` 会报错。用 `python -m scripts.train --stage face` 预检，追加 `--start` 才启动。省略 `--stage`（或指定 `--stage goggles`）仍只训练眼周分类器。
+第一阶段和第二阶段是独立任务。要训练人脸框，请走[第一阶段训练流程](docs/face_stage_training.md)；现役人脸数据入口为 `dataset/faces/`（`data.yaml`、`images/{train,val}`、`labels/{train,val}`，共 255 张真实人脸框图、210/45 划分，无 test 空壳），审核与数据约定以该文档为准。默认短跑 2 轮，成功后从初始权重另跑正式训练 20 轮。本机参数在 `local.yaml` 的 `face_train:` 中覆盖。第一阶段同样不再自动编号：用 `--stage face --name <实验名>` 或在 `local.yaml` 的 `face_train.name` 指定固定实验名，留空或写 `auto` 会报错。用 `python -m scripts.train --stage face --name <实验名>` 预检，追加 `--start` 才启动。省略 `--stage`（或指定 `--stage goggles`）仍只训练眼周分类器。
 
 ### 启动训练
 
-训练默认使用已审核的 course300 派生数据集 `dataset/processed/course300_20261216_yolo`、对应保留集清单、人脸定位权重和初始分类权重。它来自冻结的整图分类数据集 `dataset/processed/course300_20261216`，转换命令为 `python -m scripts.convert_course300`；源数据、来源和限制见[配置说明](configs/README.md#原有命令与数据要求)与[数据来源](docs/data_sources/README.md)。已有三份推理权重仍不足以复现训练。
+训练默认读取 DS-REF-01 新布局的整图分类数据 `dataset/goggles`（1,000 张硬链接原图，train/val/test 700/150/150，附 `manifest.csv` 与 `groups.json`）、保留集 `dataset/goggles/test`，以及 [goggles_yolo.yaml](configs/goggles_yolo.yaml) 中的人脸定位权重和初始分类权重。训练用的眼部裁片在 `--start` 后由原图重建到 `.cache/dataset_work/temporary/course1000_eye_crops/<实验名>/`，不会写回 `dataset/`。`dataset/` 是只读 DS-REF-01 资产：`dataset/originals/` 保存原图与来源/许可，`dataset/goggles/` 是整图分类标签视图，`dataset/faces/` 保存真实人脸框图，`dataset/challenge/` 与 `dataset/videos/` 保存挑战与视频资产，`dataset/metadata/` 记录版本、统计、校验、排除与派生关系；布局见 [DS-REF-01 计划](docs/plans/dataset_physical_restructure.md)，来源与许可见[数据来源](docs/data_sources/README.md)。旧数据树、旧裁片缓存和旧转换命令已退役，历史复现按历史提交与归档记录处理，不作为现役入口。已有三份推理权重仍不足以复现训练。
 
 ```powershell
 python -m scripts.train
 ```
 
-预检会核对审核记录、数据指纹、权重和输出目录，打印训练计划。确认后再运行：
+预检会核对新布局数据版本指纹、清单、权重和输出目录，打印训练计划；不训练、不创建结果或裁片目录。确认后再运行：
 
 ```powershell
 python -m scripts.train --start
@@ -162,7 +162,7 @@ python -m scripts.train --start
 
 默认先短跑 2 轮，再从同一份初始权重开始正式训练 20 轮。训练对象为眼周裁片分类器，人脸定位器保持固定。训练结束时终端会显示随机种子、耗时、裁片数量、末轮和最高验证准确率、损失以及最佳权重路径。
 
-- 不再自动编号：必须在 `configs/local.yaml` 的 `train.name` 填写固定实验名，或用 `--name` 指定，例如 `course1000_e01_cls_20261220`；留空或写 `auto` 会在预检时报错。预检只打印计划，不创建结果或裁片目录，也不会扫描已有目录递增编号。
+- 不再自动编号：必须在 `configs/local.yaml` 的 `train.name` 填写固定实验名，或用 `--name` 指定，例如 `course1000_e01_cls_20261220`；留空或写 `auto` 会在预检时报错。预检不训练，只打印计划，不创建结果或裁片目录，也不会扫描已有目录递增编号。
 - 两个阶段默认共用 `local.yaml` 顶层的 `seed`。`seed: random` 每次调用训练命令独立生成一个种子，同一次调用的 `smoke` 和 `formal` 使用同一个值。先预览、再用 `--start` 是两次调用。要锁定或复现实验，可用 `--seed 42` 覆盖配置，并保持数据和其他参数一致。
 - 要为当次训练指定名称，可加 `--name trial_01`，它优先于顶层 `experiment` 和 `train.name`。已有同名目录受保护，不会被覆盖。
 
@@ -195,7 +195,7 @@ python -m scripts.val --stage face --start
 python -m scripts.val
 ```
 
-验证使用审核过的开发集 `val` 分区（默认 course300 派生数据）。终端同时显示 JSON 和中文摘要。想把 JSON 单独保存并在终端保留摘要，可以运行 `python -m scripts.val > val.json`。
+验证使用 DS-REF-01 新布局 `dataset/goggles` 的 `val` 分区（默认 course1000，150 张），复用网页的推理权重与判定链路。终端同时显示 JSON 和中文摘要。想把 JSON 单独保存并在终端保留摘要，可以运行 `python -m scripts.val > val.json`。
 
 | 指标 | 如何理解 |
 | --- | --- |
@@ -203,7 +203,7 @@ python -m scripts.val
 | 定位后判定 | 在定位正确的样本中，经过佩戴分类和反向排除后判对的比例 |
 | 端到端准确率 | 全部验证图片中整条流程判断正确的比例，分母包含被拒收的输入 |
 
-course300 验证分区没有人工头框，终端会显示“人脸定位：无人工头框标注，不统计”；定位后判定按流程返回人脸框的样本统计，端到端以整图类别真值计算。
+现役 `dataset/goggles` 清单没有人工头框标注，终端会显示“人脸定位：无人工头框标注，不统计”；定位后判定按流程返回人脸框的样本统计，端到端以整图类别真值计算。
 
 训练总结的 Top-1 只衡量裁片分类。整图验证还涉及输入限制、定位、拒判和普通眼镜反向排除。开发集结果与独立测试结果应分开报告。
 
