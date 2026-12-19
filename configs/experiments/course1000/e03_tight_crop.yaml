@@ -1,9 +1,9 @@
 ﻿name: course1000_e03_tight_crop
 stage: E03
 description: "E01 recipe with a tighter eye-region crop geometry instead of production eye_region_patch forehead-context crop."
-data: dataset/processed/course1000_v1_20261219_yolo
-holdout: dataset/processed/course1000_v1_20261219_yolo/holdout
-source_frozen: dataset/processed/course1000_v1_20261219
+data: dataset/goggles
+holdout: dataset/goggles/test
+source_frozen: dataset/originals
 face_weights: weights/yolov8n-face.onnx
 initial_weights: results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt
 smoke_epochs: 2

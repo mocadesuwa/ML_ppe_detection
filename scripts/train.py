@@ -5,11 +5,16 @@ import json
 from pathlib import Path
 from typing import Any, cast
 
-from scripts.local_config import DEFAULT_CONFIG, LOCAL_CONFIG, device_name, load_local, training_plan
+from scripts import ds_training_io as ds_io
+from scripts.local_config import (
+    DEFAULT_CONFIG, LOCAL_CONFIG, device_name, load_local, training_plan, validate_active_dataset_paths,
+)
 from src.common import (
     local_caches, project_path, run_directory, select_device, sha256, validate_run_name, write_json,
 )
 from src.common import dataset_config, load_yaml, require_review  # pyright: ignore[reportUnknownVariableType] (shared YAML helpers)
+
+CROPS = ds_io.TEMP_CROPS_REL
 
 
 def print_training_summary(run: Path, crops: Path, seed: int) -> None:
@@ -56,6 +61,7 @@ def main() -> None:
 
     try:
         local = {} if args.config else load_local()
+        validate_active_dataset_paths(local)
         overrides = {
             key: getattr(args, key)
             for key in ("name", "device", "epochs", "smoke_epochs", "batch", "seed")
@@ -69,7 +75,7 @@ def main() -> None:
         config = cast(dict[str, Any], load_yaml(config_path))
         plan = training_plan(config, local, overrides)
         result_root = project_path("results")
-        crop_root = project_path("dataset/interim/eye_crops")
+        crop_root = project_path(CROPS)
         name = plan.get("name")
         if name is None:
             raise ValueError("Specify --name or set a fixed train.name in configs/local.yaml")
@@ -83,18 +89,43 @@ def main() -> None:
         holdout = project_path(plan["holdout"])
         face = project_path(plan["face_weights"])
         initial = project_path(plan["initial_weights"])
-        dataset = cast(dict[str, Any], dataset_config(data / "data.yaml"))
-        require_review(dataset)
-        expected = {
-            key: sha256(path)
-            for key, path in {
-                "config": config_path,
-                "manifest": data / "manifest.json",
-                "holdout_manifest": holdout / "manifest.json",
-                "face_weights": face,
-                "initial_weights": initial,
-            }.items()
-        }
+        new_layout = (data / "manifest.csv").is_file()
+        if new_layout:
+            from scripts.course1000_experiments import validate_course1000_identity
+
+            identity = validate_course1000_identity(
+                ds_io.load_course1000_identity(data.parent.parent)
+            )
+            expected = {
+                key: sha256(path)
+                for key, path in {
+                    "config": config_path,
+                    "goggles_manifest": data / "manifest.csv",
+                    "goggles_groups": data / "groups.json",
+                    "faces_data_yaml": data.parent / "faces" / "data.yaml",
+                    "originals_sources": data.parent / "originals" / "sources.csv",
+                    "metadata_versions": data.parent / "metadata" / "versions.json",
+                    "face_weights": face,
+                    "initial_weights": initial,
+                }.items()
+            }
+            expected["goggles_groups"] = identity["goggles_groups_sha256"]
+            expected["faces_data_yaml"] = identity["faces_data_yaml_sha256"]
+            expected["originals_sources"] = identity["originals_sources_sha256"]
+            expected["metadata_versions"] = identity["metadata_versions_sha256"]
+        else:
+            dataset = cast(dict[str, Any], dataset_config(data / "data.yaml"))
+            require_review(dataset)
+            expected = {
+                key: sha256(path)
+                for key, path in {
+                    "config": config_path,
+                    "manifest": data / "manifest.json",
+                    "holdout_manifest": holdout / "manifest.json",
+                    "face_weights": face,
+                    "initial_weights": initial,
+                }.items()
+            }
         if local:
             expected["local_config"] = sha256(project_path(LOCAL_CONFIG))
         for key in ("smoke_epochs", "epochs", "batch", "seed"):
@@ -107,10 +138,18 @@ def main() -> None:
 
         run = result_root / name
         crops = crop_root / name
+        run = ds_io.assert_writable_output(run, label="training results")
+        crops = ds_io.assert_writable_output(crops, label="eye crop output")
         for directory in (run, crops):
             if directory.exists():
                 raise FileExistsError(f"Choose a new experiment name: {directory}")
-        record = {**plan, "sha256": expected, "results": str(run), "eye_crops": str(crops)}
+        record = {
+            **plan,
+            "sha256": expected,
+            "results": str(run),
+            "eye_crops": str(crops),
+            "structure_layout": "ds_ref_01_v1" if new_layout else "legacy_explicit",
+        }
     except (KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
         parser.error(str(error))
 

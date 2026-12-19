@@ -1,9 +1,11 @@
-"""Round4 M4 course1000 experiments: explicit experiment names, training and val-only selection.
+"""Round4/Round5 course1000 experiments on the DS-REF-01 read-only dataset layout.
 
 Safety rules:
-- Only train on course1000_v1 train images; val selects models; test is never read during training.
+- Read train/val source rows only from dataset/goggles/ + faces/ metadata; test is never read during training.
 - Experiment names must be explicit (no auto/debug numbering) and existing output directories are never overwritten.
-- The frozen source dataset and published/rollback weights are read-only.
+- dataset/, weights/ and .archive/ are read-only; persistent results stay under results/<experiment>,
+  derived eye crops stay under .cache/dataset_work/temporary/course1000_eye_crops/<experiment>.
+- Published/rollback weights are read-only.
 """
 from __future__ import annotations
 
@@ -27,16 +29,14 @@ from typing import TYPE_CHECKING, Any, Iterator, cast
 import cv2
 import numpy as np
 
+from scripts import ds_training_io as ds_io
 from scripts import r5_augment
 from scripts import r5_preregistration as r5_prereg
 from scripts.local_config import device_name
 from src.common import (
-    dataset_config,
     load_yaml,
     local_caches,
     project_path,
-    require_review,
-    resolve_data_path,
     run_directory,
     select_device,
     sha256,
@@ -60,13 +60,37 @@ if TYPE_CHECKING:
 CLASSES = ("wearing", "not_wearing")
 R5_AUGMENT_MODE = "r5_photosem_v1"
 BEIJING = timezone(timedelta(hours=8))
-SOURCE_FROZEN = "dataset/processed/course1000_v1_20261219"
-DATA = "dataset/processed/course1000_v1_20261219_yolo"
-HOLDOUT = DATA + "/holdout"
-RESULTS = "results"
-CROPS = "dataset/interim/eye_crops"
-# R5: unused EVIDENCE constant (old M4_train path) removed; report handles evidence separately.
+# DS-REF-01 active entries (read-only); aliases keep reporting code import names.
+GOGGLES = ds_io.GOGGLES_REL
+FACES = ds_io.FACES_REL
+ORIGINALS = ds_io.ORIGINALS_REL
+SOURCE_FROZEN = ORIGINALS
+DATA = GOGGLES
+HOLDOUT = DATA + "/test"
+RESULTS = ds_io.RESULTS_REL
+# Derived eye crops are disposable cache, never written back into dataset/.
+CROPS = ds_io.TEMP_CROPS_REL
 CONFIG_DIR = "configs/experiments/course1000"
+EXPECTED_TOTAL = 1000
+EXPECTED_LABELS = {"wearing": 450, "not_wearing": 550}
+EXPECTED_SPLITS = {"train": 700, "val": 150, "test": 150}
+EXPECTED_SPLIT_LABELS = {
+    "train:wearing": 323,
+    "train:not_wearing": 377,
+    "val:wearing": 61,
+    "val:not_wearing": 89,
+    "test:wearing": 66,
+    "test:not_wearing": 84,
+}
+EXPECTED_GROUPS = 922
+NEW_STRUCTURE_REQUIRED_FIELDS = (
+    "goggles_manifest_sha256",
+    "goggles_groups_sha256",
+    "faces_data_yaml_sha256",
+    "originals_sources_sha256",
+    "metadata_versions_sha256",
+    "structure_sha256",
+)
 PRODUCTION_CLASSIFIER = "weights/goggles-yolo11n-cls-course300.pt"
 PRODUCTION_CLASSIFIER_SHA = "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3"
 FACE_WEIGHTS = "weights/yolov8n-face.onnx"
@@ -79,11 +103,10 @@ SELECTION_RULE = (
     "coverage decided desc, mean latency ms asc, experiment name asc"
 )
 DATA_BOUNDARIES = {
-    "course300_val_test": "used for Round3 baseline; not used for course1000 M4 tuning",
-    "course1000_val": "development validation split for M4 model/threshold selection",
-    "course1000_test": "sealed independent test; evaluated once only for final selected configuration",
-    "m2_dev": "used for M2/M3 challenge rule exploration; not used for M4 tuning",
-    "m2_holdout": "independent challenge acceptance set; never used for M4 training/tuning",
+    "course1000_val": "development validation split for train/val-only selection; never copied into train",
+    "course1000_test": "historical accessed sealed test; never used for training, tuning or seed selection; any new sealed acceptance needs a separate final preregistration",
+    "m2_dev": "used for M2/M3 challenge rule exploration; never used for training/tuning",
+    "m2_holdout": "historical challenge acceptance set; never used for training/tuning",
 }
 TIGHT_DEFAULTS = {
     "margin_width": 0.08,
@@ -212,15 +235,16 @@ def validate_experiment_config(
         if not Path(plan["source_frozen"]).is_absolute()
         else Path(plan["source_frozen"]).resolve()
     )
-    expected_data = (base / DATA).resolve()
-    expected_frozen = (base / SOURCE_FROZEN).resolve()
+    expected_data = (base / GOGGLES).resolve()
+    expected_holdout = (expected_data / "test").resolve()
+    expected_originals = (base / ORIGINALS).resolve()
     if data_path != expected_data:
-        raise ValueError(f"Training data must be the read-only derived course1000 view: {expected_data}")
-    if holdout_path != expected_data / "holdout":
-        raise ValueError(f"Holdout manifest must stay inside the derived course1000 view: {expected_data / 'holdout'}")
-    if frozen_path != expected_frozen:
-        raise ValueError(f"Source frozen dataset must be {expected_frozen}")
-    if "test" in data_path.parts and data_path.name != expected_data.name:
+        raise ValueError(f"Training data must be the read-only DS-REF-01 goggles root: {expected_data}")
+    if holdout_path != expected_holdout:
+        raise ValueError(f"Holdout boundary must stay at the goggles test split: {expected_holdout}")
+    if frozen_path != expected_originals:
+        raise ValueError(f"Stable source originals root must be {expected_originals}")
+    if data_path == expected_holdout or data_path.name == "test":
         raise ValueError("Refusing to use a test-only path as training data")
     face_path = (base / plan["face_weights"]).resolve() if not Path(plan["face_weights"]).is_absolute() else Path(plan["face_weights"]).resolve()
     if face_path != (base / FACE_WEIGHTS).resolve():
@@ -392,6 +416,7 @@ def module_sha256_map() -> dict[str, str]:
         "goggles_training_module": code_root / "scripts" / "goggles_training.py",
         "r5_augment_module": code_root / "scripts" / "r5_augment.py",
         "r5_preregistration_module": code_root / "scripts" / "r5_preregistration.py",
+        "ds_training_io_module": code_root / "scripts" / "ds_training_io.py",
     }
     return {name: sha256(path) for name, path in locations.items()}
 
@@ -408,6 +433,39 @@ def _combined_relative_sha(root: Path, relative_paths: list[str]) -> str:
     return digest.hexdigest()
 
 
+def _assert_output(path: Path, *, base: Path, label: str) -> Path:
+    return ds_io.assert_writable_output(path, base=base, label=label)
+
+
+def load_course1000_identity(base: Path, *, verify_image_hashes: bool = True) -> dict[str, Any]:
+    return cast(
+        dict[str, Any],
+        ds_io.load_course1000_identity(base, verify_image_hashes=verify_image_hashes),
+    )
+
+
+def validate_course1000_identity(identity: dict[str, Any]) -> dict[str, Any]:
+    """Enforce frozen course1000 invariants on the DS-REF-01 manifest view."""
+    counts = cast(dict[str, Any], identity["counts"])
+    if counts["total"] != EXPECTED_TOTAL:
+        raise ValueError(f"Course1000 total must be {EXPECTED_TOTAL}, got {counts['total']}")
+    if counts["labels"] != EXPECTED_LABELS:
+        raise ValueError(f"Course1000 labels must be {EXPECTED_LABELS}, got {counts['labels']}")
+    if counts["splits"] != EXPECTED_SPLITS:
+        raise ValueError(f"Course1000 splits must be {EXPECTED_SPLITS}, got {counts['splits']}")
+    for key, expected in EXPECTED_SPLIT_LABELS.items():
+        actual = counts["split_labels"].get(key, 0)
+        if actual != expected:
+            raise ValueError(f"Course1000 split-label {key} must be {expected}, got {actual}")
+    if identity["groups_count"] != EXPECTED_GROUPS:
+        raise ValueError(f"Course1000 groups must be {EXPECTED_GROUPS}, got {identity['groups_count']}")
+    if identity["cross_split_groups"]:
+        raise ValueError(
+            f"Course1000 groups must not cross splits: {identity['cross_split_groups']}"
+        )
+    return identity
+
+
 def preflight_r5_augmentation(plan: dict[str, Any], *, root: Path | None = None) -> dict[str, Any]:
     """Dry-run E07 train-only r5_photosem_v1 planning without creating any directory."""
     base = (root or project_path(".")).resolve()
@@ -419,7 +477,7 @@ def preflight_r5_augmentation(plan: dict[str, Any], *, root: Path | None = None)
         raise FileNotFoundError(f"E01 baseline crop manifest is required for E07 preflight: {manifest_path}")
     rows = cast(list[dict[str, Any]], read_json(manifest_path))
     assert_train_val_rows(rows, "E01 baseline crop manifest")
-    output_root = base / CROPS / str(plan["name"])
+    output_root = _assert_output(base / CROPS / str(plan["name"]), base=base, label="E07 crop output")
     result = r5_augment.apply_r5_photosem_augmentation(
         manifest_path,
         output_root,
@@ -465,12 +523,11 @@ def validate_training_preregistration(
     *,
     plan: dict[str, Any],
     config_path: Path,
-    frozen_manifest_path: Path,
-    derived_manifest_path: Path,
+    identity: dict[str, Any],
     initial_weights_sha256: str,
     base: Path,
 ) -> tuple[dict[str, Any], str]:
-    """Require a final non-draft Round5 preregistration matching the training plan."""
+    """Require a final non-draft Round5 preregistration bound to DS-REF-01 files."""
     resolved = _resolve_base_path(prereg_path, base)
     record = r5_prereg.load_preregistration(resolved, base=base, require_final=True)
     if record.get("experiment_name") != plan["name"]:
@@ -482,17 +539,28 @@ def validate_training_preregistration(
     r5_prereg.verify_preregistration_match(
         record,
         config_snapshot_path=config_path,
-        data_manifest_path=frozen_manifest_path,
+        data_manifest_path=Path(str(identity["goggles_manifest_path"])),
         base=base,
     )
-    if record.get("data_version") != "course1000_v1_20261219":
-        raise ValueError("Preregistration data_version must be course1000_v1_20261219")
-    frozen_sha = sha256(frozen_manifest_path)
-    derived_sha = sha256(derived_manifest_path)
-    if record.get("source_frozen_manifest_sha256") != frozen_sha:
-        raise ValueError("Preregistration must bind the frozen source manifest SHA-256")
-    if record.get("derived_training_manifest_sha256") != derived_sha:
-        raise ValueError("Preregistration must bind the derived training manifest SHA-256")
+    if record.get("data_version") != identity["data_version"]:
+        raise ValueError(
+            f"Preregistration data_version {record.get('data_version')!r} must match active version "
+            f"{identity['data_version']!r}"
+        )
+    expected_hashes = {
+        "data_manifest_sha256": identity["goggles_manifest_sha256"],
+        "derived_training_manifest_sha256": identity["faces_data_yaml_sha256"],
+        "source_frozen_manifest_sha256": identity["originals_sources_sha256"],
+        "goggles_groups_sha256": identity["goggles_groups_sha256"],
+        "metadata_versions_sha256": identity["metadata_versions_sha256"],
+        "structure_sha256": identity["structure_sha256"],
+    }
+    for field, expected in expected_hashes.items():
+        if record.get(field) != expected:
+            raise ValueError(
+                f"Preregistration {field} must bind the DS-REF-01 active file SHA-256; "
+                "create a new preregistration for the new structure (historical preregistrations are read-only)"
+            )
     initial = cast(dict[str, Any], record["weights"])["initial_weights"]
     if initial.get("sha256") != initial_weights_sha256:
         raise ValueError("Preregistration initial_weights SHA-256 does not match the configured initial weights")
@@ -561,8 +629,23 @@ def merge_base_crops_without_overwrite(base_root: Path, target_root: Path) -> di
     }
 
 
+def _resolve_crop_source_image(data_dir: Path, split: str, label: str, row: dict[str, Any], base: Path) -> Path:
+    filename = str(row.get("source") or row.get("filename") or "")
+    if not filename:
+        raise ValueError(f"Crop row has no source filename: {row.get('source_sha')}")
+    candidates = [
+        data_dir / "images" / split / filename,  # legacy derived view (explicit reproduction)
+        data_dir / split / label / filename,  # DS-REF-01 goggles/<split>/<label>/<file>
+        base / GOGGLES / split / label / filename,
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise FileNotFoundError(f"Missing source image for {split}/{label}/{filename}; checked {candidates}")
+
+
 def prepare_tight_crops(
-    base_root: Path, target_root: Path, data_dir: Path, params: dict[str, Any]
+    base_root: Path, target_root: Path, data_dir: Path, params: dict[str, Any], *, base: Path | None = None
 ) -> dict[str, Any]:
     from scripts.goggles_training import CLASSES as TRAIN_CLASSES
     from scripts.goggles_training import image
@@ -581,7 +664,9 @@ def prepare_tight_crops(
         split = str(row["split"])
         label = str(row["label"])
         if row.get("crop"):
-            source_path = data_dir / "images" / split / str(row["source"])
+            source_path = _resolve_crop_source_image(
+                data_dir, split, label, row, base or data_dir.parent.parent
+            )
             if sha256(source_path) != row.get("source_sha"):
                 raise ValueError(f"Changed source image: {source_path}")
             frame = image(source_path)
@@ -826,6 +911,7 @@ def build_crops_for_plan(
     root: Path | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     base = (root or project_path(".")).resolve()
+    crop_root = _assert_output(Path(crop_root), base=base, label="crop output")
     data_dir = base / plan["data"]
     holdout_dir = base / plan["holdout"]
     base_crops_root = base / CROPS / "course1000_e01_baseline"
@@ -857,7 +943,7 @@ def build_crops_for_plan(
         )
         counts = cast(dict[str, dict[str, int]], read_json(crop_root / "crop_counts.json"))
         record.update({
-            "prepared_from": "full face detection over derived course1000 train/val",
+            "prepared_from": "full face detection over DS-REF-01 goggles train/val",
             "base_counts": counts,
             "effective_counts": counts,
         })
@@ -942,7 +1028,9 @@ def build_crops_for_plan(
             if geometry == "production":
                 record.update(copy_base_crops(base_crops_root, crop_root))
             else:
-                record.update(prepare_tight_crops(base_crops_root, crop_root, data_dir, plan["crop_params"]))
+                record.update(
+                    prepare_tight_crops(base_crops_root, crop_root, data_dir, plan["crop_params"], base=base)
+                )
             if augment["mode"] != "none":
                 record["augmentation"] = apply_offline_augmentation(crop_root, augment, int(plan["seed"]))
             if hard_negative["mode"] != "none":
@@ -994,19 +1082,7 @@ def preflight_plan(
         raise ValueError(
             "Round5 training --start requires a final non-draft preregistration JSON (--preregistration)"
         )
-    data = base / plan["data"]
-    holdout = base / plan["holdout"]
-    frozen = base / plan["source_frozen"]
-    derived_manifest = read_json(data / "manifest.json")
-    if not (data / "quality_review.json").is_file():
-        raise FileNotFoundError(f"Missing quality review record: {data / 'quality_review.json'}")
-    frozen_manifest_sha = sha256(frozen / "manifest.json")
-    if derived_manifest.get("source_manifest_sha256") != frozen_manifest_sha:
-        raise ValueError("Derived course1000 manifest does not match the frozen source manifest SHA-256")
-    dataset = cast("dict[str, Any]", dataset_config(data / "data.yaml"))
-    require_review(dataset)
-    if not (holdout / "manifest.json").is_file():
-        raise FileNotFoundError(f"Missing holdout manifest: {holdout / 'manifest.json'}")
+    identity = validate_course1000_identity(load_course1000_identity(base))
     face = base / plan["face_weights"]
     if not face.is_file() or sha256(face) != FACE_SHA:
         raise ValueError(f"Face detector weights missing or SHA mismatch: {face}")
@@ -1016,10 +1092,12 @@ def preflight_plan(
         raise FileNotFoundError(f"Missing initial classifier weights: {initial_path}")
     expected_hashes = {
         "config": sha256(config_path),
-        "frozen_manifest": frozen_manifest_sha,
-        "derived_manifest": sha256(data / "manifest.json"),
-        "quality_review": sha256(data / "quality_review.json"),
-        "holdout_manifest": sha256(holdout / "manifest.json"),
+        "goggles_manifest": identity["goggles_manifest_sha256"],
+        "goggles_groups": identity["goggles_groups_sha256"],
+        "faces_data_yaml": identity["faces_data_yaml_sha256"],
+        "originals_sources": identity["originals_sources_sha256"],
+        "metadata_versions": identity["metadata_versions_sha256"],
+        "structure": identity["structure_sha256"],
         "face_weights": sha256(face),
         "initial_weights": sha256(initial_path),
         **module_sha256_map(),
@@ -1035,8 +1113,8 @@ def preflight_plan(
         if not source_path.is_file():
             raise FileNotFoundError(f"Missing E01 source checkpoint for hard-negative mining: {source_path}")
         expected_hashes["hard_negative_source_model"] = sha256(source_path)
-    run = base / RESULTS / str(plan["name"])
-    crops = base / CROPS / str(plan["name"])
+    run = _assert_output(base / RESULTS / str(plan["name"]), base=base, label="experiment results")
+    crops = _assert_output(base / CROPS / str(plan["name"]), base=base, label="experiment crops")
     for directory in (run, crops):
         if directory.exists():
             raise FileExistsError(f"Choose a new explicit experiment name: {directory}")
@@ -1046,15 +1124,14 @@ def preflight_plan(
             preregistration_path,
             plan=plan,
             config_path=config_path,
-            frozen_manifest_path=frozen / "manifest.json",
-            derived_manifest_path=data / "manifest.json",
+            identity=identity,
             initial_weights_sha256=expected_hashes["initial_weights"],
             base=base,
         )
         expected_hashes["preregistration"] = prereg_sha
         prereg_resolved = _resolve_base_path(preregistration_path, base)
         prereg_metadata = {
-            "path": str(prereg_resolved),
+            "path": ds_io.display_path(prereg_resolved, base),
             "sha256": prereg_sha,
             "experiment_name": prereg_record["experiment_name"],
             "experiment_id": prereg_record.get("experiment_id"),
@@ -1066,6 +1143,9 @@ def preflight_plan(
             "data_manifest_sha256": prereg_record.get("data_manifest_sha256"),
             "derived_training_manifest_sha256": prereg_record.get("derived_training_manifest_sha256"),
             "source_frozen_manifest_sha256": prereg_record.get("source_frozen_manifest_sha256"),
+            "goggles_groups_sha256": prereg_record.get("goggles_groups_sha256"),
+            "metadata_versions_sha256": prereg_record.get("metadata_versions_sha256"),
+            "structure_sha256": prereg_record.get("structure_sha256"),
             "initial_weights": cast(dict[str, Any], prereg_record["weights"])["initial_weights"],
             "thresholds": prereg_record.get("thresholds"),
             "one_shot_test_policy": prereg_record.get("test_split_policy"),
@@ -1076,6 +1156,8 @@ def preflight_plan(
         r5_preflight = preflight_r5_augmentation(plan, root=base)
     payload: dict[str, Any] = {
         **plan,
+        "data_version": identity["data_version"],
+        "structure_layout": "ds_ref_01_v1",
         "config_path": str(config_path),
         "sha256": expected_hashes,
         "results": str(run),
@@ -1118,7 +1200,7 @@ def run_training(
     local_caches()
     from scripts.goggles_training import train
 
-    run_directory(base / RESULTS, name)
+    run_directory(_assert_output(base / RESULTS, base=base, label="results root"), name)
     started_at = time.perf_counter()
     started_beijing = beijing_now()
     base_record: dict[str, Any] = {
@@ -1140,8 +1222,13 @@ def run_training(
         crop_root = Path(str(plan["eye_crops"]))
         crop_data, crop_record = build_crops_for_plan(plan, crop_root, root=base)
         base_record["crop_build"] = crop_record
-        base_record["data_version"] = "course1000_v1_20261219"
-        base_record["frozen_manifest_sha256"] = plan["sha256"]["frozen_manifest"]
+        base_record["data_version"] = plan["data_version"]
+        base_record["goggles_manifest_sha256"] = plan["sha256"]["goggles_manifest"]
+        base_record["goggles_groups_sha256"] = plan["sha256"]["goggles_groups"]
+        base_record["faces_data_yaml_sha256"] = plan["sha256"]["faces_data_yaml"]
+        base_record["originals_sources_sha256"] = plan["sha256"]["originals_sources"]
+        base_record["metadata_versions_sha256"] = plan["sha256"]["metadata_versions"]
+        base_record["structure_sha256"] = plan["sha256"]["structure"]
         base_record["augmentation_manifest_sha256"] = (
             crop_record.get("augmentation", {}).get("augmentation_manifest_sha256")
             if isinstance(crop_record.get("augmentation"), dict)
@@ -1464,6 +1551,9 @@ def run_evaluation(
     base = (root or project_path(".")).resolve()
     if split not in {"val", "test"}:
         raise ValueError("split must be val or test")
+    if split_source is not None:
+        raise ValueError("split_source legacy override is retired; read DS-REF-01 dataset/goggles/manifest.csv")
+    out_dir = _assert_output(out_dir, base=base, label="evaluation output")
     if out_dir.exists():
         raise FileExistsError(f"Evaluation output already exists: {out_dir}")
     weights = weights.resolve()
@@ -1474,11 +1564,16 @@ def run_evaluation(
         raise ValueError(f"Weight SHA mismatch: expected {expected_weights_sha256}, got {digest}")
     if not reverse_enabled and crop_geometry != "production":
         raise ValueError("Reverse ablation keeps production crop geometry")
-    source = split_source or (base / SOURCE_FROZEN)
-    frozen_manifest_path = source / "manifest.json"
+    identity = validate_course1000_identity(load_course1000_identity(base, verify_image_hashes=False))
+    manifest_path = Path(str(identity["goggles_manifest_path"]))
+    manifest_sha = str(identity["goggles_manifest_sha256"])
     prereg_resolved = _resolve_base_path(preregistration_path, base) if preregistration_path is not None else None
     config_resolved = _resolve_base_path(config_snapshot_path, base) if config_snapshot_path is not None else None
-    data_resolved = _resolve_base_path(data_manifest_path, base) if data_manifest_path is not None else frozen_manifest_path
+    data_resolved = (
+        _resolve_base_path(data_manifest_path, base)
+        if data_manifest_path is not None
+        else manifest_path
+    )
     claim_record: dict[str, Any] | None = None
     prereg_sha: str | None = None
     if split == "test":
@@ -1501,7 +1596,7 @@ def run_evaluation(
             weights_path=weights,
             ledger_path=ledger_path if ledger_path is not None else r5_prereg.DEFAULT_LEDGER_PATH,
             expected_weights_sha256=digest,
-            results_root=results_root if results_root is not None else (base / "results"),
+            results_root=results_root if results_root is not None else (base / RESULTS),
             base=base,
         )
         prereg_sha = sha256(prereg_resolved)
@@ -1515,12 +1610,9 @@ def run_evaluation(
                 base=base,
             )
         prereg_sha = sha256(prereg_resolved)
-    manifest_path = frozen_manifest_path
-    manifest_sha = sha256(manifest_path)
-    records = cast(list[dict[str, Any]], read_json(manifest_path).get("records", []))
-    rows_source = [row for row in records if row.get("split") == split]
+    rows_source = cast(list[dict[str, Any]], identity["rows_by_split"][split])
     if not rows_source:
-        raise ValueError(f"No {split} rows in frozen manifest")
+        raise ValueError(f"No {split} rows in DS-REF-01 goggles manifest")
     src_before = src_inference_hashes()
     pipeline = create_inference_pipeline(
         device_name(device), classifier_weights=weights
@@ -1536,10 +1628,9 @@ def run_evaluation(
             reverse_enabled=reverse_enabled, crop_geometry=crop_geometry, crop_params=params
         ):
             for index, row in enumerate(rows_source):
-                if base == project_path("."):
-                    source_path = resolve_data_path(str(row["path"]))
-                else:
-                    source_path = base / str(row["path"])
+                source_path = Path(str(row["image_path"])).resolve()
+                if not source_path.is_file():
+                    raise FileNotFoundError(f"Missing DS-REF-01 source image: {source_path}")
                 content = source_path.read_bytes()
                 if sha256_bytes(content) != row.get("sha256"):
                     raise ValueError(f"Source image hash changed: {source_path}")
@@ -1597,9 +1688,15 @@ def run_evaluation(
         "evaluated_at_utc": utc_now(),
         "split": split,
         "split_total": len(rows_source),
-        "data_version": "course1000_v1_20261219",
-        "frozen_manifest": str(manifest_path),
-        "frozen_manifest_sha256": manifest_sha,
+        "data_version": identity["data_version"],
+        "structure_layout": "ds_ref_01_v1",
+        "data_manifest": ds_io.display_path(manifest_path, base),
+        "data_manifest_sha256": manifest_sha,
+        "goggles_groups_sha256": identity["goggles_groups_sha256"],
+        "faces_data_yaml_sha256": identity["faces_data_yaml_sha256"],
+        "originals_sources_sha256": identity["originals_sources_sha256"],
+        "metadata_versions_sha256": identity["metadata_versions_sha256"],
+        "structure_sha256": identity["structure_sha256"],
         "weights_path": str(weights),
         "weights_sha256": digest,
         "reverse_enabled": reverse_enabled,
@@ -1619,7 +1716,9 @@ def run_evaluation(
         "note": note,
         "data_boundaries": DATA_BOUNDARIES,
         "test_used_for_selection": False,
-        "preregistration_path": str(prereg_resolved) if prereg_resolved is not None else None,
+        "preregistration_path": (
+            ds_io.display_path(prereg_resolved, base) if prereg_resolved is not None else None
+        ),
         "preregistration_sha256": prereg_sha,
         "one_shot_test_guard": "claim_test_evaluation_enforced" if split == "test" else "not_required_for_val",
         "test_evaluation_claim": claim_record,
@@ -1645,6 +1744,7 @@ def classify_crops(
     """Evaluate raw/thresholded classifier decisions on val crops (no gates or reverse)."""
     from ultralytics import YOLO
 
+    out_path = ds_io.assert_writable_output(out_path, label="classifier crop evaluation")
     if out_path.exists():
         raise FileExistsError(f"Classifier crop evaluation already exists: {out_path}")
     weights = weights.resolve()
@@ -1742,28 +1842,46 @@ def main(argv: list[str] | None = None) -> None:
     train_parser.add_argument("--config", required=True, help="Explicit experiment YAML under configs/experiments/course1000/")
     train_parser.add_argument("--name", help="Explicit experiment name override (auto/debug forbidden)")
     train_parser.add_argument("--seed", type=int, help="Explicit fixed seed override")
-    train_parser.add_argument("--preregistration", help="Final non-draft Round5 preregistration JSON (required for Round5 --start)")
+    train_parser.add_argument(
+        "--preregistration",
+        help="Final non-draft Round5 preregistration JSON bound to DS-REF-01 manifests (required for Round5 --start)",
+    )
     train_parser.add_argument("--start", action="store_true", help="Actually run CUDA training after preflight")
+    train_parser.description = (
+        "Preflight (default) or start CUDA training. Reads dataset/goggles + dataset/faces metadata; "
+        "writes results/<name> and .cache/dataset_work/temporary/course1000_eye_crops/<name> only."
+    )
 
     eval_parser = sub.add_parser("evaluate", help="Evaluate weights through the unified inference pipeline")
     eval_parser.add_argument("--weights", required=True)
     eval_parser.add_argument("--split", choices=("val", "test"), required=True)
-    eval_parser.add_argument("--out", required=True)
+    eval_parser.add_argument(
+        "--out",
+        required=True,
+        help="Writable output under results/ or .cache/dataset_work/ (never dataset/, .archive/, weights/)",
+    )
     eval_parser.add_argument("--device", default="cpu")
     eval_parser.add_argument("--reverse", choices=("on", "off"), default="on")
     eval_parser.add_argument("--crop-geometry", choices=("production", "tight_eye_v1"), default="production")
     eval_parser.add_argument("--resize-oversize", action="store_true")
     eval_parser.add_argument("--expected-sha256")
-    eval_parser.add_argument("--preregistration", help="Round5 preregistration JSON (required for --split test)")
+    eval_parser.add_argument("--preregistration", help="DS-REF-01 bound preregistration JSON (required for --split test)")
     eval_parser.add_argument("--config-snapshot", help="Config snapshot bound in preregistration (required for --split test)")
-    eval_parser.add_argument("--ledger", help="Append-only one-shot test evaluation ledger path")
+    eval_parser.add_argument(
+        "--ledger",
+        help="Append-only one-shot test evaluation ledger path (default: results/r5_test_evaluation_ledger.jsonl)",
+    )
     eval_parser.add_argument("--results-root", help="Results root checked for existing test evaluations")
     eval_parser.add_argument("--note", default="")
 
     crop_parser = sub.add_parser("classify-crops", help="Evaluate classifier decisions directly on val crops")
     crop_parser.add_argument("--weights", required=True)
     crop_parser.add_argument("--crop-root", required=True)
-    crop_parser.add_argument("--out", required=True)
+    crop_parser.add_argument(
+        "--out",
+        required=True,
+        help="Writable output under results/ or .cache/dataset_work/ (never dataset/, .archive/, weights/)",
+    )
     crop_parser.add_argument("--device", default="cpu")
     crop_parser.add_argument("--expected-sha256")
 

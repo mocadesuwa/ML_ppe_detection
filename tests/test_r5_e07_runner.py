@@ -1,6 +1,7 @@
 """Guard Round5 E07 runner integration: naming, train-only augmentation, preflight and test guard."""
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import tempfile
@@ -12,6 +13,7 @@ import cv2
 import numpy as np
 
 from scripts import course1000_experiments as experiments
+from scripts import ds_training_io as ds_io
 from scripts import r5_augment
 from scripts import r5_preregistration as prereg
 from src.common import dataset_config, dataset_fingerprint, load_yaml, project_path, sha256, write_json
@@ -27,6 +29,67 @@ def write_png(path: Path, seed: int) -> None:
     if not ok:
         raise RuntimeError("png encode failed")
     path.write_bytes(encoded.tobytes())
+
+
+def install_new_structure(root: Path, specs: list[tuple[str, str]]) -> tuple[Path, list[dict]]:
+    rows: list[dict] = []
+    groups: list[dict] = []
+    for index, (split, label) in enumerate(specs):
+        uid = f"{split}_{label}_{index}"
+        group = f"g{index}"
+        relative = f"dataset/goggles/{split}/{label}/{uid}.png"
+        write_png(root / relative, 200 + index)
+        rows.append({
+            "uid": uid,
+            "key": f"key:{uid}",
+            "split": split,
+            "label": label,
+            "group": group,
+            "group_key": group,
+            "sha256": sha256(root / relative),
+            "image": relative,
+            "filename": Path(relative).name,
+            "subtype": label,
+        })
+        groups.append({"group": group, "members": [uid]})
+    manifest = root / "dataset/goggles/manifest.csv"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    with manifest.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    write_json(root / "dataset/goggles/groups.json", {"groups": groups})
+    (root / "dataset/faces").mkdir(parents=True, exist_ok=True)
+    for split in ("train", "val", "test"):
+        (root / "dataset/faces/images" / split).mkdir(parents=True, exist_ok=True)
+        (root / "dataset/faces/labels" / split).mkdir(parents=True, exist_ok=True)
+    (root / "dataset/faces/data.yaml").write_text(
+        "path: .\ntrain: images/train\nval: images/val\ntest: images/test\n"
+        "names:\n  0: face\n",
+        encoding="utf-8",
+    )
+    (root / "dataset/originals/images").mkdir(parents=True, exist_ok=True)
+    (root / "dataset/originals/sources.csv").write_text(
+        "uid,source\n" + "".join(f"{row['uid']},synthetic\n" for row in rows),
+        encoding="utf-8",
+    )
+    write_json(root / "dataset/metadata/versions.json", {
+        "schema_version": "dataset_versions_v1",
+        "active": {"course1000": "course1000_v1_20261219"},
+    })
+    return manifest, rows
+
+
+def small_counts_patcher(total: int, labels: dict[str, int], splits: dict[str, int],
+                         split_labels: dict[str, int], groups: int) -> mock._patch:
+    return mock.patch.multiple(
+        experiments,
+        EXPECTED_TOTAL=total,
+        EXPECTED_LABELS=labels,
+        EXPECTED_SPLITS=splits,
+        EXPECTED_SPLIT_LABELS=split_labels,
+        EXPECTED_GROUPS=groups,
+    )
 
 
 def make_e01_crops(root: Path, specs: list[tuple[str, str]] | None = None) -> tuple[Path, list[dict]]:
@@ -256,24 +319,20 @@ class PreflightPreregTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         make_e01_crops(self.root)
-        self.data = self.root / experiments.DATA
-        self.frozen = self.root / experiments.SOURCE_FROZEN
-        (self.data / "holdout").mkdir(parents=True)
-        for split in ("train", "val", "test"):
-            (self.data / "images" / split).mkdir(parents=True)
-            (self.data / "labels" / split).mkdir(parents=True)
-        write_json(self.frozen / "manifest.json", {"records": []})
-        frozen_sha = sha256(self.frozen / "manifest.json")
-        write_json(self.data / "manifest.json", {"source_manifest_sha256": frozen_sha, "splits": {}})
-        (self.data / "data.yaml").write_text(
-            "path: .\ntrain: images/train\nval: images/val\ntest: images/test\n"
-            "names:\n  0: wearing_goggles\n  1: not_wearing_goggles\n",
-            encoding="utf-8",
+        self.manifest, self.rows = install_new_structure(self.root, [
+            ("train", "wearing"), ("train", "not_wearing"),
+            ("val", "wearing"), ("val", "not_wearing"),
+            ("test", "wearing"), ("test", "not_wearing"),
+        ])
+        counts_patcher = small_counts_patcher(
+            6, {"wearing": 3, "not_wearing": 3}, {"train": 2, "val": 2, "test": 2},
+            {"train:wearing": 1, "train:not_wearing": 1, "val:wearing": 1,
+             "val:not_wearing": 1, "test:wearing": 1, "test:not_wearing": 1},
+            6,
         )
-        write_json(self.data / "holdout" / "manifest.json", {"rows": []})
-        write_json(self.data / "quality_review.json", {
-            "dataset_fingerprint": dataset_fingerprint(dataset_config(self.data / "data.yaml"))
-        })
+        counts_patcher.start()
+        self.addCleanup(counts_patcher.stop)
+        self.identity = ds_io.load_course1000_identity(self.root)
         self.face = self.root / experiments.FACE_WEIGHTS
         self.face.parent.mkdir(parents=True, exist_ok=True)
         self.face.write_bytes(b"face-dummy")
@@ -303,13 +362,18 @@ class PreflightPreregTests(unittest.TestCase):
             seed=42,
             config_path=self.config,
             data_version="course1000_v1_20261219",
-            data_manifest_path=self.frozen / "manifest.json",
-            derived_training_manifest_path=self.data / "manifest.json",
-            source_frozen_manifest_sha256=sha256(self.frozen / "manifest.json"),
+            data_manifest_path=self.manifest,
+            derived_training_manifest_path=self.root / "dataset/faces/data.yaml",
+            source_frozen_manifest_sha256=sha256(self.root / "dataset/originals/sources.csv"),
             selected_criteria=self.criteria,
             initial_weights_path=experiments.INITIAL_WEIGHTS,
             created_at_beijing="2026-12-19T12:00:00+08:00",
-            extra_fields=extra,
+            extra_fields={
+                **extra,
+                "goggles_groups_sha256": self.identity["goggles_groups_sha256"],
+                "metadata_versions_sha256": self.identity["metadata_versions_sha256"],
+                "structure_sha256": self.identity["structure_sha256"],
+            },
             notes="unit test E07 training preregistration",
         )
         return path
@@ -328,6 +392,9 @@ class PreflightPreregTests(unittest.TestCase):
             self.assertEqual(plan["r5_augmentation_preflight"]["planned_copies"], 2)
             self.assertIn("r5_augment_module", plan["sha256"])
             self.assertIn("r5_preregistration_module", plan["sha256"])
+            self.assertIn("ds_training_io_module", plan["sha256"])
+            self.assertIn("goggles_manifest", plan["sha256"])
+            self.assertIn("structure", plan["sha256"])
             self.assertIn("e01_base_crop_manifest", plan["sha256"])
             self.assertFalse((self.root / experiments.RESULTS / E07_NAME).exists())
             self.assertFalse((self.root / experiments.CROPS / E07_NAME).exists())
@@ -354,27 +421,15 @@ class EvaluationGuardTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.frozen = self.root / experiments.SOURCE_FROZEN
-        self.frozen.mkdir(parents=True)
-        source_dir = self.root / "dataset/raw/originals"
-        source_dir.mkdir(parents=True)
-        self.rows = []
-        for index, split in enumerate(("val", "test")):
-            relative = f"dataset/raw/originals/dummy_{split}.png"
-            content = f"dummy-{split}-bytes".encode()
-            (self.root / relative).write_bytes(content)
-            self.rows.append({
-                "uid": f"{split}-1",
-                "key": f"{split}:1",
-                "split": split,
-                "label": "not_wearing",
-                "path": relative,
-                "sha256": hashlib.sha256(content).hexdigest(),
-            })
-        write_json(self.frozen / "manifest.json", {"records": self.rows})
-        self.derived = self.root / experiments.DATA
-        self.derived.mkdir(parents=True)
-        write_json(self.derived / "manifest.json", {"source_manifest_sha256": sha256(self.frozen / "manifest.json")})
+        self.manifest, self.rows = install_new_structure(self.root, [
+            ("val", "not_wearing"), ("test", "not_wearing"),
+        ])
+        counts_patcher = small_counts_patcher(
+            2, {"not_wearing": 2}, {"val": 1, "test": 1},
+            {"val:not_wearing": 1, "test:not_wearing": 1}, 2,
+        )
+        counts_patcher.start()
+        self.addCleanup(counts_patcher.stop)
         self.config = self.root / "config_snapshot.yaml"
         self.config.write_text(f"name: {E07_NAME}\nseed: 42\n", encoding="utf-8")
         self.initial = self.root / "initial.pt"
@@ -400,9 +455,9 @@ class EvaluationGuardTests(unittest.TestCase):
             seed=42,
             config_path=self.config,
             data_version="course1000_v1_20261219",
-            data_manifest_path=self.frozen / "manifest.json",
-            derived_training_manifest_path=self.derived / "manifest.json",
-            source_frozen_manifest_sha256=sha256(self.frozen / "manifest.json"),
+            data_manifest_path=self.manifest,
+            derived_training_manifest_path=self.root / "dataset/faces/data.yaml",
+            source_frozen_manifest_sha256=sha256(self.root / "dataset/originals/sources.csv"),
             selected_criteria=self.criteria,
             initial_weights_path=self.initial,
             candidate_weights_path=self.weights if with_candidate else None,

@@ -27,6 +27,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, cast
 
+from scripts import ds_training_io as ds_io
+
 SCHEMA_VERSION = "r5_preregistration_v1"
 LEDGER_SCHEMA_VERSION = "r5_test_eval_ledger_v1"
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
@@ -425,7 +427,13 @@ def validate_preregistration(
     _require_sha256(values.get("config_snapshot_sha256"), "config_snapshot_sha256")
     _require_str(values.get("data_version"), "data_version")
     _require_sha256(values.get("data_manifest_sha256"), "data_manifest_sha256")
-    for optional_sha in ("derived_training_manifest_sha256", "source_frozen_manifest_sha256"):
+    for optional_sha in (
+        "derived_training_manifest_sha256",
+        "source_frozen_manifest_sha256",
+        "goggles_groups_sha256",
+        "metadata_versions_sha256",
+        "structure_sha256",
+    ):
         if optional_sha in values and values.get(optional_sha) is not None:
             _require_sha256(values.get(optional_sha), optional_sha)
     validate_thresholds(values.get("thresholds"))
@@ -577,6 +585,9 @@ def write_preregistration(
     """Write a validated preregistration JSON once; existing files are never overwritten."""
     validate_preregistration(record, allow_e08=allow_e08)
     destination = _resolve(path, base)
+    ds_io.assert_writable_output(
+        destination, base=base or DEFAULT_ROOT, label="preregistration output"
+    )
     if destination.exists() or destination.is_symlink():
         raise FileExistsError(f"Preregistration already exists and is immutable: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -752,6 +763,7 @@ def append_ledger_record(ledger_path: str | Path, entry: Mapping[str, Any], *, b
     """Append exactly one JSON line to the ledger (never rewrites earlier lines)."""
     normalized = _validate_ledger_entry(dict(entry))
     resolved = _resolve(ledger_path, base)
+    ds_io.assert_writable_output(resolved, base=base or DEFAULT_ROOT, label="test evaluation ledger")
     resolved.parent.mkdir(parents=True, exist_ok=True)
     if resolved.exists():
         if not resolved.is_file():
@@ -778,17 +790,10 @@ def _looks_like_test_eval_dir_name(name: str) -> bool:
 
 
 def _assert_eval_output_location(eval_dir: Path, *, root: Path) -> None:
-    resolved = eval_dir.resolve()
-    for forbidden in (root / "dataset", root / "weights"):
-        forbidden_resolved = forbidden.resolve()
-        try:
-            inside = resolved.is_relative_to(forbidden_resolved)
-        except ValueError:
-            inside = False
-        if inside or resolved == forbidden_resolved:
-            raise PreregistrationError(
-                f"Refusing test evaluation output inside protected data/weights area: {resolved}"
-            )
+    try:
+        ds_io.assert_writable_output(eval_dir, base=root, label="test evaluation output")
+    except ValueError as error:
+        raise PreregistrationError(str(error)) from error
 
 
 def claim_test_evaluation(
@@ -841,6 +846,10 @@ def claim_test_evaluation(
         raise FileExistsError(f"Test evaluation output already exists: {eval_resolved}")
 
     results_root_resolved = _resolve(results_root or "results", root)
+    try:
+        ds_io.assert_writable_output(results_root_resolved, base=root, label="results root")
+    except ValueError as error:
+        raise PreregistrationError(str(error)) from error
     experiment_results = results_root_resolved / experiment_name
     if experiment_results.is_dir():
         for path in experiment_results.rglob("*"):
@@ -909,7 +918,11 @@ def main(argv: list[str] | None = None) -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     create_parser = sub.add_parser("create", help="Create an immutable preregistration JSON (no overwrite)")
-    create_parser.add_argument("--out", required=True)
+    create_parser.add_argument(
+        "--out",
+        required=True,
+        help="Writable output under results/ or .cache/dataset_work/ (never dataset/, .archive/, weights/)",
+    )
     create_parser.add_argument("--name", required=True)
     create_parser.add_argument("--seed", type=int)
     create_parser.add_argument("--config", required=True, help="Config snapshot source file")
@@ -941,8 +954,12 @@ def main(argv: list[str] | None = None) -> None:
     claim_parser.add_argument("--data-manifest", required=True)
     claim_parser.add_argument("--weights", required=True)
     claim_parser.add_argument("--expected-weights-sha256")
-    claim_parser.add_argument("--ledger", default=DEFAULT_LEDGER_PATH)
-    claim_parser.add_argument("--results-root")
+    claim_parser.add_argument(
+        "--ledger",
+        default=DEFAULT_LEDGER_PATH,
+        help="Append-only ledger under results/ or .cache/dataset_work/ (default: results/r5_test_evaluation_ledger.jsonl)",
+    )
+    claim_parser.add_argument("--results-root", help="Existing results root to check (default: results/)")
 
     ledger_parser = sub.add_parser("ledger", help="Load and verify the append-only test evaluation ledger")
     ledger_parser.add_argument("--ledger", default=DEFAULT_LEDGER_PATH)

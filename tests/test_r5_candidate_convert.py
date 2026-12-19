@@ -855,6 +855,8 @@ class CandidateConvertTests(unittest.TestCase):
         forbidden_outputs = [
             self.base / "dataset" / "processed" / "new_draft",
             self.base / "dataset" / "raw" / "new_draft",
+            self.base / "dataset" / "interim" / "codebuddy1" / "new_draft",
+            self.base / "dataset" / "goggles" / "new_draft",
             self.base / "weights" / "new_draft",
             self.candidates / "shardA" / "out_draft",
             self.base / ".archive" / "new_draft",
@@ -869,7 +871,7 @@ class CandidateConvertTests(unittest.TestCase):
         }
         self.assertEqual(snapshot_before, snapshot_after_forbidden)
 
-        out_dir = self.base / "dataset" / "interim" / "codebuddy1" / "round5" / "R5_05_06_data_prep"
+        out_dir = self.base / ".cache" / "dataset_work" / "temporary" / "R5_05_06_data_prep"
         written = self._run(refs, write=True, output_dir=out_dir)
         self.assertTrue(written["written"])
         self.assertEqual(set(written["written_files"]), set(converter.OUTPUT_FILENAMES))

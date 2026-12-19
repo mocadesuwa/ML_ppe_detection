@@ -15,6 +15,11 @@ from src.inference.goggles_yolo import (
 
 DEFAULT_CONFIG = "configs/goggles_yolo.yaml"
 LOCAL_CONFIG = "configs/local.yaml"
+LEGACY_ACTIVE_DATASET_PREFIXES = (
+    "dataset/processed/",
+    "dataset/interim/",
+    "dataset/dataset/",
+)
 FACE_TRAIN_FIELDS = {"model", "data", "source", "imgsz", "batch", "device", "workers", "epochs",
                      "project", "name", "seed", "smoke_epochs"}
 FACE_VAL_FIELDS = {"weights", "data", "source", "imgsz", "batch", "device", "workers", "project", "name"}
@@ -59,6 +64,40 @@ def load_local() -> dict[str, Any]:
         raise ValueError("server.port must be an integer from 0 to 65535")
     if not isinstance(server.get("open_browser", True), bool):
         raise ValueError("server.open_browser must be true or false")
+    return local
+
+
+def validate_active_dataset_paths(local: dict[str, Any]) -> dict[str, Any]:
+    """Reject legacy local overrides for training/validation without rewriting user files.
+
+    Precedence stays CLI > configs/local.yaml > base config.  Existing personal
+    settings are never auto-migrated; a legacy dataset override must be removed
+    or updated by the user/manager to the DS-REF-01 layout before training/val.
+    """
+    checks = (
+        ("data", "train"),
+        ("data", "holdout"),
+        ("face_train", "data"),
+        ("face_train", "source"),
+        ("face_val", "data"),
+        ("face_val", "source"),
+    )
+    for section, key in checks:
+        values = local.get(section)
+        if not isinstance(values, dict):
+            continue
+        raw = values.get(key)
+        if not isinstance(raw, str):
+            continue
+        normalized = raw.replace("\\", "/").strip()
+        if any(
+            normalized == prefix.rstrip("/") or normalized.startswith(prefix)
+            for prefix in LEGACY_ACTIVE_DATASET_PREFIXES
+        ):
+            raise ValueError(
+                f"Legacy local config path {section}.{key}={raw!r} is retired; update configs/local.yaml "
+                "to the DS-REF-01 dataset/ layout or remove the override"
+            )
     return local
 
 

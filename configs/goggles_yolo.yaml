@@ -1,6 +1,6 @@
 name: null  # 不再自动编号；用 --name 或在 configs/local.yaml 的 train.name 指定固定实验名
-data: dataset/processed/course300_20261216_yolo
-holdout: dataset/processed/course300_20261216_holdout
+data: dataset/goggles
+holdout: dataset/goggles/test
 face_weights: weights/yolov8n-face.onnx
 initial_weights: results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt
 smoke_epochs: 2

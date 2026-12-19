@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 from ultralytics import YOLO  # pyright: ignore[reportPrivateImportUsage] (public lazy export)
 
+from scripts import ds_training_io as ds_io
 from src.common import sha256 as sha
 from src.inference.goggles_geometry import (
     PATCH_SIZE,
@@ -99,30 +100,28 @@ def crop(frame: Frame, box: Sequence[float], *, face: bool) -> Frame:
     return square_pad_resize(patch)
 
 
-def prepare(
-    detector: Face, *, source_dir: Path, holdout_dir: Path, crop_root: Path
+def _prepare_rows(
+    detector: Face,
+    rows_by_split: dict[str, list[dict[str, Any]]],
+    *,
+    crop_root: Path,
 ) -> Path:
-    source = cast(ReviewedManifest, read(source_dir / "manifest.json"))["splits"]
-    held = read(holdout_dir / "manifest.json")["rows"]
-    assert not ({r["sha256"] for s in ("train","val") for r in source[s]} & {r["sha256"] for r in held})
-    assert not ({r["group"] for r in source["train"]} & {r["group"] for r in source["val"]})
     data = crop_root / "crops"
-    rows: list[dict[str, object]] = []
+    output_rows: list[dict[str, object]] = []
     counts: dict[str, dict[str, int]] = {}
     for split in ("train", "val"):
         counts[split] = dict.fromkeys(CLASSES, 0)
         for label in CLASSES:
             (data / split / label).mkdir(parents=True, exist_ok=True)
-
-        for row in source[split]:
+        for row in rows_by_split.get(split, []):
             if len(row["class_ids"]) != 1:
                 continue
             label = CLASSES[row["class_ids"][0]]
-            path = source_dir / "images" / split / row["filename"]
+            path = Path(str(row["image_path"])).resolve()
             if sha(path) != row["sha256"]:
                 raise ValueError(f"changed source: {path.name}")
             frame = image(path)
-            head_box = row.get("box_xyxy")
+            head_box = row.get("box_xyxy") or row.get("reference_head")
             faces = [box for box, _ in detector.boxes(frame)]
             if head_box:
                 faces = [box for box in faces if face_in_head(box, head_box)]
@@ -133,11 +132,10 @@ def prepare(
                 patch = crop(frame, face, face=True)
                 destination.write_bytes(cv2.imencode(".png", patch)[1].tobytes())
                 counts[split][label] += 1
-
-            rows.append({
+            output_rows.append({
                 "split": split,
                 "label": label,
-                "source": path.name,
+                "source": str(row.get("filename") or path.name),
                 "source_sha": row["sha256"],
                 "group": row["group"],
                 "reference_head": head_box,
@@ -146,12 +144,52 @@ def prepare(
                 "face_xyxy": face,
                 "crop": destination.relative_to(crop_root).as_posix() if destination else None,
             })
-
-    save(crop_root / "crop_manifest.json", rows)
+    save(crop_root / "crop_manifest.json", output_rows)
     save(crop_root / "crop_counts.json", counts)
     if min(counts["train"].values()) < 10 or min(counts["val"].values()) < 3:
         raise ValueError(f"Insufficient matched face crops: {counts}")
     return data
+
+
+def prepare(
+    detector: Face,
+    *,
+    source_dir: Path,
+    holdout_dir: Path | None = None,
+    crop_root: Path,
+) -> Path:
+    """Build train/val eye crops into a disposable cache root (never dataset/)."""
+    source_dir = Path(source_dir).resolve()
+    inferred_base = (
+        source_dir.parent.parent
+        if source_dir.name == "goggles" and source_dir.parent.name == "dataset"
+        else None
+    )
+    crop_root = ds_io.assert_writable_output(crop_root, base=inferred_base, label="eye crop output")
+    if (source_dir / "manifest.csv").is_file():
+        base = source_dir.parent.parent
+        identity = ds_io.load_course1000_identity(base)
+        rows_by_split = {
+            "train": cast(list[dict[str, Any]], identity["rows_by_split"]["train"]),
+            "val": cast(list[dict[str, Any]], identity["rows_by_split"]["val"]),
+        }
+        if not rows_by_split["train"] or not rows_by_split["val"]:
+            raise ValueError("DS-REF-01 goggles manifest must contain train and val rows")
+        return _prepare_rows(detector, rows_by_split, crop_root=crop_root)
+    if holdout_dir is None:
+        raise ValueError("holdout_dir is required for legacy manifest.json reproduction")
+    source = cast(ReviewedManifest, read(source_dir / "manifest.json"))["splits"]
+    held = read(holdout_dir / "manifest.json")["rows"]
+    assert not ({r["sha256"] for s in ("train","val") for r in source[s]} & {r["sha256"] for r in held})
+    assert not ({r["group"] for r in source["train"]} & {r["group"] for r in source["val"]})
+    legacy_rows: dict[str, list[dict[str, Any]]] = {"train": [], "val": []}
+    for split in ("train", "val"):
+        for row in source[split]:
+            legacy_rows[split].append({
+                **row,
+                "image_path": source_dir / "images" / split / row["filename"],
+            })
+    return _prepare_rows(detector, legacy_rows, crop_root=crop_root)
 
 
 def train(
@@ -167,6 +205,7 @@ def train(
     workers: int = 0,
     cache: bool | str = False,
 ) -> YOLO:
+    output = ds_io.assert_writable_output(output, label="training output")
     model = cast("TrainingModel", YOLO(str(initial)))
     before = next(model.model.parameters()).detach().cpu().clone()
     model.train(

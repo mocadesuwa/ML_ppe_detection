@@ -7,10 +7,14 @@ import io
 import json
 import sys
 from collections import Counter
+from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, cast
 
-from scripts.local_config import DEFAULT_CONFIG, inference_pipeline, load_local
+from scripts import ds_training_io as ds_io
+from scripts.local_config import (
+    DEFAULT_CONFIG, inference_pipeline, load_local, validate_active_dataset_paths,
+)
 from src.common import project_path
 # Legacy shared YAML helpers do not yet declare mapping key/value types.
 from src.common import dataset_config, load_yaml, require_review  # pyright: ignore[reportUnknownVariableType]
@@ -144,11 +148,14 @@ def main() -> None:
     try:
         config = cast(dict[str, Any], load_yaml(project_path(args.config or DEFAULT_CONFIG)))
         local = {} if args.config else load_local()
+        validate_active_dataset_paths(local)
         if args.resize_oversize is None:
             args.resize_oversize = local.get("val", {}).get("resize_oversize", False)
         data = project_path(local.get("data", {}).get("train", config["data"]))
-        require_review(cast(dict[str, Any], dataset_config(data / "data.yaml")))
-        from scripts.goggles_training import CLASSES, ReviewedManifest, face_in_head, read
+        new_layout = (data / "manifest.csv").is_file()
+        if not new_layout:
+            require_review(cast(dict[str, Any], dataset_config(data / "data.yaml")))
+        from scripts.goggles_training import CLASSES, face_in_head, read
 
         pipeline = inference_pipeline(local, args.device, args.weights, config["face_weights"])
         counts = {label: Counter(total=0, correct=0, abstained=0, rejected=0) for label in (*CLASSES, "unknown")}
@@ -157,17 +164,40 @@ def main() -> None:
         reasons: Counter[str] = Counter()
         resized = 0
         labels = {value: key for key, value in LABELS.items()} | {UNKNOWN: "unknown"}
-        manifest = cast(ReviewedManifest, read(data / "manifest.json"))
-        for row in manifest["splits"]["val"]:
-            class_ids = row["class_ids"]
-            if len(class_ids) > 1:
-                raise ValueError(f"Expected a single label for {row['filename']}")
-            expected = CLASSES[class_ids[0]] if class_ids else "unknown"
-            path = data / "images/val" / row["filename"]
-            content = path.read_bytes()
+        val_items: list[dict[str, Any]] = []
+        if new_layout:
+            from scripts.course1000_experiments import validate_course1000_identity
+
+            identity = validate_course1000_identity(
+                ds_io.load_course1000_identity(data.parent.parent, verify_image_hashes=False)
+            )
+            for row in identity["rows_by_split"]["val"]:
+                val_items.append({
+                    "expected": str(row["label"]),
+                    "path": row["image_path"],
+                    "sha256": row["sha256"],
+                    "head_box": row.get("box_xyxy") or row.get("reference_head"),
+                })
+        else:
+            manifest = cast(dict[str, Any], read(data / "manifest.json"))
+            for row in manifest["splits"]["val"]:
+                class_ids = row["class_ids"]
+                if len(class_ids) > 1:
+                    raise ValueError(f"Expected a single label for {row['filename']}")
+                expected = CLASSES[class_ids[0]] if class_ids else "unknown"
+                val_items.append({
+                    "expected": expected,
+                    "path": data / "images/val" / row["filename"],
+                    "sha256": row["sha256"],
+                    "head_box": row.get("box_xyxy"),
+                })
+        for row in val_items:
+            expected = str(row["expected"])
+            path = row["path"]
+            content = Path(path).read_bytes()
             if hashlib.sha256(content).hexdigest() != row["sha256"]:
-                raise ValueError(f"Changed validation image: {path.name}")
-            head_box = row.get("box_xyxy")
+                raise ValueError(f"Changed validation image: {Path(path).name}")
+            head_box = row.get("head_box")
             counts[expected]["total"] += 1
             if expected != "unknown" and head_box:
                 localization["total"] += 1

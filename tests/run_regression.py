@@ -10,7 +10,7 @@ from pathlib import Path
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root))
-    cache = root / ".cache" / "tests"
+    cache = root / ".cache" / "dataset_work" / "temporary" / "tests"
     cache.mkdir(parents=True, exist_ok=True)
     previous_tempdir = tempfile.tempdir
     with tempfile.TemporaryDirectory(prefix="regression-", dir=cache) as temporary:

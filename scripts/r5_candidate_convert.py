@@ -10,13 +10,14 @@ Typical CLI use (default is a no-write dry-run):
 
     python -m scripts.r5_candidate_convert --write
 
-Outputs are written only to an explicit evidence/draft directory; the module
-refuses to write into R5-04 candidates, dataset/processed, dataset/raw,
-weights, or .archive.
+Outputs are written only to an explicit evidence/draft directory under
+.cache/dataset_work/ or results/; the module refuses to write into R5-04
+candidates, any dataset/ path (old or new layout), weights, or .archive.
 """
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import math
@@ -26,22 +27,22 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from scripts import ds_training_io as ds_io
+
 ROOT = Path(__file__).resolve().parents[1]
 
-DEFAULT_CANDIDATES_ROOT = "dataset/interim/codebuddy1/round5/R5_04_candidates"
-DEFAULT_OUTPUT_DIR = "dataset/interim/codebuddy1/round5/R5_05_06_data_prep"
+DEFAULT_CANDIDATES_ROOT = ".cache/dataset_work/collection/R5_04_candidates"
+DEFAULT_OUTPUT_DIR = ".cache/dataset_work/conversion/r5_05_06_data_prep"
 DEFAULT_REFERENCE_MANIFESTS: tuple[dict[str, Any], ...] = (
     {
         "name": "course1000_v1_20261219",
-        "path": "dataset/processed/course1000_v1_20261219/manifest.json",
-        "expected_sha256": "fc0593b75bf6f26d5b42e60e2c49bb7f7ed4d68e9ccc1eca63d163307e30779a",
+        "path": "dataset/goggles/manifest.csv",
         "expected_records": 1000,
     },
     {
         "name": "challenge200_m2_20261219",
-        "path": "dataset/processed/challenge200_m2_20261219/manifest.json",
-        "expected_sha256": "6b425de5afb00ff0c37e25864e68a4d63d596fa40e97973e3d449795a004a7bc",
-        "expected_records": 200,
+        "path": "dataset/challenge/manifest.csv",
+        "expected_records": 201,
     },
 )
 
@@ -1998,15 +1999,19 @@ def load_reference_manifest(spec: Mapping[str, Any], base: Path) -> tuple[dict[s
     if not path.is_file():
         raise FileNotFoundError(f"Reference manifest not found: {path}")
     manifest_sha = _sha256_file(path)
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    if isinstance(payload, dict):
-        rows = payload.get("records")
-        if not isinstance(rows, list):
-            raise ValueError(f"Reference manifest missing records list: {path}")
-    elif isinstance(payload, list):
-        rows = payload
+    if path.suffix.lower() == ".csv":
+        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+            rows = [dict(row) for row in csv.DictReader(handle)]
     else:
-        raise ValueError(f"Reference manifest invalid top-level: {path}")
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(payload, dict):
+            rows = payload.get("records")
+            if not isinstance(rows, list):
+                raise ValueError(f"Reference manifest missing records list: {path}")
+        elif isinstance(payload, list):
+            rows = payload
+        else:
+            raise ValueError(f"Reference manifest invalid top-level: {path}")
     refs = [_normalize_ref_record(row, index) for index, row in enumerate(rows) if isinstance(row, Mapping)]
     expected_sha = spec.get("expected_sha256")
     expected_records = spec.get("expected_records")
@@ -2763,7 +2768,7 @@ def _render_readiness_report(
     lines.append("- 工作组：Round5 R5-05/06 训练数据转换准备工作组（实现子代理；未委派子代理）。")
     lines.append("- 工作目录：`F:\\ML_ppe_detectation`。")
     lines.append(f"- 状态：**{merge_summary.get('status')}**；仅 R5-04 候选元数据转换/校验/去重/划分草案；**不训练、不冻结新数据集、不运行模型/GPU/新推理/封存集评估**。")
-    lines.append(f"- 唯一写入：`scripts/r5_candidate_convert.py`、`tests/test_r5_candidate_convert.py` 与本目录 `dataset/interim/codebuddy1/round5/R5_05_06_data_prep/`。已读取冻结/参考清单仅作元数据对照，未打开旧原图路径，未改 `weights/`、`dataset/processed/`、`dataset/raw/`、R5-01/R5-04/其他组文件。")
+    lines.append("- 唯一写入：`scripts/r5_candidate_convert.py`、`tests/test_r5_candidate_convert.py` 与显式指定的 `.cache/dataset_work/` 或 `results/` 输出目录（默认 `.cache/dataset_work/conversion/r5_05_06_data_prep/`）。已读取冻结/参考清单仅作元数据对照，未打开旧原图路径，未改 `weights/`、任何 `dataset/` 路径、R5-01/R5-04/其他组文件。")
     lines.append(f"- CPU-only 原因：{CPU_ONLY_REASON}")
     lines.append("")
 
@@ -3137,15 +3142,12 @@ def build_readiness_assessment(
 
 
 def _guard_output_dir(output_dir: Path, candidates_root: Path, base: Path) -> Path:
-    resolved = output_dir.resolve()
     candidates_resolved = candidates_root.resolve()
-    base_resolved = base.resolve()
+    resolved = ds_io.assert_writable_output(
+        output_dir, base=base.resolve(), label="candidate conversion output"
+    )
     if resolved == candidates_resolved or candidates_resolved in resolved.parents:
         raise ValueError(f"Refusing to write inside R5-04 candidates root: {resolved}")
-    for relative in ("dataset/processed", "dataset/raw", "weights", ".archive"):
-        forbidden = (base_resolved / relative).resolve()
-        if resolved == forbidden or forbidden in resolved.parents:
-            raise ValueError(f"Refusing to write inside protected/frozen directory {relative}: {resolved}")
     if resolved.exists() and not resolved.is_dir():
         raise ValueError(f"Output path exists and is not a directory: {resolved}")
     return resolved
@@ -3520,7 +3522,8 @@ def run_conversion(
         "status": merge_summary["status"],
         "write_scope": (
             "scripts/r5_candidate_convert.py; tests/test_r5_candidate_convert.py; "
-            "dataset/interim/codebuddy1/round5/R5_05_06_data_prep/ only"
+            "explicit output dir under .cache/dataset_work/ or results/ only "
+            "(default .cache/dataset_work/conversion/r5_05_06_data_prep/)"
         ),
         "actual_inputs": {
             "candidates_root": merge_summary["inputs"]["candidates_root"],
@@ -3705,8 +3708,16 @@ def _parse_ratios_cli(text: str | None) -> dict[str, float] | None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--candidates-root", default=DEFAULT_CANDIDATES_ROOT, help="R5-04 candidates root (read-only)")
-    parser.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR, help="draft evidence/output directory (used only with --write)")
+    parser.add_argument(
+        "--candidates-root",
+        default=DEFAULT_CANDIDATES_ROOT,
+        help="R5-04 candidates root read-only (explicit archived path for historical reproduction)",
+    )
+    parser.add_argument(
+        "--output-dir",
+        default=DEFAULT_OUTPUT_DIR,
+        help="draft output under .cache/dataset_work/ or results/ (used only with --write; never dataset/)",
+    )
     parser.add_argument("--write", action="store_true", help="actually write draft outputs to --output-dir; default is no-write dry-run")
     parser.add_argument("--ratios", default=None, help="comma-separated split ratios, e.g. train=0.48,dev=0.10,val=0.12,sealed_test=0.30")
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)

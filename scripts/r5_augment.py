@@ -31,6 +31,7 @@ from typing import Any, cast
 import cv2
 import numpy as np
 
+from scripts import ds_training_io as ds_io
 from scripts.r5_preregistration import validate_experiment_name
 
 MODE = "r5_photosem_v1"
@@ -320,6 +321,9 @@ def apply_r5_photosem_augmentation(
     if not resolved_manifest.is_file():
         raise FileNotFoundError(f"Missing crop manifest: {resolved_manifest}")
     resolved_output = _resolve(output_root, base)
+    ds_io.assert_writable_output(
+        resolved_output, base=base or DEFAULT_ROOT, label="augmentation output"
+    )
     if experiment_name is not None:
         name = validate_experiment_name(experiment_name)
         if resolved_output.name != name:
@@ -430,6 +434,7 @@ def apply_r5_photosem_augmentation(
     val_hash_after = _combined_file_hash(val_entries)
     if val_hash_after != val_hash_before:
         raise RuntimeError("Val source crops changed during augmentation; refusing to continue")
+    display_base = (base or DEFAULT_ROOT).resolve()
     payload: dict[str, Any] = {
         "schema_version": "r5_augmentation_manifest_v1",
         "mode": MODE,
@@ -437,10 +442,10 @@ def apply_r5_photosem_augmentation(
         "train_only": True,
         "val_test_untouched": True,
         "experiment_name": resolved_output.name,
-        "source_root": source_root.resolve().as_posix(),
-        "source_manifest_path": resolved_manifest.as_posix(),
+        "source_root": ds_io.display_path(source_root, display_base),
+        "source_manifest_path": ds_io.display_path(resolved_manifest, display_base),
         "source_manifest_sha256": _sha256_file(resolved_manifest),
-        "output_root": resolved_output.as_posix(),
+        "output_root": ds_io.display_path(resolved_output, display_base),
         "training_seed": training_seed,
         "rng_seed": rng_seed,
         "params": config,
@@ -459,8 +464,8 @@ def apply_r5_photosem_augmentation(
         counts_destination = resolved_output / "augmentation_counts.json"
         _write_json(manifest_destination, payload)
         _write_json(counts_destination, counts)
-        manifest_path_out = manifest_destination.as_posix()
-        counts_path_out = counts_destination.as_posix()
+        manifest_path_out = ds_io.display_path(manifest_destination, display_base)
+        counts_path_out = ds_io.display_path(counts_destination, display_base)
     return {
         **payload,
         "dry_run": dry_run,
@@ -473,7 +478,14 @@ def apply_r5_photosem_augmentation(
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True, help="Source crop_manifest.json (train/val rows only)")
-    parser.add_argument("--output-root", required=True, help="Fresh explicit Round5 experiment directory")
+    parser.add_argument(
+        "--output-root",
+        required=True,
+        help=(
+            "Fresh explicit Round5 experiment directory under .cache/dataset_work/temporary/ or results/ "
+            "(never dataset/, .archive/, weights/)"
+        ),
+    )
     parser.add_argument("--training-seed", type=int, default=42)
     parser.add_argument("--params", help="Optional JSON file with r5_photosem_v1 parameter overrides")
     parser.add_argument("--experiment-name", help="Optional explicit name; must equal output root basename")
