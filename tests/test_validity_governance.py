@@ -190,7 +190,11 @@ class ValidityGateTests(unittest.TestCase):
     def test_retry_frame_keeps_box_for_located_but_unreliable_face(self):
         frame = np.zeros((300, 300, 3), np.uint8)
         raw = np.zeros((1, 5, 1), np.float32)
-        classify = Mock()
+        classify = Mock(return_value={
+            "label": NOT_WEARING,
+            "reason": "yolo_classified",
+            "probabilities": {WEARING: .2, NOT_WEARING: .8},
+        })
         with (
             patch.object(rotation, "detect_faces", return_value=([(50, 50, 200, 200)], raw)),
             patch.object(rotation, "assess_face", return_value=validity.EYE_OCCLUDED),
@@ -199,7 +203,26 @@ class ValidityGateTests(unittest.TestCase):
         self.assertEqual((decision["label"], decision["reason"]), (UNKNOWN, "eye_occluded"))
         self.assertIsNotNone(capture)
         self.assertEqual(capture[1], (50, 50, 200, 200))
-        classify.assert_not_called()
+        classify.assert_called_once()
+
+    def test_retry_frame_eye_occlusion_allows_clear_wearing_classification(self):
+        frame = np.zeros((300, 300, 3), np.uint8)
+        raw = np.zeros((1, 5, 1), np.float32)
+        wearing = {
+            "label": WEARING,
+            "reason": "yolo_classified",
+            "probabilities": {WEARING: .9, NOT_WEARING: .1},
+        }
+        classify = Mock(return_value=wearing)
+        with (
+            patch.object(rotation, "detect_faces", return_value=([(50, 50, 200, 200)], raw)),
+            patch.object(rotation, "assess_face", return_value=validity.EYE_OCCLUDED),
+        ):
+            decision, capture = rotation.retry_frame(frame, Mock(), classify)
+        self.assertEqual(decision, wearing)
+        self.assertIsNotNone(capture)
+        self.assertEqual(capture[1], (50, 50, 200, 200))
+        classify.assert_called_once()
 
 
 class ReverseVetoTests(unittest.TestCase):
@@ -218,7 +241,7 @@ class ReverseVetoTests(unittest.TestCase):
 
     def test_reverse_evidence_restores_explicit_not_wearing_veto(self):
         self.set_scores(0.8, 0.9)
-        probabilities = {WEARING: 0.9, NOT_WEARING: 0.1}
+        probabilities = {WEARING: 0.74, NOT_WEARING: 0.26}
         result = {"label": WEARING, "reason": "yolo_classified", "probabilities": probabilities}
         outcome = reverse.apply_reverse(self.owner, result, self.capture)
         self.assertEqual(outcome["label"], NOT_WEARING)
@@ -237,6 +260,26 @@ class ReverseVetoTests(unittest.TestCase):
         outcome = reverse.apply_reverse(self.owner, result, self.capture)
         self.assertIs(outcome, result)
         self.assertEqual(outcome["label"], WEARING)
+
+    def test_clear_wearing_at_protection_threshold_is_protected_from_reverse_veto(self):
+        self.set_scores(0.9, 0.95)
+        threshold = reverse.STRONG_WEARING_PROTECTION
+        protected = {
+            "label": WEARING,
+            "reason": "yolo_classified",
+            "probabilities": {WEARING: threshold, NOT_WEARING: 1 - threshold},
+        }
+        outcome = reverse.apply_reverse(self.owner, protected, self.capture)
+        self.assertIs(outcome, protected)
+        below = {
+            "label": WEARING,
+            "reason": "yolo_classified",
+            "probabilities": {WEARING: threshold - 0.001, NOT_WEARING: 1 - threshold + 0.001},
+        }
+        outcome = reverse.apply_reverse(self.owner, below, self.capture)
+        self.assertEqual(
+            (outcome["label"], outcome["reason"]), (NOT_WEARING, "ordinary_eyewear_veto")
+        )
 
     def test_no_evidence_keeps_original_decision(self):
         self.set_scores(0.2, 0.4)

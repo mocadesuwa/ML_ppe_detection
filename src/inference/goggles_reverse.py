@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from src.inference.goggles_yolo import GogglesYoloClassifier
 
 REVERSE_SHA = weights_manifest.REVERSE_SHA
+STRONG_WEARING_PROTECTION = 0.75
 
 
 def load_reverse(owner: GogglesYoloClassifier) -> tuple[YOLO, int]:
@@ -62,12 +63,13 @@ def apply_reverse(
     if not has_reverse_evidence(scores):
         return result
     probabilities = result.get("probabilities")
-    # A very strong protective-goggles verdict is not overridden by the auxiliary
-    # ordinary-eyewear model; it protects hard true-wearing samples.
+    # A clear protective-goggles verdict is not overridden by the auxiliary
+    # ordinary-eyewear model; it protects hard true-wearing samples while the
+    # veto remains available for lower-confidence wearing verdicts.
     if (
         result["label"] == WEARING
         and probabilities is not None
-        and probabilities.get(WEARING, 0.0) >= 0.995
+        and probabilities.get(WEARING, 0.0) >= STRONG_WEARING_PROTECTION
     ):
         return result
     return {"label": NOT_WEARING, "reason": "ordinary_eyewear_veto"}

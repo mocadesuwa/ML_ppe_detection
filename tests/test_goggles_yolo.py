@@ -203,7 +203,7 @@ class GogglesYoloTests(unittest.TestCase):
 
     def test_predict_applies_reverse_veto_and_preserves_face_box(self):
         self.prediction[0, :, 0] = [320, 320, 160, 120, .95]
-        self.set_scores(.22, .78)
+        self.set_scores(.30, .70)
         self.set_reverse_scores(.7, .9)
         result = self.model.predict(self.image, include_face_box=True)
         self.assertEqual(result["label"], "not_wearing_goggles")
@@ -278,17 +278,17 @@ class GogglesYoloTests(unittest.TestCase):
 
     def test_class_specific_thresholds_and_invalid_scores_keep_distinct_behavior(self):
         self.prediction[0, :, 0] = [320, 320, 160, 120, .95]
-        self.set_scores(.30, .70)
+        self.set_scores(.40, .60)
         decided = self.model.predict(self.image)
         self.assertEqual((decided["label"], decided["reason"]), ("wearing_goggles", "yolo_classified"))
-        self.set_scores(.31, .69)
+        self.set_scores(.41, .59)
         uncertain_wearing = self.model.predict(self.image)
         self.assertEqual(
             (uncertain_wearing["label"], uncertain_wearing["reason"]),
             (yolo.UNKNOWN, "yolo_low_confidence"),
         )
         self.assertEqual(
-            uncertain_wearing["probabilities"], {"not_wearing_goggles": .31, "wearing_goggles": .69}
+            uncertain_wearing["probabilities"], {"not_wearing_goggles": .41, "wearing_goggles": .59}
         )
         self.set_scores(.51, .49, top1=0)
         decided_negative = self.model.predict(self.image)
@@ -364,7 +364,7 @@ class GogglesRotationFastPathTests(unittest.TestCase):
         image = np.zeros((300, 300, 3), np.uint8)
         box = (50, 50, 250, 250)
         aligned = [(image, box), (image, box)]
-        for last, expected in [(0.69, rotation.UNKNOWN), (0.70, rotation.WEARING)]:
+        for last, expected in [(0.59, rotation.UNKNOWN), (0.60, rotation.WEARING)]:
             initial = {"label": rotation.UNKNOWN, "reason": "yolo_low_confidence"}
             scores = [{"probabilities": {rotation.WEARING: s}} for s in (0.9, 0.8, 0.9, last)]
             classify = Mock(side_effect=[initial, *scores])

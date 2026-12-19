@@ -18,7 +18,7 @@ from src.inference.goggles_geometry import (
     square_pad_resize as square,
 )
 from src.inference.goggles_types import FaceBox
-from src.inference.goggles_validity import NON_REAL_PERSON, assess_face
+from src.inference.goggles_validity import EYE_OCCLUDED, NON_REAL_PERSON, assess_face
 from src.inference.yolo_labels import NOT_WEARING, UNKNOWN, WEARING, WEARING_CONFIDENCE
 
 if TYPE_CHECKING:
@@ -268,7 +268,14 @@ def retry_frame(
         rejection: Decision = {"label": UNKNOWN, "reason": validity_reason}
         if validity_reason == NON_REAL_PERSON:
             return rejection, None
-        return rejection, (frame, box, crop_eye_region(frame, box))
+        capture = (frame, box, crop_eye_region(frame, box))
+        if validity_reason == EYE_OCCLUDED:
+            # An occluded-eye heuristic must not hide a clear protective-goggles
+            # verdict; weaker or negative classifications keep the gate rejection.
+            decision = classify(capture[2])
+            if decision["label"] == WEARING:
+                return decision, capture
+        return rejection, capture
 
     patch = crop_eye_region(frame, box)
     decision: Classification = classify(patch)

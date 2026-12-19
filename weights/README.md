@@ -19,7 +19,7 @@
 | 普通眼镜反向排除 `reverse_exclusion` | `weights/reverse.pt` | `weights/goggles-reverse-type.pt` | `18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626` | 3202337 | pt | `course300-20261216` | `course300_20261216` |
 
 - 演示分类权重与 `results/course1000_e06_seed123/formal/weights/best.pt` 同字节（SHA-256 一致），来源保留在 `results/` 原位不移动。训练配方：`configs/experiments/course1000/e04_hard_negative.yaml` + `configs/experiments/course1000/e06_seed123.yaml`，数据冻结 `course1000_v1_20261219`（manifest SHA `fc0593b7…`），`crop_geometry=production`、train-only hard-negative 过采样、`augment.mode=none`、`seed=123`、`epochs=50`；初始权重 `results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt`（SHA `c62d41bf…`）。
-- face/reverse 沿用现役 `course300-20261216` 权重，SHA/字节未变；推理阈值（wearing 0.70 / not_wearing 0.50）、有效性门控、反向排除规则（0.70 / 0.995 保护）、输出字段、默认 CPU 与线程配置均保持原实现。
+- face/reverse 沿用现役 `course300-20261216` 权重，SHA/字节未变；Round 13 后当前图片推理阈值为 wearing 0.60 / not_wearing 0.50，保留有效性门控（眼遮挡门控仅在分类器明确判佩戴时放行，否则仍拒判）、反向排除规则（双裁片证据 0.70 / 强佩戴保护 0.75），输出字段、默认 CPU 与线程配置保持原实现；历史发布记录中的旧阈值指标不追溯改写。
 - 只对同字节的 face/reverse 旧名保留兼容映射（`weights/yolov8n-face.onnx`→`weights/face.onnx`、`weights/goggles-reverse-type.pt`→`weights/reverse.pt`）；**旧分类器名 `weights/goggles-yolo11n-cls-course300.pt` 已从别名表移除**，它属于离线 course300 回滚，不再静默映射到新 E06，也不得用于宣称 E06 为发布权重。
 
 ## manifest.json 字段

@@ -6,7 +6,7 @@ NOT_WEARING = "not_wearing_goggles"
 UNKNOWN = "unable_to_determine"
 LABELS = {"wearing": WEARING, "not_wearing": NOT_WEARING}
 CLASSIFIER_CONFIDENCE = 0.50
-WEARING_CONFIDENCE = 0.70
+WEARING_CONFIDENCE = 0.60
 
 
 def class_names(names: object) -> dict[int, str]:
