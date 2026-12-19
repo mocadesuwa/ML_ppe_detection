@@ -82,3 +82,36 @@
 - 受保护未提交旧变更与文档同步缺口：工作区原有 28 行旧清理变更（`.gitignore`、CHANGELOG、README、configs/README、deploy/README、docs/data_sources/README、server/README、docs/history 删除、docs/language_architecture_plan.md 与 requirements-experiments.txt 删除）与未跟踪 `docs/plans/`、`yolov8n.pt` 原样保留、未纳入本轮提交。`README.md`（129/165/221 行附近）与 `configs/README.md`（26–27 行附近）仍有 `name: auto` 旧描述，本轮因属受保护脏文件未修改，需维护者同步；本机 `configs/local.yaml`（git 忽略）仍为 `name: auto`，训练/验证前须改为固定实验名或传 `--name`。
 - 资产与版本：本机数据/评估定稿为 `dataset/processed/course1000_v1_20261219/`、`dataset/processed/challenge200_m2_20261219/`；原图、冻结 course300、来源与许可证据、汇报归档 `.archive/2026-12-18-course-report/`、发布/回滚权重与发布记录 `docs/releases/production-2026-12-16.md` 保留；后续冻结集变更应走新版本目录（如 `course1000_v1_*` 递增）与差异记录，不原地改写。按规划建议版本映射（仓库惯例待核对，本轮未打 tag/未改版本文件）：v1.1=M0–M1；v1.2=M2–M3（部分达标，训练待授权）；v1.3=M4（未启动）；v2.0=M5–M7（本机首版）。
 - 交付报告：`docs/reports/round3-delivery.md`（里程碑结果、未达标/阻塞项、资产索引、回滚路径与下一步）；本地日志 `docs/change_logs/2026-12-19-0{2,3,4,5}-*.md` 等（git 忽略）。
+
+## Round4（2026-12-19）M3 负实验回退、M4 训练与 provenance 整改、M5 真实视频/Web 与交付
+
+- 经理/工作组：OpenCode DeepSeek V4.1 Flash 1214，经理 MAX；工作组默认/关键任务 MAX。用户授权正式训练（含本机 `--start`）、GPU 优先、并发上限 15（经理 1 + 最多 14 工作线程）、可用工作树；仅本机，不远程部署。Round4 代码与命名文档提交已推送 `origin/main`：`614d596`、`0a5a6f0`、`370786f`、`ffec11c`，最终文档提交哈希见 `git log` / 最终回报；无强推、无数据/权重/证据/日志提交，受保护旧未提交修改与未跟踪 `docs/plans/`、`yolov8n.pt` 保留。
+- 环境与发布权重：`.venv` Python 3.14.0 / torch 2.11.0+cu128 / Ultralytics 8.4.174 / OpenCV 5.0.0，RTX 3060 Laptop 6GB；发布及回滚权重 SHA 未变：face `fd27189b...`、classifier `23f84b58...`、reverse `18df0912...`、rollback `2488feb3...`。
+
+### M3 真人有效性负实验与回退（最终保持 M3b 默认）
+
+- CPU 轻量 513 维逻辑回归真人有效性头（+本机 `weights/yolo11n.pt` 复制为辅助人物特征，未改权重目录）曾接入统一入口。M2 dev 19 张非真人被纳入训练后 dev 非真人拒识 48/48（已见，不再独立）；**M2 holdout 仅 28/32（87.50%）拒识，4/32 仍给 verdict（3 not_wearing、1 wearing）**，未达 95%/不变量目标；course1000 test 出现 7 张 `non_real_person` 误拒，独立 verify_M3 探针证明仅 **2 张为 learned-only**、**5 张为 M3b 确定性规则既有**（HY4-N-808/810/merge_cb5 52715126194/6179050488/HY4-N-742）。经理否决该候选默认化并完整回退；实验源码/模型归档 `round4/M3_validity/experimental/`。
+- 回退后 HEAD M3b 状态：M2 holdout 非真人拒识 23/32（9/32 verdict：7 not_wearing +2 wearing）；course1000 test 5 例 M3b 确定性误拒真实人物；M3_residual 精确复算 course1000 train 624 张有框真人 **21 张（3.37%）** 被确定性门控误拒（16 `non_real_person` +5 `eye_occluded`）；`face_shields_devices` dev 4/9、holdout 4/6 误判 wearing；固定向日葵 PASS；回退后回归 142 tests OK、权重 SHA 未变。未据 test 调阈值，面屏/口罩未解作为限制保留。
+
+### M4 E00–E06 正式训练、候选与 provenance 整改
+
+- 冻结数据独立核查 35/35 PASS（1000 张 = 450 wearing/550 not_wearing、700/150/150、922 组跨区 0、SHA/解码 1000/1000、冻结 course300 差异 0）；派生训练视图 `dataset/processed/course1000_v1_20261219_yolo/`（997 硬链接 +3 TIF→PNG，group/split/label 无泄漏）。
+- 7 次真实 CUDA 训练（RTX 3060 6GB，前台显式名 `--start`）：E01–E04 各 1 次、E06 种子 42/123/777。Val 端到端（统一入口，分母 150）：E00 127、E01 132、E02 134、E03 生产兼容 117（紧裁切适配器 132，不入选）、E04 134、E06 种子 134/136/131；按 val 预登记规则选 **E06 seed123**。
+- 最终候选：val **136/150（90.67%，错 14）**，覆盖 148/150，佩戴 P 51/55=92.73%、R 51/61=83.61%、F1 0.8793，未佩戴误报 4/89=4.49%。封存 test 在预登记后仅评一次：**117/150=78.00%（错 33）**，覆盖 133/150；147 可解码分母 **117/147=79.59%**；佩戴 TP46/FP9/FN20，P 46/55=83.64%、R 46/66=69.70%、F1 76.03%，未佩戴误报 9/84=10.71%；`input_rejected` 3 张 >8MiB（HY4-N-788/790/791，均期望佩戴）；`non_real_person` 5 条均为真实人物误拒。Test 未达建议目标，**不替换发布权重**；候选权重 `results/course1000_e06_seed123/formal/weights/best.pt`，SHA `d863fb2574ab3ebdc289196de4d6259e243afe058b1c02d7ac53b653ef593bff` 未复制 `weights/`。
+- Provenance 整改与复核：verify_M4_data 曾因 E04/E05/E04-classifier 初评处于 M3 临时推理 `be158...` 且报告误称无漂移而 HOLD；整改组在最终净代码 `db7a3d18...` 下补跑 6 项 val，旧/新逐图与指标 0 差异、概率最大差 0.0，更正报告/进度/命令/生成脚本并披露跨组 M3 09:04–09:05 访问 test 边界（M4 未引用其产物，M4 自身仅一次预登记后 test 评估）、150/147 双分母、时间 WARN。verify_M4_provenance 针对性复核 **HOLD 关闭 PASS_WITH_DOCUMENTED_WARNINGS**（31/31 检查 true，142 tests OK、定向 7 tests OK）。
+- 错误诊断：val 14 错、test 33 错；test 9 个未佩戴→wearing 误报（太阳镜 4、普通眼镜+口罩 2、透明/运动眼镜 2、姿态 1），20 个佩戴漏判（透明护目镜 14、着色/专用 4、复合 PPE 1、历史黑白 1）；val→test 误差差约 10pp 来自拒识/覆盖率；3 张 >8MiB 仅诊断缩图 2 张变正确，不改官方口径。
+
+### M5 合成视频、Web 修复与真实视频
+
+- 合成 M5b 引擎修复：视频层安全 fallback 恢复 clip14、吸收启动短噪 clip20、近全画幅假脸门控降 unable clip28；总体匹配 23/28→25/28，全检 23/30→26/30，时间线 28/28，非真人 1/2→2/2；clip21/24/25/26 未修并定位限制；verify_M5 重算 0 差异。仅合成回归，不代表真实验收。
+- Web `M5WEB-DEFECT-01`：队列满大上传由 `net::ERR_CONNECTION_ABORTED` 修为完整 503 JSON + UI 中文提示；`server/src/http.ts`、测试与 dist 提交 `370786f`；独立复验关闭，Python 142 OK、server 31/31、web 7/7，Chrome 主验收 **10/10 场景 256/256 断言 all_passed=true**。真实片段 Web 验收 11 段（8 类）+异常/取消/FIFO/队列满：断言 **1119/1119 通过**，与直接 GPU 引擎 **11/11 语义严格一致**；清单口径 acceptable 8/11、primary 7/11，失败如实展示。
+- 真实视频采集：30 输入 = **28 段有效真实连续单人视频 +2 异常**，Pexels License，30 唯一组/源 ID，许可证据 30/30（快照为 `r.jina.ai` Markdown 有披露）。实际类别：wearing 5/5、not_wearing 5/5、put_on 5（多 1）、take_off 3（缺 1，真实缺口，不凑数）、head_turn/普通眼镜 3/3、lighting 2/2（均无可靠人脸，仅曝光/拒判）、无人/非真人 2/2、解码异常 2/2。独立标注审计 28/28 目视+2/2 异常，类别 30/30 同意；16 无异议、5 轻微、7 建议修订期望（clip05/11/12/13/14/19/24）。
+- 真实视频默认 5 FPS/hysteresis 全量 28 段（1902 帧）：原清单 acceptable **25/28（错 clip13/14/19）**、strict primary **24/28（另 clip20）**、异常拒绝 2/2、时间线不变量 28/28、明确未佩戴保真 18/18（严格区间 100%）、wearing-only 85.11%（96939/113899 ms）、unable-only 95.28%（64650/67850 ms）；clip25 有 3.2s 假 wearing（12 帧，2 帧由 fallback 采纳），clip28 1/91 原始帧 not_wearing 被聚合抑制。verify_M5_real 独立重算 0 差异，判 PASS with caveats，并记录非阻断 caveat（许可候选页计数 16→15、clip05/clip02 evidence note、finalize helper、确定性单进程措辞、clip14 时间段措辞）。
+- 修订口径敏感性（不改原清单/预测）：acceptable **26/28（错 clip13/19）**，唯一 clip14 因尾段允许 unable 转可接受（非模型修复）；primary 仍 **24/28（错 clip13/14/19/20）**；clip20 宽松列表仍掩盖 4.76s 假 wearing；merge 建议 22 项：采纳 12、需采集确认 6、保留原口径 4。
+- 失败根因：clip13/19 模型语义误判（套处方镜外护目镜、侧脸黄色护目镜）；clip14 宽景小脸暗部检测失败且 16.0–18.0s 恰触 2000ms long unable；clip20 侧脸无镜高置信误报 wearing 4.76s 且反向模型分数不足；clip25 暗剪影 10 原始+2 fallback 帧误报 wearing；clip28 单帧动物假脸被聚合抑制；clip11 2 FPS 覆盖不足。GPU：M5_real_fps 4 段×2/5/10 FPS 实测 `cuda:0`（峰值分配 41.7MiB、整卡 1004–1639MiB、util 均值 4.5%/峰值 53%），仅部分片段/lift，clip28 及 16 段未跑，新确定性未跑；Web 真实入口 GPU 610/790 帧、显存峰值 1536/6144MiB，OpenCV DNN 人脸/反向模型/解码 Node 保持 CPU。耗时受并发影响不作独立性能基线。
+
+### 文档、调度与 Round5 衔接
+
+- `README.md`/`configs/README.md` 命名同步提交 `ffec11c`，只暂存 Round4 命名 hunk、原旧未提交修改保留；`configs/local.yaml` 本机 3 处 auto 改为显式固定名（ignored）。并发上限更新为 15（经理+最多14），GPU 优先/同组设备一致/CPU 限线程、工作树授权记录于计划/交接/任务板；M4 7 次 CUDA 训练与 M5_real_fps、M5_real_web、M5_real_diagnosis 实测 GPU 使用均有记录，其余只读/JSON/HTTP/CPU-only 任务说明原因。
+- 未决限制：M4 test 未达目标且不发布；test 跨组访问边界；M3b 确定性误拒/面屏口罩；M5 真实视频缺口、单评审许可快照限制、模型语义错误与暗剪影假 wearing；同卷归档不增物理空间；大量历史未跑项如实保留。详见 [round4-delivery.md](round4-delivery.md)。
+- Round5 已获批准并启动，计划见 `docs/plans/goggles_round5.md`：R5-01 数据整理（分片 A–D 只读暂存中，唯一负责人后续执行可逆迁移）、R5-02 分布/泛化差距、R5-03 机制与 E07–E12 设计、R5-04 A/B/C 合规候选 ~250、R5-05/06 按证据串行训练不盲跑、R5-07 真实视频优化/进度展示、R5-08 工程精简与版本管理。
