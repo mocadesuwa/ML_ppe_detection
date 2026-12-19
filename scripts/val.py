@@ -97,6 +97,10 @@ def print_validation_summary(
         lines.append(f"人脸定位：{format_accuracy(localization['correct'], localization['total'])}")
     else:
         lines.append("人脸定位：无人工头框标注，不统计")
+    lines.append(
+        f"定位分母：有效 {localization['total']}/{total} | "
+        f"未统计分母 {total - localization['total']}/{total}（无人工参考头框或标签未知）"
+    )
     lines.extend([
         f"定位后判定：{format_accuracy(classification['correct'], classification['total'])}",
         f"端到端准确率：{format_accuracy(correct, total)}",
@@ -161,6 +165,8 @@ def main() -> None:
         counts = {label: Counter(total=0, correct=0, abstained=0, rejected=0) for label in (*CLASSES, "unknown")}
         localization = Counter(total=0, correct=0)
         classification = Counter(total=0, correct=0)
+        missing_manual_head = 0
+        unknown_label = 0
         reasons: Counter[str] = Counter()
         resized = 0
         labels = {value: key for key, value in LABELS.items()} | {UNKNOWN: "unknown"}
@@ -199,8 +205,12 @@ def main() -> None:
                 raise ValueError(f"Changed validation image: {Path(path).name}")
             head_box = row.get("head_box")
             counts[expected]["total"] += 1
-            if expected != "unknown" and head_box:
+            if expected == "unknown":
+                unknown_label += 1
+            elif head_box:
                 localization["total"] += 1
+            else:
+                missing_manual_head += 1
             try:
                 result, was_resized = predict_validation_image(pipeline, content, resize_oversize=args.resize_oversize)
                 resized += was_resized
@@ -227,12 +237,24 @@ def main() -> None:
     except (KeyError, OSError, RuntimeError, ValueError) as error:
         parser.error(str(error))
 
+    total_rows = sum(group["total"] for group in counts.values())
     print(json.dumps({
         "split": "val",
         "input_profile": "oversized_jpeg_resized_to_1600" if args.resize_oversize else "original_upload",
         "resized": resized,
         "weights_sha256": pipeline.classifier_digest,
         "localization": localization,
+        "localization_denominator": {
+            "total_rows": total_rows,
+            "effective_with_manual_head": localization["total"],
+            "uncounted_missing_manual_head": missing_manual_head,
+            "uncounted_unknown_label": unknown_label,
+            "uncounted_total": missing_manual_head + unknown_label,
+            "note": (
+                "effective = wearing/not_wearing rows with a manual reference head box; "
+                "uncounted rows are excluded from localization statistics (predicted face_box is never used as reference)."
+            ),
+        },
         "classification_after_reverse_on_localized": classification,
         "counts": counts,
         "reasons": reasons,

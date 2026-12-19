@@ -30,6 +30,31 @@ def _write_png(path: Path, color: tuple[int, int, int]) -> None:
     Image.new("RGB", (32, 32), color).save(path, format="PNG")
 
 
+def _add_prelabel_face_box_columns(root: Path) -> None:
+    """Add synthetic prelabel face_box metadata columns to the tiny manifest."""
+    manifest = root / "dataset/goggles/manifest.csv"
+    with manifest.open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        fieldnames = list(reader.fieldnames or [])
+        rows = list(reader)
+    for column in ("face_box_present", "face_box_status", "face_box_origin"):
+        if column not in fieldnames:
+            fieldnames.append(column)
+    for row in rows:
+        if row["split"] == "val":
+            row["face_box_present"] = "true"
+            row["face_box_status"] = "prelabel"
+            row["face_box_origin"] = "yolov8n-face.onnx_prelabel"
+        else:
+            row.setdefault("face_box_present", "false")
+            row.setdefault("face_box_status", "")
+            row.setdefault("face_box_origin", "")
+    with manifest.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def _build_new_dataset(root: Path) -> dict[str, object]:
     """Create a tiny complete DS-REF-01 dataset tree (not the real dataset)."""
     rows: list[dict[str, str]] = []
@@ -183,6 +208,72 @@ class NewLayoutLoaderAndGuardTests(unittest.TestCase):
         image.write_bytes(b"changed-bytes")
         with self.assertRaises(ValueError):
             ds_io.load_course1000_identity(self.root)
+
+    def test_reference_heads_stay_unavailable_and_prelabels_are_not_promoted(self) -> None:
+        _add_prelabel_face_box_columns(self.root)
+        # Face labels are a separate face-detector view, not manual head boxes.
+        faces_label = self.root / "dataset/faces/labels/val/val_wearing.txt"
+        faces_label.parent.mkdir(parents=True, exist_ok=True)
+        faces_label.write_text("0 0.5 0.5 0.5 0.5\n", encoding="utf-8")
+        identity = ds_io.load_course1000_identity(self.root, verify_image_hashes=False)
+        self.assertEqual(identity["reference_heads"], {
+            "available": 0,
+            "total": 6,
+            "by_split": {"train": 0, "val": 0, "test": 0},
+            "source": None,
+            "note": identity["reference_heads"]["note"],
+        })
+        for split in ("train", "val", "test"):
+            for row in identity["rows_by_split"][split]:
+                self.assertIsNone(row["reference_head"])
+                self.assertIsNone(row["box_xyxy"])
+        val_row = identity["rows_by_split"]["val"][0]
+        self.assertTrue(val_row["face_box_present"])
+        self.assertEqual(val_row["face_box_status"], "prelabel")
+        self.assertEqual(val_row["face_box_origin"], "yolov8n-face.onnx_prelabel")
+
+    def test_val_new_layout_keeps_localization_uncounted_without_manual_heads(self) -> None:
+        import contextlib
+        import io
+        from scripts import val
+        from src.inference.yolo_labels import NOT_WEARING, WEARING
+
+        _add_prelabel_face_box_columns(self.root)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with (
+            _tiny_course1000_counts(),
+            mock.patch("sys.argv", ["val", "--no-resize-oversize"]),
+            mock.patch.object(val, "load_local", return_value={}),
+            mock.patch.object(val, "load_yaml", return_value={
+                "data": str(self.root / "dataset/goggles"), "face_weights": "face",
+            }),
+            mock.patch.object(val, "inference_pipeline") as factory,
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            pipeline = factory.return_value
+            pipeline.classifier_digest = "fixture"
+            pipeline.classifier_weights = self.root / "best.pt"
+            pipeline.predict.side_effect = [
+                {"label": WEARING, "face_box": (1, 2, 3, 4), "reason": "yolo_classified"},
+                {"label": NOT_WEARING, "face_box": (1, 2, 3, 4), "reason": "yolo_classified"},
+            ]
+            val.main()
+        report = json.loads(stdout.getvalue())
+        self.assertEqual(report["localization"], {"total": 0, "correct": 0})
+        denominator = report["localization_denominator"]
+        self.assertEqual(denominator["total_rows"], 2)
+        self.assertEqual(denominator["effective_with_manual_head"], 0)
+        self.assertEqual(denominator["uncounted_missing_manual_head"], 2)
+        self.assertEqual(denominator["uncounted_unknown_label"], 0)
+        self.assertEqual(denominator["uncounted_total"], 2)
+        self.assertEqual(
+            report["classification_after_reverse_on_localized"],
+            {"total": 2, "correct": 2},
+        )
+        summary = stderr.getvalue()
+        self.assertIn("人脸定位：无人工头框标注，不统计", summary)
+        self.assertIn("定位分母：有效 0/2 | 未统计分母 2/2", summary)
 
     def test_write_guard_rejects_all_dataset_trees_and_old_paths(self) -> None:
         bad_paths = (

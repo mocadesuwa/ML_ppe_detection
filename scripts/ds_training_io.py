@@ -356,6 +356,12 @@ def load_course1000_identity(
             "path": relative_image,
             "image_path": image_path,
             "subtype": _select(row, ("subtype", "type")) or label,
+            # DS-REF-01 manifest.csv stores prelabel face_box metadata only; it
+            # has no verified manual reference head boxes.  Keep face_box_*
+            # metadata separate and never promote predictions to reference heads.
+            "face_box_present": _select(row, ("face_box_present",)).lower() in {"true", "1", "yes"},
+            "face_box_status": _select(row, ("face_box_status",)) or None,
+            "face_box_origin": _select(row, ("face_box_origin",)) or None,
             "reference_head": None,
             "box_xyxy": None,
             "raw": row,
@@ -378,6 +384,21 @@ def load_course1000_identity(
     for row in rows:
         group_splits.setdefault(str(row["group_key"]), set()).add(str(row["split"]))
     cross_split = {group: sorted(values) for group, values in group_splits.items() if len(values) > 1}
+    reference_head_by_split = {
+        split: sum(1 for row in rows_by_split[split] if row.get("box_xyxy") or row.get("reference_head"))
+        for split in ("train", "val", "test")
+    }
+    reference_heads = {
+        "available": sum(reference_head_by_split.values()),
+        "total": len(rows),
+        "by_split": reference_head_by_split,
+        "source": None,
+        "note": (
+            "DS-REF-01 manifest.csv has no verified manual reference head boxes; "
+            "face_box_* columns are prelabel/prediction metadata and are never used "
+            "as reference heads. Rows without manual head boxes stay uncounted."
+        ),
+    }
 
     hashes = {
         "goggles_manifest_sha256": sha256_file(manifest_path),
@@ -403,6 +424,7 @@ def load_course1000_identity(
         "rows_by_split": rows_by_split,
         "groups_count": len(group_names),
         "cross_split_groups": cross_split,
+        "reference_heads": reference_heads,
         "counts": {
             "total": len(rows),
             "labels": dict(sorted(labels.items())),
