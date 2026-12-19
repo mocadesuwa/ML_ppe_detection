@@ -60,6 +60,7 @@ if TYPE_CHECKING:
 
 CLASSES = ("wearing", "not_wearing")
 R5_AUGMENT_MODE = "r5_photosem_v1"
+R6_COMBO_RECIPE = "r6_hn_plus_photosem_v1"
 BEIJING = timezone(timedelta(hours=8))
 # DS-REF-01 active entries (read-only); aliases keep reporting code import names.
 GOGGLES = ds_io.GOGGLES_REL
@@ -310,12 +311,24 @@ def validate_experiment_config(
             if float(augment["scale"][0]) <= 0 or float(augment["contrast_alpha"][0]) <= 0:
                 raise ValueError("augment scale/contrast bounds must be positive")
     plan["augment"] = augment
+    combo_recipe = plan.get("combo_recipe")
+    if combo_recipe is not None:
+        if combo_recipe != R6_COMBO_RECIPE:
+            raise ValueError(f"Unknown combo_recipe: {combo_recipe!r}")
+        if r5_parsed is None or "_r6_" not in name:
+            raise ValueError("combo_recipe requires an explicit Round6 R5-style experiment name containing _r6_")
+        if geometry != "production" or augment["mode"] != R5_AUGMENT_MODE:
+            raise ValueError("r6_hn_plus_photosem_v1 requires production crops with r5_photosem_v1 augmentation")
+        plan["combo_recipe"] = combo_recipe
     hard_negative = _merge_defaults(plan.get("hard_negative"), HARD_NEGATIVE_DEFAULTS, "hard_negative")
     if hard_negative["mode"] not in {"none", "e01_train_misclassification_oversample_v1"}:
         raise ValueError(f"Unknown hard_negative mode: {hard_negative['mode']}")
     if hard_negative["mode"] != "none":
-        if geometry != "production" or augment["mode"] != "none":
+        allow_combo = plan.get("combo_recipe") == R6_COMBO_RECIPE
+        if geometry != "production" or (augment["mode"] != "none" and not allow_combo):
             raise ValueError("Hard-negative ablation changes only train resampling on the E01 baseline recipe")
+        if allow_combo and hard_negative["mode"] != "e01_train_misclassification_oversample_v1":
+            raise ValueError("combo_recipe requires train-only hard-sample oversampling")
         source_model = Path(str(hard_negative["source_model"]))
         source_path = source_model.resolve() if source_model.is_absolute() else (base / source_model).resolve()
         expected_source = (base / "results/course1000_e01_baseline/formal/weights/best.pt").resolve()
@@ -324,6 +337,8 @@ def validate_experiment_config(
         for key in ("false_positive_copies", "false_negative_copies", "low_margin_copies"):
             if type(hard_negative[key]) is not int or hard_negative[key] < 1:
                 raise ValueError(f"hard_negative.{key} must be a positive integer")
+    if plan.get("combo_recipe") == R6_COMBO_RECIPE and hard_negative["mode"] != "e01_train_misclassification_oversample_v1":
+        raise ValueError("combo_recipe requires train-only hard-sample oversampling")
     plan["hard_negative"] = hard_negative
     plan["selection_rule"] = plan.get("selection_rule", SELECTION_RULE)
     plan["data_boundaries"] = DATA_BOUNDARIES
@@ -1466,7 +1481,8 @@ def build_crops_for_plan(
         if augment["mode"] == R5_AUGMENT_MODE:
             if geometry != "production":
                 raise ValueError("r5_photosem_v1 keeps production crop geometry only")
-            if hard_negative["mode"] != "none":
+            allow_combo = plan.get("combo_recipe") == R6_COMBO_RECIPE
+            if hard_negative["mode"] != "none" and not allow_combo:
                 raise ValueError("r5_photosem_v1 cannot be combined with hard_negative resampling")
             if crop_root.exists() or crop_root.is_symlink():
                 raise FileExistsError(f"E07 crop root already exists and is never overwritten: {crop_root}")
@@ -1500,6 +1516,15 @@ def build_crops_for_plan(
             counts_path = crop_root / "crop_counts.json"
             counts = r5_result["counts"]["effective_if_combined_with_base"]
             write_json(counts_path, counts)
+            hard_negative_application: dict[str, Any] | None = None
+            if hard_negative["mode"] != "none":
+                source_model_value = str(hard_negative["source_model"])
+                source_model = Path(source_model_value)
+                if not source_model.is_absolute():
+                    source_model = base / source_model
+                hard_negative_application = apply_hard_negative_oversampling(
+                    crop_root, hard_negative, source_model=source_model.resolve()
+                )
             augmentation_manifest_path = crop_root / "augmentation_manifest.json"
             augmentation_counts_path = crop_root / "augmentation_counts.json"
             module_hashes = module_sha256_map()
@@ -1536,6 +1561,9 @@ def build_crops_for_plan(
                     "r5_preregistration_module_sha256": module_hashes["r5_preregistration_module"],
                 },
             })
+            if hard_negative_application is not None:
+                record["hard_negative_application"] = hard_negative_application
+                record["combo_recipe"] = plan.get("combo_recipe")
         else:
             if geometry == "production":
                 record.update(copy_base_crops(base_crops_root, crop_root))

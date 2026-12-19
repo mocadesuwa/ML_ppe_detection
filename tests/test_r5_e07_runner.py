@@ -857,5 +857,69 @@ class E01BaselinePrepareTests(unittest.TestCase):
             self.assertFalse((self.root / "dataset/path_map.v1.json").exists())
 
 
+class R6ComboRecipeTests(unittest.TestCase):
+    R6_CONFIG = project_path("configs/experiments/round6/r6_s1_combo_hn_photosem_s123.yaml")
+
+    def test_r6_combo_config_requires_explicit_opt_in_and_r6_name(self) -> None:
+        raw = load_yaml(self.R6_CONFIG)
+        plan = experiments.validate_experiment_config(raw)
+        self.assertEqual(plan["combo_recipe"], experiments.R6_COMBO_RECIPE)
+        self.assertEqual(plan["augment"]["mode"], "r5_photosem_v1")
+        self.assertEqual(plan["hard_negative"]["mode"], "e01_train_misclassification_oversample_v1")
+        self.assertEqual(plan["stage"], "E12")
+        self.assertEqual(plan["seed"], 123)
+
+        without_combo = {key: value for key, value in raw.items() if key != "combo_recipe"}
+        with self.assertRaisesRegex(ValueError, "Hard-negative ablation"):
+            experiments.validate_experiment_config(without_combo)
+        with self.assertRaisesRegex(ValueError, "Unknown combo_recipe"):
+            experiments.validate_experiment_config({**raw, "combo_recipe": "bogus"})
+        with self.assertRaisesRegex(ValueError, "_r6_"):
+            experiments.validate_experiment_config(raw, name_override="course1000_r5_e12_combo_s123", seed_override=123)
+        with self.assertRaisesRegex(ValueError, "r5_photosem_v1"):
+            experiments.validate_experiment_config(
+                {**raw, "augment": {"mode": "none"}}
+            )
+        with self.assertRaisesRegex(ValueError, "train-only hard-sample"):
+            experiments.validate_experiment_config({**raw, "hard_negative": {"mode": "none"}})
+
+    def test_r6_combo_build_augments_then_applies_train_only_oversampling(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base_crops, base_rows = make_e01_crops(root)
+            raw = load_yaml(self.R6_CONFIG)
+            plan = experiments.validate_experiment_config(raw, root=root)
+            target = root / experiments.CROPS / plan["name"]
+            val_before = {
+                row["crop"]: sha256(base_crops / row["crop"]) for row in base_rows if row["split"] == "val"
+            }
+            calls: list[tuple[Path, dict, Path]] = []
+
+            def fake_oversampling(crop_root: Path, params: dict, *, source_model: Path) -> dict:
+                calls.append((crop_root, dict(params), source_model))
+                return {"mode": params["mode"], "created_extra_files": 0, "summary": {}, "params": dict(params)}
+
+            with mock.patch.object(
+                experiments, "E01_BASELINE_MANIFEST_SHA256", sha256(base_crops / "crop_manifest.json")
+            ), mock.patch.object(experiments, "apply_hard_negative_oversampling", side_effect=fake_oversampling):
+                data_path, record = experiments.build_crops_for_plan(plan, target, root=root)
+            self.assertEqual(data_path, target / "crops")
+            self.assertEqual(len(calls), 1)
+            called_root, called_params, called_source = calls[0]
+            self.assertEqual(called_root, target)
+            self.assertEqual(called_params["mode"], "e01_train_misclassification_oversample_v1")
+            self.assertEqual(
+                called_source,
+                (root / "results/course1000_e01_baseline/formal/weights/best.pt").resolve(),
+            )
+            self.assertEqual(record["combo_recipe"], experiments.R6_COMBO_RECIPE)
+            self.assertEqual(record["hard_negative_application"]["mode"], "e01_train_misclassification_oversample_v1")
+            for relative, digest in val_before.items():
+                self.assertEqual(sha256(target / relative), digest)
+                self.assertEqual((target / relative).read_bytes(), (base_crops / relative).read_bytes())
+            self.assertTrue((target / "crops/train/wearing/course1000_test_0000_aug1.png").is_file())
+            self.assertTrue((target / "crops/train/not_wearing/course1000_test_0001_aug1.png").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

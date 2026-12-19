@@ -1,0 +1,54 @@
+name: course1000_r5_e12_r6_combo_hn_aug_s123
+stage: E12
+experiment_id: E12
+combo_recipe: r6_hn_plus_photosem_v1
+description: >-
+  Round6 S1: controlled combination of E06 seed123 train-only hard-sample
+  oversampling (E01-mined) with E07 r5_photosem_v1 train-only mild
+  photometric/geometry/compression augmentation. Production eye crop, same
+  initial weights, 50 epochs, batch 8, seed 123. Val crops byte-identical to
+  E01 baseline; test/holdout never used for training or selection.
+data: dataset/goggles
+holdout: dataset/goggles/test
+source_frozen: dataset/originals
+face_weights: weights/yolov8n-face.onnx
+initial_weights: results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt
+smoke_epochs: 2
+epochs: 50
+batch: 8
+seed: 123
+device: "0"
+dataloader_workers: 4
+cache: false
+crop_geometry: production
+augment:
+  mode: r5_photosem_v1
+  copies_per_train_image: 1
+  seed_from_training_seed: true
+  seed: 123
+  horizontal_flip_prob: 0.5
+  rotation_degrees: [-8.0, 8.0]
+  scale: [0.90, 1.10]
+  contrast_alpha: [0.80, 1.20]
+  brightness_delta: [-30.0, 30.0]
+  grayscale_prob: 0.15
+  color_cast_prob: 0.15
+  color_cast_channel_gain: [0.90, 1.10]
+  blur_prob: 0.10
+  blur_sigma: [0.20, 0.60]
+  jpeg_prob: 0.30
+  jpeg_quality: [70, 95]
+  semantic_guard: >-
+    Train split only. Mild photometric/grayscale/color-cast/geometry/blur/compression changes.
+    No erasing, occlusion, heavy cropping, or label-changing transforms. Val crops must remain
+    byte-identical (SHA-verified) to E01 val crops.
+hard_negative:
+  mode: e01_train_misclassification_oversample_v1
+  source_model: results/course1000_e01_baseline/formal/weights/best.pt
+  false_positive_copies: 3
+  false_negative_copies: 2
+  low_margin_threshold: 0.20
+  low_margin_copies: 2
+  allowed_split: train_only
+selection_rule: "val end-to-end correct desc, not_wearing false positives asc, wearing F1 desc, coverage decided desc, mean latency ms asc, experiment name asc"
+test_usage: "sealed final acceptance only; never used for training, hyperparameters, seed or threshold selection; historical course1000 test/M2 holdout are not fresh blind sets and are not evaluated by this Round6 scheme."
