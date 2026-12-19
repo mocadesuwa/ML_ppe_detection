@@ -1,6 +1,7 @@
 """Two-stage inference with the locally evaluated YOLO face and goggles weights."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import math
 import os
@@ -12,7 +13,12 @@ from typing import TYPE_CHECKING, cast
 
 from src.common import local_caches, select_device, sha256
 from src.inference import weights_manifest
-from src.inference.goggles_geometry import crop_eye_region, locate_faces, square_pad_resize
+from src.inference.goggles_geometry import (
+    crop_eye_region,
+    eye_region_bounds,
+    locate_faces,
+    square_pad_resize,
+)
 from src.inference.image_io import decode_image
 from src.inference.yolo_labels import CLASSIFIER_CONFIDENCE, LABELS, UNKNOWN, WEARING_CONFIDENCE, class_names
 
@@ -20,7 +26,14 @@ if TYPE_CHECKING:
     import cv2
     from ultralytics import YOLO
 
-    from src.inference.goggles_types import Classification, ClassifierOutput, Decision, Frame, Prediction
+    from src.inference.goggles_types import (
+        Capture,
+        Classification,
+        ClassifierOutput,
+        Decision,
+        Frame,
+        Prediction,
+    )
 
 FACE_WEIGHTS = weights_manifest.PRODUCTION_PATHS["face"]
 CLASSIFIER_WEIGHTS = weights_manifest.PRODUCTION_PATHS["classifier"]
@@ -43,6 +56,55 @@ def _configured_thread_count(env_name: str, default: int) -> int:
         return default
     low, high = _THREAD_COUNT_LIMITS
     return max(low, min(high, value))
+
+
+def _explain_fields(frame: Frame, primary: Capture | None) -> dict[str, object]:
+    """Describe the real primary capture without changing the decision."""
+    from src.inference.goggles_reverse import STRONG_WEARING_PROTECTION
+
+    thresholds = {
+        "wearing": WEARING_CONFIDENCE,
+        "not_wearing": CLASSIFIER_CONFIDENCE,
+        "reverse_wearing_protection": STRONG_WEARING_PROTECTION,
+    }
+    if primary is None:
+        return {
+            "face_box": None,
+            "eye_region_box": None,
+            "eye_patch": None,
+            "thresholds": thresholds,
+        }
+    import cv2
+
+    image, box, patch = primary
+    height, width = frame.shape[:2]
+    sx = width / image.shape[1]
+    sy = height / image.shape[0]
+
+    def scaled_box(bounds: tuple[int, int, int, int]) -> list[int]:
+        left, top, right, bottom = bounds
+        return [
+            max(0, min(width, round(left * sx))),
+            max(0, min(height, round(top * sy))),
+            max(0, min(width, round(right * sx))),
+            max(0, min(height, round(bottom * sy))),
+        ]
+
+    ok, encoded = cv2.imencode(".png", patch)
+    if not ok:
+        raise RuntimeError("Failed to encode the eye region patch as PNG")
+    eye_patch = {
+        "mime": "image/png",
+        "width": int(patch.shape[1]),
+        "height": int(patch.shape[0]),
+        "base64": base64.b64encode(encoded.tobytes()).decode("ascii"),
+    }
+    return {
+        "face_box": scaled_box(box),
+        "eye_region_box": scaled_box(eye_region_bounds(image, box)),
+        "eye_patch": eye_patch,
+        "thresholds": thresholds,
+    }
 
 
 class GogglesYoloClassifier:
@@ -134,7 +196,11 @@ class GogglesYoloClassifier:
             raise
 
     def _predict_frame(
-        self, frame: Frame, *, include_face_box: bool = False
+        self,
+        frame: Frame,
+        *,
+        include_face_box: bool = False,
+        include_explain: bool = False,
     ) -> tuple[Decision, str]:
         from src.inference.goggles_reverse import apply_reverse
         from src.inference.goggles_rotation import retry_frame
@@ -152,7 +218,9 @@ class GogglesYoloClassifier:
             except Exception:
                 self._status = "error"
                 raise
-        if include_face_box:
+        if include_explain:
+            result.update(_explain_fields(frame, primary))
+        elif include_face_box:
             result["face_box"] = None
             if primary:
                 image, (left, top, right, bottom), _ = primary
@@ -161,7 +229,13 @@ class GogglesYoloClassifier:
                 result["face_box"] = (round(left * sx), round(top * sy), round(right * sx), round(bottom * sy))
         return result, device
 
-    def predict(self, content: bytes, *, include_face_box: bool = False) -> Prediction:
+    def predict(
+        self,
+        content: bytes,
+        *,
+        include_face_box: bool = False,
+        include_explain: bool = False,
+    ) -> Prediction:
         image = decode_image(content)
         started = perf_counter()
         with redirect_stdout(sys.stderr):
@@ -171,7 +245,11 @@ class GogglesYoloClassifier:
             try:
                 self._load_face()
                 frame = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
-                decision, device = self._predict_frame(frame, include_face_box=include_face_box)
+                decision, device = self._predict_frame(
+                    frame,
+                    include_face_box=include_face_box,
+                    include_explain=include_explain,
+                )
             except cv2.error as error:
                 raise RuntimeError(f"YOLO inference failed: {error}") from error
 

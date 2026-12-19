@@ -1,4 +1,5 @@
 """Protect the public two-stage YOLO inference contract without model files."""
+import base64
 import hashlib
 import io
 import json
@@ -14,6 +15,7 @@ import numpy as np
 from PIL import Image
 
 from src.common import project_path
+from src.inference import goggles_geometry
 from src.inference import goggles_yolo as yolo
 from src.inference import goggles_rotation as rotation
 from scripts.goggles_training import Face, crop as training_crop
@@ -210,6 +212,240 @@ class GogglesYoloTests(unittest.TestCase):
         self.assertEqual(result["reason"], "ordinary_eyewear_veto")
         self.assertEqual(result["face_box"], (120, 50, 200, 110))
         self.model.reverse_model[0].predict.assert_called_once()
+
+    def decode_eye_patch(self, patch):
+        self.assertEqual(set(patch), {"mime", "width", "height", "base64"})
+        self.assertEqual((patch["mime"], patch["width"], patch["height"]), ("image/png", 224, 224))
+        self.assertTrue(patch["base64"].isascii())
+        raw = base64.b64decode(patch["base64"], validate=True)
+        self.assertEqual(raw[:8], b"\x89PNG\r\n\x1a\n")
+        decoded = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+        self.assertEqual(decoded.shape, (224, 224, 3))
+        return decoded
+
+    def assert_no_capture_explain(self, result):
+        self.assertIsNone(result["face_box"])
+        self.assertIsNone(result["eye_region_box"])
+        self.assertIsNone(result["eye_patch"])
+        self.assertEqual(set(result["thresholds"]), {
+            "wearing", "not_wearing", "reverse_wearing_protection",
+        })
+
+    def test_default_prediction_omits_explain_fields_and_face_box_flag_is_unchanged(self):
+        self.prediction[0, :, 0] = [320, 320, 160, 120, .95]
+        self.set_scores(.30, .70)
+        default = self.model.predict(self.image)
+        for field in ("face_box", "eye_region_box", "eye_patch", "thresholds"):
+            self.assertNotIn(field, default)
+        legacy = self.model.predict(self.image, include_face_box=True)
+        self.assertEqual(legacy["face_box"], (120, 50, 200, 110))
+        for field in ("eye_region_box", "eye_patch", "thresholds"):
+            self.assertNotIn(field, legacy)
+
+    def test_explain_returns_real_boxes_patch_and_thresholds(self):
+        from src.inference import goggles_reverse
+
+        self.prediction[0, :, 0] = [320, 320, 160, 120, .95]
+        self.set_scores(.30, .70)
+        result = self.model.predict(self.image, include_explain=True)
+        self.assertEqual((result["label"], result["reason"]), ("wearing_goggles", "yolo_classified"))
+        self.assertEqual(result["probabilities"], {"not_wearing_goggles": .30, "wearing_goggles": .70})
+        self.assertEqual(result["face_box"], [120, 50, 200, 110])
+        self.assertTrue(all(type(value) is int for value in result["face_box"]))
+        self.assertEqual(result["eye_region_box"], [110, 27, 210, 97])
+        self.assertTrue(all(type(value) is int for value in result["eye_region_box"]))
+        decoded = self.decode_eye_patch(result["eye_patch"])
+        frame = cv2.cvtColor(
+            np.asarray(Image.open(io.BytesIO(self.image)).convert("RGB")), cv2.COLOR_RGB2BGR
+        )
+        self.assertEqual(yolo.eye_region_bounds(frame, (120, 50, 200, 110)), (110, 27, 210, 97))
+        actual_patch = self.model.classifier.predict.call_args.args[0]
+        np.testing.assert_array_equal(decoded, actual_patch)
+        np.testing.assert_array_equal(actual_patch, yolo.crop_eye_region(frame, (120, 50, 200, 110)))
+        self.assertEqual(result["thresholds"], {
+            "wearing": yolo.WEARING_CONFIDENCE,
+            "not_wearing": yolo.CLASSIFIER_CONFIDENCE,
+            "reverse_wearing_protection": goggles_reverse.STRONG_WEARING_PROTECTION,
+        })
+        self.assertEqual(result["thresholds"], {
+            "wearing": 0.60, "not_wearing": 0.50, "reverse_wearing_protection": 0.75,
+        })
+
+    def test_explain_returns_explicit_nulls_without_capture(self):
+        zero = self.model.predict(self.image, include_explain=True)
+        self.assertEqual((zero["label"], zero["reason"]), (yolo.UNKNOWN, "no_reliable_face"))
+        self.assert_no_capture_explain(zero)
+        self.assertEqual(zero["thresholds"], {
+            "wearing": yolo.WEARING_CONFIDENCE,
+            "not_wearing": yolo.CLASSIFIER_CONFIDENCE,
+            "reverse_wearing_protection": 0.75,
+        })
+        self.prediction[0, :, 0] = [240, 320, 112, 112, .90]
+        self.prediction[0, :, 1] = [480, 320, 112, 112, .90]
+        multiple = self.model.predict(self.image, include_explain=True)
+        self.assertEqual((multiple["label"], multiple["reason"]), (yolo.UNKNOWN, "multiple_faces"))
+        self.assert_no_capture_explain(multiple)
+        raw = np.zeros((1, 5, 1), np.float32)
+        with (
+            patch.object(rotation, "detect_faces", return_value=([(120, 50, 200, 110)], raw)),
+            patch.object(rotation, "assess_face", return_value=rotation.NON_REAL_PERSON),
+        ):
+            non_real = self.model.predict(self.image, include_explain=True)
+        self.assertEqual((non_real["label"], non_real["reason"]), (yolo.UNKNOWN, "non_real_person"))
+        self.assert_no_capture_explain(non_real)
+        self.model.classifier.predict.assert_not_called()
+
+    def test_explain_thresholds_follow_live_constants(self):
+        from src.inference import goggles_reverse
+
+        self.prediction[0, :, 0] = [240, 320, 112, 112, .90]
+        self.prediction[0, :, 1] = [480, 320, 112, 112, .90]
+        with (
+            patch.object(yolo, "WEARING_CONFIDENCE", 0.61),
+            patch.object(yolo, "CLASSIFIER_CONFIDENCE", 0.41),
+            patch.object(goggles_reverse, "STRONG_WEARING_PROTECTION", 0.77),
+        ):
+            result = self.model.predict(self.image, include_explain=True)
+        self.assertEqual(result["reason"], "multiple_faces")
+        self.assertEqual(result["thresholds"], {
+            "wearing": 0.61, "not_wearing": 0.41, "reverse_wearing_protection": 0.77,
+        })
+
+    def test_explain_preserves_baseline_verdict_fields(self):
+        self.prediction[0, :, 0] = [320, 320, 160, 120, .95]
+        scenarios = (
+            ("wearing", (.30, .70, 1), (.1, .1)),
+            ("not_wearing", (.70, .30, 0), (.1, .1)),
+            ("low_confidence", (.41, .59, 1), (.1, .1)),
+            ("reverse_veto", (.30, .70, 1), (.7, .9)),
+        )
+        for name, scores, reverse_scores in scenarios:
+            not_wearing, wearing, top1 = scores
+            self.set_scores(not_wearing, wearing, top1=top1)
+            self.set_reverse_scores(*reverse_scores)
+            with self.subTest(scenario=name):
+                baseline = self.model.predict(self.image)
+                explained = self.model.predict(self.image, include_explain=True)
+                for key, value in baseline.items():
+                    if key == "elapsed_ms":
+                        continue
+                    self.assertEqual(explained[key], value, key)
+                self.assertEqual(
+                    set(explained) - set(baseline),
+                    {"face_box", "eye_region_box", "eye_patch", "thresholds"},
+                )
+                self.assertEqual(explained["face_box"], [120, 50, 200, 110])
+                self.assertIsNotNone(explained["eye_patch"])
+
+    def test_explain_eye_occluded_gate_returns_real_patch(self):
+        raw = np.zeros((1, 5, 1), np.float32)
+        box = (120, 50, 200, 110)
+        for scores, expected in (
+            ((.80, .20, 0), (yolo.UNKNOWN, "eye_occluded")),
+            ((.20, .80, 1), ("wearing_goggles", "yolo_classified")),
+        ):
+            not_wearing, wearing, top1 = scores
+            self.set_scores(not_wearing, wearing, top1=top1)
+            self.set_reverse_scores(.1, .1)
+            self.model.classifier.predict.reset_mock()
+            with (
+                self.subTest(scores=scores),
+                patch.object(rotation, "detect_faces", return_value=([box], raw)),
+                patch.object(rotation, "assess_face", return_value=rotation.EYE_OCCLUDED),
+            ):
+                result = self.model.predict(self.image, include_explain=True)
+            self.assertEqual((result["label"], result["reason"]), expected)
+            self.assertEqual(result["face_box"], [120, 50, 200, 110])
+            self.assertEqual(result["eye_region_box"], [110, 27, 210, 97])
+            decoded = self.decode_eye_patch(result["eye_patch"])
+            self.model.classifier.predict.assert_called()
+            np.testing.assert_array_equal(decoded, self.model.classifier.predict.call_args.args[0])
+
+    def test_explain_reverse_veto_keeps_primary_capture_patch(self):
+        self.prediction[0, :, 0] = [320, 320, 160, 120, .95]
+        self.set_scores(.30, .70)
+        self.set_reverse_scores(.7, .9)
+        result = self.model.predict(self.image, include_explain=True)
+        self.assertEqual((result["label"], result["reason"]), ("not_wearing_goggles", "ordinary_eyewear_veto"))
+        self.assertNotIn("probabilities", result)
+        self.assertEqual(result["face_box"], [120, 50, 200, 110])
+        self.assertEqual(result["eye_region_box"], [110, 27, 210, 97])
+        decoded = self.decode_eye_patch(result["eye_patch"])
+        self.model.reverse_model[0].predict.assert_called_once()
+        np.testing.assert_array_equal(decoded, self.model.classifier.predict.call_args.args[0])
+
+    def test_explain_maps_resized_capture_boxes_back_to_original_pixels(self):
+        width, height = 2100, 2000
+        buffer = io.BytesIO()
+        Image.new("RGB", (width, height), (128, 128, 128)).save(buffer, format="PNG")
+        content = buffer.getvalue()
+        scale = (4_000_000 / (height * width)) ** 0.5
+        resized_width = max(1, int(width * scale))
+        resized_height = max(1, int(height * scale))
+        box = (100, 120, 400, 500)
+        raw = np.zeros((1, 5, 1), np.float32)
+        self.set_scores(.30, .70)
+        with (
+            patch.object(rotation, "detect_faces", side_effect=[([], raw), ([], raw)]),
+            patch.object(rotation, "proposals", return_value=[box]),
+            patch.object(rotation, "locate_faces", return_value=[box]),
+            patch.object(rotation, "assess_face", return_value=None),
+            patch.object(rotation, "focus", side_effect=lambda roi, local: roi),
+        ):
+            result = self.model.predict(content, include_explain=True)
+        self.assertEqual(result["image_size"], {"width": width, "height": height})
+        self.assertEqual((result["label"], result["reason"]), ("wearing_goggles", "yolo_classified"))
+        sx, sy = width / resized_width, height / resized_height
+        self.assertEqual(result["face_box"], [
+            round(box[0] * sx), round(box[1] * sy), round(box[2] * sx), round(box[3] * sy),
+        ])
+        self.assertNotEqual(result["face_box"], list(box))
+        resized_frame = np.zeros((resized_height, resized_width, 3), np.uint8)
+        bounds = yolo.eye_region_bounds(resized_frame, box)
+        self.assertEqual(result["eye_region_box"], [
+            round(bounds[0] * sx), round(bounds[1] * sy),
+            round(bounds[2] * sx), round(bounds[3] * sy),
+        ])
+        self.assertTrue(0 <= result["face_box"][0] < result["face_box"][2] <= width)
+        self.assertTrue(0 <= result["face_box"][1] < result["face_box"][3] <= height)
+        decoded = self.decode_eye_patch(result["eye_patch"])
+        np.testing.assert_array_equal(decoded, self.model.classifier.predict.call_args.args[0])
+
+    def test_explain_uses_portrait_original_orientation_coordinates(self):
+        frame = np.full((320, 160, 3), 128, np.uint8)
+        buffer = io.BytesIO()
+        Image.new("RGB", (160, 320), (128, 128, 128)).save(buffer, format="PNG")
+        self.prediction[0, :, 0] = [320, 320, 160, 320, .95]
+        self.set_scores(.30, .70)
+        result = self.model.predict(buffer.getvalue(), include_explain=True)
+        self.assertEqual(result["image_size"], {"width": 160, "height": 320})
+        self.assertEqual(result["face_box"], [40, 80, 120, 240])
+        expected_eye = list(yolo.eye_region_bounds(frame, (40, 80, 120, 240)))
+        self.assertEqual(result["eye_region_box"], expected_eye)
+        self.assertTrue(0 <= expected_eye[0] < expected_eye[2] <= 160)
+        self.assertTrue(0 <= expected_eye[1] < expected_eye[3] <= 320)
+        decoded = self.decode_eye_patch(result["eye_patch"])
+        np.testing.assert_array_equal(decoded, self.model.classifier.predict.call_args.args[0])
+
+    def test_explain_rotation_retry_keeps_original_orientation_boxes(self):
+        frame = np.full((300, 300, 3), 128, np.uint8)
+        buffer = io.BytesIO()
+        Image.new("RGB", (300, 300), (128, 128, 128)).save(buffer, format="PNG")
+        raw = np.zeros((1, 5, 1), np.float32)
+        box = (60, 50, 180, 210)
+        self.set_scores(.30, .70)
+        with (
+            patch.object(rotation, "detect_faces", return_value=([], raw)),
+            patch.object(rotation, "proposals", return_value=[]),
+            patch.object(rotation, "rotation", return_value=(box, [])),
+            patch.object(rotation, "assess_face", return_value=None),
+        ):
+            result = self.model.predict(buffer.getvalue(), include_explain=True)
+        self.assertEqual((result["label"], result["reason"]), ("wearing_goggles", "yolo_classified"))
+        self.assertEqual(result["face_box"], list(box))
+        self.assertEqual(result["eye_region_box"], list(yolo.eye_region_bounds(frame, box)))
+        decoded = self.decode_eye_patch(result["eye_patch"])
+        np.testing.assert_array_equal(decoded, self.model.classifier.predict.call_args.args[0])
 
     def set_scores(self, not_wearing, wearing, top1=1):
         scores = SimpleNamespace(data=[not_wearing, wearing], top1=top1)
@@ -418,6 +654,23 @@ class GogglesCropParityTests(unittest.TestCase):
                 expected = yolo.crop_eye_region(frame, box)
                 self.assertEqual(expected.shape, (224, 224, 3))
                 np.testing.assert_array_equal(training_crop(frame, box, face=True), expected)
+
+    def test_eye_region_bounds_match_eye_region_patch_pixels(self):
+        landscape = np.random.default_rng(21).integers(0, 256, (307, 499, 3), dtype=np.uint8)
+        portrait = np.random.default_rng(22).integers(0, 256, (499, 307, 3), dtype=np.uint8)
+        for frame, box in (
+            (landscape, (0, 0, 70, 100)),
+            (landscape, (88, 54, 415, 291)),
+            (landscape, (412, 220, 499, 307)),
+            (portrait, (20, 10, 120, 220)),
+        ):
+            with self.subTest(shape=frame.shape, box=box):
+                left, top, right, bottom = yolo.eye_region_bounds(frame, box)
+                self.assertTrue(0 <= left < right <= frame.shape[1])
+                self.assertTrue(0 <= top < bottom <= frame.shape[0])
+                np.testing.assert_array_equal(
+                    frame[top:bottom, left:right], goggles_geometry.eye_region_patch(frame, box)
+                )
 
 
 class GogglesReverseTests(unittest.TestCase):

@@ -9,8 +9,12 @@ import { InferenceWorker } from "../src/inference-worker";
 import {
   isModelsMetadata,
   isPredictionResult,
+  MAX_EYE_PATCH_BASE64_CHARS,
   ModelsMetadata,
 } from "../src/protocol";
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const EXPLAIN_PNG_BASE64 = Buffer.concat([PNG_SIGNATURE, Buffer.alloc(32, 7)]).toString("base64");
 
 const FAKE_WORKER = String.raw`
 function frame(value) {
@@ -19,6 +23,7 @@ function frame(value) {
   prefix.writeUInt32BE(content.length, 0);
   return Buffer.concat([prefix, content]);
 }
+const EXPLAIN_PNG = ${JSON.stringify(EXPLAIN_PNG_BASE64)};
 process.stdout.write(frame({
   type: "ready",
   metadata: {
@@ -53,6 +58,30 @@ process.stdin.on("data", (chunk) => {
       process.stdout.write(frame({
         type: "error", id: header.id, status: 400,
         error: "unsupported worker operation", code: "unsupported_op"
+      }));
+      return;
+    }
+    if (text === "EXPLAIN") {
+      process.stdout.write(frame({
+        type: "result", id: header.id, status: 200,
+        body: {
+          model_id: header.model, label: "not_wearing_goggles",
+          reason: "ordinary_eyewear_veto",
+          image_size: { width: 320, height: 160 }, elapsed_ms: 2, device: "cpu",
+          face_box: [120, 50, 200, 110], eye_region_box: [110, 27, 210, 97],
+          eye_patch: { mime: "image/png", width: 224, height: 224, base64: EXPLAIN_PNG },
+          thresholds: { wearing: 0.6, not_wearing: 0.5, reverse_wearing_protection: 0.75 }
+        }
+      }));
+      return;
+    }
+    if (text === "BADEXPLAIN") {
+      process.stdout.write(frame({
+        type: "result", id: header.id, status: 200,
+        body: {
+          label: "wearing_goggles", image_size: { width: 40, height: 50 },
+          elapsed_ms: 1, device: "cpu", face_box: [0, 0, 41, 50]
+        }
       }));
       return;
     }
@@ -242,6 +271,163 @@ test("validates all three verdicts and rejects malformed prediction fields", () 
     { probabilities: { wearing_goggles: .6 } }, { probabilities: { wearing_goggles: 2, not_wearing_goggles: 0 } },
   ]) {
     assert.equal(isPredictionResult({ ...sample, ...override }), false);
+  }
+});
+
+function explainSample(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    label: "not_wearing_goggles",
+    reason: "ordinary_eyewear_veto",
+    image_size: { width: 320, height: 160 },
+    elapsed_ms: 12.5,
+    device: "cpu",
+    face_box: [120, 50, 200, 110],
+    eye_region_box: [110, 27, 210, 97],
+    eye_patch: { mime: "image/png", width: 224, height: 224, base64: EXPLAIN_PNG_BASE64 },
+    thresholds: { wearing: 0.6, not_wearing: 0.5, reverse_wearing_protection: 0.75 },
+    ...overrides,
+  };
+}
+
+test("validates explain metadata fields strictly with and without probabilities", () => {
+  const withoutProbabilities = explainSample();
+  const withProbabilities = explainSample({
+    probabilities: { wearing_goggles: 0.6, not_wearing_goggles: 0.4 },
+  });
+  assert.equal(isPredictionResult(withoutProbabilities), true);
+  assert.equal(isPredictionResult(withProbabilities), true);
+  assert.equal(isPredictionResult(explainSample({ face_box: null, eye_region_box: null, eye_patch: null })), true);
+  assert.equal(isPredictionResult(explainSample({ thresholds: null })), true);
+  assert.equal(isPredictionResult(explainSample({ eye_patch: null })), true);
+  assert.equal(isPredictionResult(explainSample({
+    face_box: undefined, eye_region_box: undefined, eye_patch: undefined, thresholds: undefined,
+  })), true);
+  assert.equal(isPredictionResult({
+    label: "unable_to_determine",
+    image_size: { width: 40, height: 50 },
+    elapsed_ms: 0,
+    device: "cpu",
+  }), true);
+
+  const invalidOverrides: Array<Record<string, unknown>> = [
+    { face_box: [120, 50, 200] },
+    { face_box: [120, 50, 200, 110, 1] },
+    { face_box: { x1: 120, y1: 50, x2: 200, y2: 110 } },
+    { face_box: "120,50,200,110" },
+    { face_box: 7 },
+    { face_box: true },
+    { face_box: [120.5, 50, 200, 110] },
+    { face_box: ["120", 50, 200, 110] },
+    { face_box: [120, 50, 200, NaN] },
+    { face_box: [-1, 50, 200, 110] },
+    { face_box: [120, 50, 321, 110] },
+    { face_box: [120, 50, 200, 161] },
+    { face_box: [200, 50, 120, 110] },
+    { face_box: [120, 110, 200, 50] },
+    { face_box: [120, 50, Number.MAX_SAFE_INTEGER + 1, 110] },
+    { eye_region_box: [110, 27, 210] },
+    { eye_region_box: [110, 27, 321, 97] },
+    { eye_region_box: "110,27,210,97" },
+    { eye_region_box: [110, 27, 110, 97] },
+    { eye_region_box: [110, 27, 210, 161] },
+    { face_box: null },
+    { eye_region_box: null },
+    { face_box: null, eye_region_box: null, eye_patch: { mime: "image/png", width: 224, height: 224, base64: EXPLAIN_PNG_BASE64 } },
+    { eye_region_box: null, eye_patch: { mime: "image/png", width: 224, height: 224, base64: EXPLAIN_PNG_BASE64 } },
+    { face_box: null, eye_region_box: [110, 27, 210, 97], eye_patch: null },
+    { face_box: null, eye_region_box: undefined, eye_patch: { mime: "image/png", width: 224, height: 224, base64: EXPLAIN_PNG_BASE64 } },
+    { eye_patch: [] },
+    { eye_patch: "png" },
+    { eye_patch: 5 },
+    { eye_patch: true },
+    { eye_patch: { mime: "image/png", width: 224, height: 224 } },
+    { eye_patch: { mime: "image/png", width: 224, height: 224, base64: EXPLAIN_PNG_BASE64, extra: 1 } },
+    { eye_patch: { mime: "image/jpeg", width: 224, height: 224, base64: EXPLAIN_PNG_BASE64 } },
+    { eye_patch: { mime: "image/png", width: 0, height: 224, base64: EXPLAIN_PNG_BASE64 } },
+    { eye_patch: { mime: "image/png", width: 2049, height: 224, base64: EXPLAIN_PNG_BASE64 } },
+    { eye_patch: { mime: "image/png", width: 224.5, height: 224, base64: EXPLAIN_PNG_BASE64 } },
+    { eye_patch: { mime: "image/png", width: 224, height: "224", base64: EXPLAIN_PNG_BASE64 } },
+    { eye_patch: { mime: "image/png", width: 224, height: 224, base64: "" } },
+    { eye_patch: { mime: "image/png", width: 224, height: 224, base64: 123 } },
+    { eye_patch: { mime: "image/png", width: 224, height: 224, base64: "abc" } },
+    { eye_patch: { mime: "image/png", width: 224, height: 224, base64: "abc!" } },
+    { eye_patch: { mime: "image/png", width: 224, height: 224, base64: "AAAA====" } },
+    { eye_patch: { mime: "image/png", width: 224, height: 224, base64: "AB==" } },
+    { eye_patch: { mime: "image/png", width: 224, height: 224, base64: Buffer.from("not a png file").toString("base64") } },
+    { eye_patch: { mime: "image/png", width: 224, height: 224, base64: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]).toString("base64") } },
+    { eye_patch: { mime: "image/png", width: 224, height: 224, base64: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString("base64") } },
+    { thresholds: { wearing: 0.6, not_wearing: 0.5 } },
+    { thresholds: { wearing: 0.6, not_wearing: 0.5, reverse_wearing_protection: 0.75, extra: 1 } },
+    { thresholds: { wearing: "0.6", not_wearing: 0.5, reverse_wearing_protection: 0.75 } },
+    { thresholds: { wearing: NaN, not_wearing: 0.5, reverse_wearing_protection: 0.75 } },
+    { thresholds: { wearing: Infinity, not_wearing: 0.5, reverse_wearing_protection: 0.75 } },
+    { thresholds: { wearing: -0.1, not_wearing: 0.5, reverse_wearing_protection: 0.75 } },
+    { thresholds: { wearing: 0.6, not_wearing: 1.1, reverse_wearing_protection: 0.75 } },
+    { thresholds: [] },
+    { thresholds: "default" },
+  ];
+  for (const [path, base] of [["no-probabilities", withoutProbabilities], ["probabilities", withProbabilities]] as const) {
+    for (const override of invalidOverrides) {
+      assert.equal(
+        isPredictionResult({ ...base, ...override }),
+        false,
+        `${path} ${JSON.stringify(Object.keys(override).map((key) => [key, String(override[key])]))}`,
+      );
+    }
+  }
+});
+
+test("accepts realistic 224x224 eye patch sizes up to the protocol limit", () => {
+  const realistic = Buffer.concat([PNG_SIGNATURE, Buffer.alloc(160 * 1024, 0xab)]);
+  assert.equal(isPredictionResult(explainSample({
+    eye_patch: { mime: "image/png", width: 224, height: 224, base64: realistic.toString("base64") },
+  })), true);
+  const maximum = Buffer.concat([PNG_SIGNATURE, Buffer.alloc(384 * 1024 - PNG_SIGNATURE.length, 0)]);
+  const maxBase64 = maximum.toString("base64");
+  assert.equal(maxBase64.length, MAX_EYE_PATCH_BASE64_CHARS);
+  assert.equal(isPredictionResult(explainSample({
+    eye_patch: { mime: "image/png", width: 224, height: 224, base64: maxBase64 },
+  })), true);
+  assert.equal(isPredictionResult(explainSample({
+    eye_patch: { mime: "image/png", width: 224, height: 224, base64: `${maxBase64}AAAA` },
+  })), false);
+  assert.equal(isPredictionResult(explainSample({
+    eye_patch: {
+      mime: "image/png", width: 224, height: 224,
+      base64: "A".repeat(MAX_EYE_PATCH_BASE64_CHARS + 4),
+    },
+  })), false);
+});
+
+test("passes validated explain metadata through the worker unchanged", async () => {
+  const { worker, directory } = createWorker();
+  try {
+    await worker.ready();
+    const result = await worker.predict("yolo_two_stage", Buffer.from("EXPLAIN"));
+    assert.equal(result.label, "not_wearing_goggles");
+    assert.equal(result.reason, "ordinary_eyewear_veto");
+    assert.deepEqual(result.face_box, [120, 50, 200, 110]);
+    assert.deepEqual(result.eye_region_box, [110, 27, 210, 97]);
+    assert.deepEqual(result.eye_patch, {
+      mime: "image/png", width: 224, height: 224, base64: EXPLAIN_PNG_BASE64,
+    });
+    assert.deepEqual(result.thresholds, {
+      wearing: 0.6, not_wearing: 0.5, reverse_wearing_protection: 0.75,
+    });
+  } finally {
+    await worker.close();
+    remove(directory);
+  }
+});
+
+test("fails closed on invalid explain metadata from the worker", async () => {
+  const { worker, directory } = createWorker();
+  try {
+    await worker.ready();
+    await assert.rejects(worker.predict("yolo_two_stage", Buffer.from("BADEXPLAIN")), /无效的结果/);
+  } finally {
+    await worker.close();
+    remove(directory);
   }
 });
 

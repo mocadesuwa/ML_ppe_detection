@@ -67,11 +67,25 @@ class DemoApplicationTests(unittest.TestCase):
             ("unknown", "unknown", "unknown", "unknown"),
         )
         content = png_bytes()
-        yolo.predict.return_value = {"label": "unable_to_determine", "reason": "no_reliable_face"}
+        yolo.predict.return_value = {
+            "label": "unable_to_determine",
+            "reason": "no_reliable_face",
+            "face_box": None,
+            "eye_region_box": None,
+            "eye_patch": None,
+            "thresholds": {
+                "wearing": 0.60, "not_wearing": 0.50, "reverse_wearing_protection": 0.75,
+            },
+        }
+        metadata_before = app.metadata()
         self.assertEqual(app.predict("yolo_two_stage", content), {
             "model_id": "yolo_two_stage", **yolo.predict.return_value,
         })
-        yolo.predict.assert_called_once_with(content)
+        yolo.predict.assert_called_once_with(content, include_face_box=True, include_explain=True)
+        self.assertEqual(app.metadata(), metadata_before)
+        serialized = json.dumps(yolo.predict.return_value, ensure_ascii=False)
+        for leaked in (":\\", "/secret", ".pt", ".onnx"):
+            self.assertNotIn(leaked, serialized)
 
     def test_retired_and_unknown_ids_are_rejected_before_inference(self):
         yolo = Mock()

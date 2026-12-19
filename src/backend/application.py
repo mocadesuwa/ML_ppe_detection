@@ -1,4 +1,6 @@
 """Expose the two-stage YOLO pipeline to the web service."""
+import inspect
+
 from src.inference.goggles_yolo import GogglesYoloClassifier
 from src.inference.image_io import MAX_UPLOAD_BYTES
 
@@ -49,4 +51,17 @@ class DemoApplication:
     def predict(self, model_id: str, content: bytes) -> dict:
         if model_id != MODEL_ID:
             raise ValueError("当前服务仅支持 yolo_two_stage。")
-        return {"model_id": MODEL_ID, **self.yolo.predict(content)}
+        predict = self.yolo.predict
+        try:
+            parameters = inspect.signature(predict).parameters
+        except (TypeError, ValueError):
+            parameters = None
+        supports_explain = parameters is None or "include_explain" in parameters or any(
+            parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
+        )
+        if supports_explain:
+            prediction = predict(content, include_face_box=True, include_explain=True)
+        else:
+            # Legacy/injected pipelines without explain support keep their old contract.
+            prediction = predict(content)
+        return {"model_id": MODEL_ID, **prediction}

@@ -1,6 +1,6 @@
 # 本机识别前端
 
-`src/` 保存 TypeScript 源码，`dist/` 保存由 Node 服务提供的页面与编译后的普通脚本。脚本是独立 IIFE（`theme.js`、`model-status.js`、`app.js`、`training.js`），由 `index.html` 以普通 `<script>` / `<script defer>` 加载，不引入打包器、模块加载或外部 CDN；浏览器运行时不依赖 Node。
+`src/` 保存 TypeScript 源码，`dist/` 保存由 Node 服务提供的页面与编译后的普通脚本。脚本是独立 IIFE（`theme.js`、`model-status.js`、`app.js`、`training.js` 保留为静态归档），`index.html` 只加载 `/theme.js`、`/model-status.js` 与 `/app.js`，不引入打包器、模块加载或外部 CDN；浏览器运行时不依赖 Node。
 
 ## 编译与测试脚本
 
@@ -9,7 +9,7 @@
 ```bash
 cd web
 npm ci          # 按 package-lock.json 安装
-npm run build   # 生成 dist/*.js（含 model-status.js）
+npm run build   # 生成 dist/*.js（含 app.js、model-status.js 等）
 npm run check   # 只做类型检查
 npm test        # 先构建，再运行 node:test 测试（model-status、app-behavior）
 npm run watch   # 修改源码时持续编译
@@ -17,30 +17,28 @@ npm run watch   # 修改源码时持续编译
 
 `dist/*.js` 是构建产物，随源码一起提交；修改前端逻辑时编辑 `src/` 下的 TypeScript，再运行 `npm run build`，不要直接改产物。构建只依赖 `src/`、`tsconfig.json`、`package.json` 与锁文件，`node_modules` 缺席时用 `npm ci` 重建即可。
 
-## 页面组成
+## 页面组成（R15 正式纯图片中文界面）
 
-- `dist/index.html`：单一照片识别窗口 `#workspace`，默认只显示一个空上传区 `#dropzone`，文件输入和拖放区接受 JPG / PNG / BMP / WebP 静态照片；选图后显示本地预览、文件信息和识别按钮。首屏展示 4 项运行信息：模型版本、训练集、运行设备、状态（数据来自 `/api/models` 中 `id` 为 `yolo_two_stage` 的模型项，并在连接和图片识别完成后静默刷新，具体见 `model-status.ts` 与 `app.ts`）。页面只展示单一固定演示模型，不提供模型切换入口。启动识别后在共享结果卡 `#result-card` 中显示结论、分类分数与下载入口，桌面并排显示照片与结果，窄屏改为上下排列。下方模型资料常驻展示人脸定位、佩戴判断和普通眼镜复核流程，训练曲线、模型评估和数据与规则可分别展开。
-- `dist/style.css`：页首参考 [Codex 产品页](https://openai.com/codex/) 的简短标题和操作入口，识别区延续 Penpot Hub / ApeWTF《Dashboard UI Starter Kit》的深色画板、细描边和薄荷绿重点。窄屏改用单列，并保留键盘焦点及减少动态效果支持。
-- `src/app.ts` → `dist/app.js`：单窗口的照片选择/拖放预览、异步推理、重连、队列、错误处理与 JSON 下载：
-  - 启动时读取 `GET /api/models`，从 `models` 中 `id` 为 `yolo_two_stage` 的项渲染首屏 4 项运行信息（模型版本、训练集、运行设备、状态；字段缺失或格式不符时用安全占位文案，不崩溃、不展示本机路径），并在连接和图片识别完成后静默刷新 `/api/models`。
-  - 只使用一个文件输入与拖放区：选中的文件必须是 JPG / PNG / BMP / WebP 静态照片且不超过上传上限；非图片文件（含其他媒体格式）在选择和拖入时都会被拒绝并显示可恢复错误，不会上传或发起推理。已有照片时选择非法替换文件会保留原图预览并提示重新选择；每次拖入多张文件也会被拒绝。
-  - 选图后用本地 ObjectURL 异步解码并显示预览、文件名、尺寸与大小；点击“更换”重新选择，点击“清空”释放预览、结果与下载链接并回到空上传区。仅点击“开始识别”或“重新识别”才提交 `POST /api/predict`。
-  - 图片识别排队时每 750 ms 用随机的 `X-Queue-Id` 请求 `GET /api/queue`，显示前方任务数与“前方 N 个任务 · 取消排队”（仅排队中可取消，取消后保留原图）。503 原样展示服务端中文错误：队列满、图片字节过多时标题为“识别服务繁忙”，排队超时（错误含“超时/已超过”）时标题为“排队超时”，并统一追加“当前图片已保留，可稍后点击‘重新识别’。”；429 显示“请求过于频繁”；断连或上传超时提示检查网络并重新连接。请求中的 `X-Model-Id` 固定为 `yolo_two_stage`。
-  - 成功后严格按后端结果渲染佩戴、未佩戴或无法判断结论与原因、各状态分数、图片尺寸、耗时与设备，并支持下载与后端结果完全一致的 JSON；返回格式无效或模型报错时显示可恢复错误，不显示旧结论或下载链接。后端只返回单类结果或拒判、未返回两类分数时隐藏分数区域，不补造百分比。
-  - 更换/清空照片、重新开始识别以及 `pagehide` 时撤销预览/结果 ObjectURL、清空下载链接、清除错误与旧结果并取消在途请求/队列轮询；`pagehide` 同时移除预览与下载 DOM 引用并重置为空上传窗口，便于浏览器前进后退恢复时保持干净状态。
-- `src/model-status.ts` → `dist/model-status.js`：首屏运行信息的纯展示逻辑，不直接操作 DOM，不依赖 Node；把 `/api/models` 中 `id` 为 `yolo_two_stage` 的模型项字段映射为中文标签：当前演示版本 `course1000-e06-seed123-demo`（安全 token 原样展示，非硬编码版本白名单）、未登记权重 `unregistered` → 未登记（自定义权重）；`training_dataset` 演示集 `course1000_v1_20261219`、未登记 → 未登记/未提供；`device` 的 `cpu` → CPU、`cuda:N` → GPU N（CUDA）；`status` 的 `standby` → 待加载、`loaded` → 已加载、`error` → 加载失败。缺失或不符合安全 token 正则（`[A-Za-z0-9._-]{1,64}`，包括任何路径样式字符串）的值回退为“未知”（版本、状态）或“未提供”（训练集、设备），不展示本机路径；通过全局 `GogglesModelStatus` 供 `app.js` 使用，由 `web/test/model-status.test.js` 在 Node 中测试，并登记为静态路径 `/model-status.js`。
-- `src/training.ts` → `dist/training.js`：根据 `dist/training-summary.json` 展示分类器的首轮、最佳轮和末轮验证指标，以及历史三组和 course300 新训练实验的 50 轮曲线。模型评估面板展示三人组 300 张数据集在 45 张测试整图上的基线、改进版与新训练模型逐张实测：整图判对、定位、Macro F1、佩戴召回、误报、拒判指标表，以及三版混淆矩阵和两类 F1。数据与规则面板展示三种判定和 300 张数据集的训练 210 / 验证 45 / 测试 45 划分、来源分组说明。新训练实验使用训练集和验证集，测试集仅用于最终评估；线上推理仍使用当前发布权重。详见[数据集说明](../dataset/README.md)、[course300 复现与实测](../docs/reports/course300-reproduction.md)、[历史实验记录](../docs/reports/goggles_two_stage_benchmarks.md)和[生产发布记录](../docs/releases/production-2026-12-16.md)。
-- `dist/favicon.svg`：与页首一致的护目镜标记；在 `server/src/http.ts` 的静态资源表中登记。
+- `dist/index.html`：精致简洁的正式中文页面，桌面图像输入区与结果区并排，窄屏（≤900px）自动堆叠；顶栏保留明暗主题切换（`theme.js`）与连接状态，首屏模型版本、训练集、运行设备与状态来自 `/api/models` 中 `id` 为 `yolo_two_stage` 的模型项，并在连接和识别完成后静默刷新。旧大型训练图表已从主视觉移除（不再加载 `training.js`，仅保留静态归档文件与折叠的历史版本说明），页面只保留静态单人图片入口，不包含多图或非图片入口。
+- 统一图片来源：选择图片按钮、拖拽区、剪贴板 `Ctrl+V`（document `paste` 事件）、手机相册选择器与独立静态拍照入口（`#camera-input`，`accept="image/*" capture="environment"`，按钮文案“手机拍照/拍照”）。所有入口都进入同一个 `acceptFiles` / `selectFile` 状态机与校验；仅接受 JPG / PNG / BMP / WebP 单张静态图片，大小上限读取 `/api/models` 的 `max_upload_bytes`（默认 8 MiB），客户端用图片解码验证可预览性。多文件（选择器、拖拽、粘贴多张）明确拒绝并提示“仅支持单张图片”；0 字节、非图片、超限、损坏文件给出中文可恢复错误，已有照片时保留原图并提示重新选择。
+- 显式提交与可恢复错误：选图后不自动上传，点击“开始识别”才提交 `POST /api/predict`（保持现有原始图片 body、`Content-Type`、`X-Model-Id: yolo_two_stage` 与 `X-Queue-Id` 协议）。提交中禁用重复提交与更换/拍照按钮，可通过“取消识别”或清空/新选图触发 `AbortController` 取消；队列每 750 ms 用同一 `X-Queue-Id` 请求 `GET /api/queue` 显示前方任务数。HTTP 503（队列满/字节满/排队超时）、429、联网中断、超时、非法 JSON、非 2xx 错误文本与格式非法响应都会清空旧结果、给出中文可操作提示并支持“重新识别”，无需重新选图。请求序号与选择序号防护旧请求迟到响应/取消错误不会覆盖新图片状态；替换/清空/`pagehide` 会释放预览、眼部裁片与下载 ObjectURL 并严格重置结果、叠加框、步骤与按钮状态。
+- 三态结果与真实元数据：输出“佩戴护目镜”“未佩戴护目镜”“无法判断”，同时使用文字、语义 class（`is-wearing`/`is-not-wearing`/`is-uncertain` 等）、`data-outcome`/`data-state`/`aria-live` 与明暗主题色板区分，不只依赖颜色。结果卡展示真实 `elapsed_ms`（ms）、`device`、`image_size` 与 `/api/models` 的模型版本/状态；仅当响应包含 `probabilities` 时按真实值四舍五入显示“佩戴概率 92%（未佩戴 8%）”与进度条，无概率时显示“本次未返回概率”与“—”，绝不编造 0%/100%；仅当响应返回 `thresholds` 时展示真实“佩戴判定阈值 … / 未佩戴 … / 反向强佩戴保护 …”，否则不显示具体阈值数字。按 `reason` 提供可操作中文提示（覆盖 `yolo_classified`、`yolo_low_confidence`、`ordinary_eyewear_veto`、`multiple_faces`、`no_reliable_face`、`face_too_small`、`low_quality`、`eye_occluded`、`non_real_person` 与未知兜底），并保留原始原因代码。
+- 真实框与眼周区域：仅用该次响应返回的 `face_box` 与 `eye_region_box`（原图方向像素坐标）在预览图上绘制 SVG 叠加层，按图片实际显示比例与 `contain` 留白/letterbox 精确映射并裁剪到图像边界，支持竖图、横图与窗口缩放；“人脸定位框”“眼周区域”两个开关独立控制，图例颜色与页面一致。响应为 `null` 时对应开关禁用并说明“本次结果未返回真实人脸框/眼周区域”，绝不绘制默认框或假框。
+- 带框结果图下载：按钮“下载带框结果图”仅在结果存在、至少返回一个真实框且至少开启一个开关时可用；无真实框或两个开关都关闭时禁用并说明原因。用户点击时才用 canvas 按原图原生分辨率/方向绘制原图与当前开启的真实框（颜色与页面一致、线宽随分辨率合理缩放），经 `canvas.toBlob("image/png")` 生成 PNG，文件名固定为安全通用名 `goggles-result-<timestamp>.png`（不含原始文件名或本地路径），下载后撤销 ObjectURL，不自动保存或自动上传。
+- 可折叠演示步骤：结果卡下方 `<details id="steps">` 默认折叠（无 `open` 属性），无结果时禁用并提示“提交识别后可查看识别步骤”；有当前结果时可展开 5 步：①原始图片（复用当前预览缩略图）②人脸定位（真实 `face_box` 坐标或“未定位到唯一人脸”及原因）③实际眼部裁片（将真实 `eye_patch.base64` 经 `atob`→`Uint8Array`→`Blob(image/png)`→`URL.createObjectURL` 显示 224×224；CSP 不支持 `data:` 图片；`null` 时显示“本次未生成/未提供眼部裁片”）④佩戴分类（真实概率、原因代码与中文提示、真实阈值或“本次未返回阈值信息”）⑤最终结果（真实 `label`、`reason`、耗时、设备、尺寸与模型版本/状态）。新选图/清空/卸载会重置折叠状态并撤销裁片 ObjectURL。
+- `dist/style.css`：沿用本机 WenKai UI 字体与莓果粉/暖纸白配色，补充明暗主题变量、三态结果色板、叠加框图例色（人脸定位框 `--overlay-face`、眼周区域 `--overlay-eye`）、键盘 `:focus-visible`、`prefers-reduced-motion` 以及 900px / 760px / 560px / 360px 响应式布局，确保大屏不空旷、手机不溢出。
+- `src/model-status.ts` → `dist/model-status.js`：首屏与结果中的模型信息纯展示映射，不直接操作 DOM；安全 token 原样展示、`unregistered` → 未登记，路径样式或异常值回退为“未知/未提供”，由 `model-status.test.js` 覆盖。
+- `src/theme.ts` → `dist/theme.js`：明暗主题切换与 `prefers-color-scheme` 跟随，持久化仅保存主题偏好在 `localStorage`（`goggles-theme`）；应用不保存用户图片、不上传本地路径。
+- `src/training.ts` → `dist/training.js` 与 `dist/training-summary.json`：历史归档静态文件保留（服务白名单仍可访问），当前页面不再加载或展示旧图表。
+- `dist/favicon.svg`、`dist/wenkai-ui.woff2`：既有本地图标与字体，未改动。
 
-## 静态资源路径
+## 静态资源路径与 CSP
 
-`server/src/http.ts` 把 `web/dist` 下的前端文件映射为静态路径（未登记路径返回 404）：`/` → `index.html`、`/favicon.svg`、`/theme.js`、`/model-status.js`、`/wenkai-ui.woff2`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`。`/model-status.js` 由 `src/model-status.ts` 构建生成，`index.html` 在 `app.js` 之前以普通 `<script defer>` 引入。响应统一带 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 与 CSP；前端不请求外部域名或 CDN。
+`server/src/http.ts` 把 `web/dist` 下的既有前端文件映射为静态路径（未登记路径返回 404）：`/` → `index.html`、`/favicon.svg`、`/theme.js`、`/model-status.js`、`/wenkai-ui.woff2`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`。本轮未新增静态文件或路由。CSP 为 `img-src 'self' blob:`、`style-src 'self'`、`script-src 'self'`，因此页面没有内联脚本、内联样式、`style=""` 属性、`data:` 图片或外部资源；预览图与眼部裁片均使用 `blob:` ObjectURL，并在替换、清空和页面卸载时撤销。
 
-## 图标与状态
+## 测试与验证说明
 
-- 页首使用原创 SVG 极光背景，上传区显示护目镜和取景框。空白上传区整体可点击，键盘可聚焦选图按钮。识别时显示旋转弧线，佩戴、未佩戴、无法判断和故障分别用对勾、斜杠、信息图标和警告三角区分。
-- 薄荷绿表示佩戴，琥珀色表示未佩戴，中性灰表示无法判断，粉色表示故障。每种状态都保留文字说明，装饰图标统一使用 `aria-hidden`。
-- 仅在响应包含分类分数时显示两类分数与圆环。分类分数未经概率校准，不能当作正确率。
-- 全部图标与图形为内联 SVG 或 CSS，适配 `style-src 'self'`，离线可用；照片本地预览使用 `blob:` ObjectURL，需要服务端 CSP 的 `img-src 'self' blob:`。
-
-页面由 Node 服务提供：启动命令与部署方式见[网页服务部署](../deploy/README.md)；固定单模型演示、排队/繁忙/超时/取消提示与 100 人情景见 [Round 7 演示操作指南](../docs/round7-demo-guide.md)。项目不再提供 Windows 桌面启动器或应用启动 CMD。不在该目录保存真实头像或模型。
+- `web/test/app-behavior.test.js` 使用 Node 内置 `node:test` 与增强的 fake DOM（零新依赖），覆盖：静态页面/CSP/无遗留入口与唯一 id 审计；模型 metadata 与主题钩子；相册/拍照/拖拽/粘贴统一校验；多文件/非图/超限/解码失败拒绝与恢复；显式提交、双击防护、取消、替换/清空重置与 ObjectURL 撤销；迟到旧响应/旧错误不串新图；三态文案/class/aria/色板；有/无概率不编造与真实阈值；全部 reason 提示与未知兜底；真实框开关、null 禁用、图例与竖图/横图/contain letterbox 坐标映射；带框下载启用条件、canvas 原生分辨率绘制/颜色/安全文件名/URL 撤销；`<details>` 默认折叠、5 步真实数据、真实 `eye_patch` blob（非 `data:`）与 null 不造假；503/429/超时/网络/非法 JSON/非 2xx/畸形响应恢复重试与旧结果清空；队列轮询与取消；模型状态保留与路由审计。
+- `web/test/model-status.test.js` 保留模型状态纯函数映射测试。
+- 本轮前台执行 `cd web; npm run check; npm run build; npm test`，日志与结果记录在 `.cache/dataset_work/r15/frontend/`。真实 Chrome 可见窗口端到端（真实服务、真实图片、错误恢复、390/320 窄屏、大屏并排、步骤展开、框切换、带框下载截图）由 R15-Q/负责人执行并留证据；真实手机未测，需注明。
+- 页面由 Node 服务提供：启动命令与部署方式见[网页服务部署](../deploy/README.md)；固定单模型演示、排队/繁忙/超时/取消提示见 [Round 7 演示操作指南](../docs/round7-demo-guide.md)。项目不在该目录保存真实头像或模型。

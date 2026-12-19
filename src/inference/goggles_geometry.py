@@ -104,8 +104,8 @@ def expanded_crop(
     return frame[y:lower + dy, x:right + dx], (x, y)
 
 
-def eye_region_patch(frame: Frame, box: FaceBox) -> Frame:
-    """Crop the face with forehead context before padding and resizing."""
+def eye_region_bounds(frame: Frame, box: FaceBox) -> tuple[int, int, int, int]:
+    """Return the clipped eye-region crop bounds in source-frame pixels."""
     left, top, right, bottom = box
     width = right - left
     height = bottom - top
@@ -115,7 +115,13 @@ def eye_region_patch(frame: Frame, box: FaceBox) -> Frame:
     # The evaluated classifier also needs forehead context for raised goggles.
     top -= round(0.38 * height)
     bottom = min(frame.shape[0], top + round(1.16 * height))
-    return frame[max(0, top):bottom, left:right]
+    return left, max(0, top), right, bottom
+
+
+def eye_region_patch(frame: Frame, box: FaceBox) -> Frame:
+    """Crop the face with forehead context before padding and resizing."""
+    left, top, right, bottom = eye_region_bounds(frame, box)
+    return frame[top:bottom, left:right]
 
 
 def square_pad_resize(patch: Frame) -> Frame:

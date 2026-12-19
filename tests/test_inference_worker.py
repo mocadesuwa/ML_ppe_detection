@@ -1,4 +1,5 @@
 """Framing and recovery checks for the persistent stdio inference worker."""
+import base64
 import io
 import json
 import struct
@@ -97,6 +98,60 @@ class WorkerProtocolTests(unittest.TestCase):
         self.assertIn("未佩戴护目镜", logs[-1])
         self.assertIn("42.5 ms", logs[-1])
         self.assertNotIn("private-content", "".join(logs))
+
+    def test_demo_application_explain_payload_survives_worker_framing(self) -> None:
+        patch_base64 = base64.b64encode(b"\x89PNG\r\n\x1a\nfake-png").decode("ascii")
+
+        class ExplainYolo:
+            def __init__(self):
+                self.seen = None
+
+            def runtime_info(self):
+                return {
+                    "model_version": "course1000-e06-seed123-demo",
+                    "training_dataset": "course1000_v1_20261219",
+                    "device": "cpu",
+                    "status": "standby",
+                }
+
+            def predict(self, content, *, include_face_box=False, include_explain=False):
+                self.seen = (content, include_face_box, include_explain)
+                return {
+                    "label": "not_wearing_goggles",
+                    "reason": "ordinary_eyewear_veto",
+                    "face_box": [120, 50, 200, 110],
+                    "eye_region_box": [110, 27, 210, 97],
+                    "eye_patch": {
+                        "mime": "image/png", "width": 224, "height": 224, "base64": patch_base64,
+                    },
+                    "thresholds": {
+                        "wearing": 0.6, "not_wearing": 0.5, "reverse_wearing_protection": 0.75,
+                    },
+                }
+
+        yolo = ExplainYolo()
+        output = io.BytesIO()
+        logs: list[str] = []
+        code = serve(
+            io.BytesIO(frame("explain-1", image=b"img-bytes")),
+            output,
+            DemoApplication(yolo),
+            logs.append,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(logs, [])
+        frames = output_frames(output.getvalue())
+        self.assertEqual(frames[0]["type"], "ready")
+        self.assertEqual(frames[1]["type"], "result")
+        body = frames[1]["body"]
+        self.assertEqual(body["model_id"], "yolo_two_stage")
+        self.assertEqual(body["face_box"], [120, 50, 200, 110])
+        self.assertEqual(body["eye_region_box"], [110, 27, 210, 97])
+        self.assertEqual(body["eye_patch"]["base64"], patch_base64)
+        self.assertEqual(body["thresholds"], {
+            "wearing": 0.6, "not_wearing": 0.5, "reverse_wearing_protection": 0.75,
+        })
+        self.assertEqual(yolo.seen, (b"img-bytes", True, True))
 
     def run_worker(self, payload):
         output = io.BytesIO()

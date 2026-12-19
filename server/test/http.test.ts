@@ -552,9 +552,53 @@ test("round-trips binary uploads and honors the selected model", async () => {
     assert.equal(result.model_id, "yolo_two_stage");
     assert.equal(result.source_sha256, createHash("sha256").update(image).digest("hex"));
     assert.deepEqual(result.image_size, { width: 40, height: 50 });
+    for (const field of ["face_box", "eye_region_box", "eye_patch", "thresholds"]) {
+      assert.equal(field in result, false, field);
+    }
 
     const defaultModel = await requestServer(running.port, "POST", "/api/predict", image);
     assert.equal(json(defaultModel).model_id, "yolo_two_stage");
+  } finally {
+    await running.close();
+  }
+});
+
+test("passes explain metadata fields through /api/predict unchanged", async () => {
+  const patchBase64 = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.alloc(32, 3),
+  ]).toString("base64");
+  const explain: PredictionResult = {
+    label: "not_wearing_goggles",
+    reason: "ordinary_eyewear_veto",
+    image_size: { width: 320, height: 160 },
+    elapsed_ms: 12.5,
+    device: "cpu",
+    face_box: [120, 50, 200, 110],
+    eye_region_box: [110, 27, 210, 97],
+    eye_patch: { mime: "image/png", width: 224, height: 224, base64: patchBase64 },
+    thresholds: { wearing: 0.6, not_wearing: 0.5, reverse_wearing_protection: 0.75 },
+  };
+  const application = new FakeApplication();
+  application.predict = async (modelId: string, content: Buffer): Promise<PredictionResult> => ({
+    ...explain,
+    model_id: modelId,
+    source_sha256: createHash("sha256").update(content).digest("hex"),
+  });
+  const running = await startServer(application);
+  try {
+    const response = await requestServer(
+      running.port, "POST", "/api/predict", Buffer.from("explain-image"),
+    );
+    assert.equal(response.status, 200);
+    const result = json(response);
+    assert.equal(result.model_id, "yolo_two_stage");
+    assert.equal(result.label, "not_wearing_goggles");
+    assert.equal(result.reason, "ordinary_eyewear_veto");
+    assert.deepEqual(result.face_box, [120, 50, 200, 110]);
+    assert.deepEqual(result.eye_region_box, [110, 27, 210, 97]);
+    assert.deepEqual(result.eye_patch, explain.eye_patch);
+    assert.deepEqual(result.thresholds, explain.thresholds);
   } finally {
     await running.close();
   }
