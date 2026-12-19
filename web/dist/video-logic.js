@@ -374,6 +374,21 @@
             frameIndex: null,
         };
     }
+    function classifyInputFile(file) {
+        if (!file || typeof file !== "object") {
+            return null;
+        }
+        const name = typeof file.name === "string" ? file.name : "";
+        const type = typeof file.type === "string" ? file.type.toLowerCase() : "";
+        const looksMp4 = /\.mp4$/i.test(name) || type === "video/mp4" || type === "application/mp4";
+        if (looksMp4) {
+            return "video";
+        }
+        const looksImage = /\.(jpe?g|png|bmp|webp)$/i.test(name)
+            || type === "image/jpeg" || type === "image/png" || type === "image/bmp"
+            || type === "image/x-ms-bmp" || type === "image/webp";
+        return looksImage ? "image" : null;
+    }
     function validateVideoFile(file, limits) {
         if (!file || typeof file !== "object") {
             return "请选择要分析的 MP4 视频文件。";
@@ -431,6 +446,7 @@
         frameTimestampMs,
         frameTimestampSeconds,
         resolveJumpTarget,
+        classifyInputFile,
         validateVideoFile,
         describeVideoLimits,
     };

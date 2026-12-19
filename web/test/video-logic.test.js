@@ -129,6 +129,39 @@ test("resolves click targets preferring evidence frames then nearest frame then 
   assert.equal(logic.frameTimestampSeconds({ timestamp_ms: 2500 }), 2.5);
 });
 
+test("classifies a selected file as image or video before any upload", () => {
+  for (const file of [
+    { name: "photo.jpg", type: "image/jpeg" },
+    { name: "photo.JPEG", type: "" },
+    { name: "photo.png", type: "image/png" },
+    { name: "photo.bmp", type: "image/x-ms-bmp" },
+    { name: "photo.webp", type: "image/webp" },
+    { name: "photo.jpg", type: "application/octet-stream" },
+  ]) {
+    assert.equal(logic.classifyInputFile(file), "image", JSON.stringify(file));
+  }
+  for (const file of [
+    { name: "clip.mp4", type: "video/mp4" },
+    { name: "clip.MP4", type: "" },
+    { name: "clip.mp4", type: "application/mp4" },
+    { name: "clip.mp4", type: "application/octet-stream" },
+  ]) {
+    assert.equal(logic.classifyInputFile(file), "video", JSON.stringify(file));
+  }
+  for (const file of [
+    { name: "animation.gif", type: "image/gif" },
+    { name: "clip.mov", type: "video/quicktime" },
+    { name: "notes.txt", type: "text/plain" },
+    { name: "archive.zip", type: "" },
+    {},
+  ]) {
+    assert.equal(logic.classifyInputFile(file), null, JSON.stringify(file));
+  }
+  assert.equal(logic.classifyInputFile(null), null);
+  assert.equal(logic.classifyInputFile(undefined), null);
+  assert.equal(logic.classifyInputFile("photo.jpg"), null);
+});
+
 test("validates basic video selection hints before upload", () => {
   const limits = {
     max_upload_bytes: 104857600,

@@ -106,7 +106,7 @@
     </svg>
 
 
-    <a class="skip-link" href="#try-image">跳到识别工作区</a>
+    <a class="skip-link" href="#workspace">跳到识别工作区</a>
 
     <header class="topbar">
       <div class="topbar__inner">
@@ -117,13 +117,9 @@
           <span class="brand__text">护目镜识别</span>
         </a>
         <nav class="topnav" aria-label="页面导航">
-          <a href="#try-image">
+          <a href="#workspace">
             <svg class="icon" aria-hidden="true"><use href="#i-image-insert"/></svg>
-            图片识别
-          </a>
-          <a id="nav-video" href="#try-video" hidden>
-            <svg class="icon" aria-hidden="true"><use href="#i-video"/></svg>
-            视频分析
+            开始识别
           </a>
           <a href="#support">
             <svg class="icon" aria-hidden="true"><use href="#i-columns"/></svg>
@@ -149,15 +145,15 @@
 
       <section id="overview" class="masthead" aria-labelledby="page-title">
         <div class="masthead__intro">
-          <p class="eyebrow">机器学习实验 / 单人照片分析</p>
+          <p class="eyebrow">机器学习实验 / 单人图片与短视频</p>
           <h1 id="page-title">护目镜佩戴识别</h1>
           <p class="lead">
-            请使用单人正面照，确保双眼清晰可见。
+            选择单人正面照片或本地 MP4 短视频，自动按文件类型判断护目镜佩戴情况。
           </p>
           <p class="privacy-note">
             <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
             <span>
-              <span id="processing-note">点击“开始识别”时提交图片</span>
+              <span id="processing-note">选择图片或短视频后，点击对应按钮才开始上传</span>
               <span class="privacy-note__sep" aria-hidden="true">·</span>
               <span>不会自动加入训练</span>
             </span>
@@ -183,10 +179,10 @@
         </div>
       </section>
 
-      <section id="try-image" class="workspace" aria-label="照片识别工作区">
+      <section id="workspace" class="workspace" aria-label="单人图片与短视频识别工作区">
         <div class="card upload-card">
           <div class="card-body">
-            <div id="dropzone" class="dropzone" data-mode="empty" aria-label="照片拖放区域">
+            <div id="dropzone" class="dropzone" data-mode="empty" data-kind="empty" aria-label="图片或视频拖放区域">
               <div id="empty-preview" class="empty-preview">
                 <svg class="visor" viewBox="0 0 320 120" aria-hidden="true" fill="none" stroke-linejoin="round">
                   <path d="M60 26C94 11 226 11 260 26L273 70C276 83 266 96 250 98L204 103C193 104 187 98 181 89L170 72C165 65 155 65 150 72L139 89C133 98 127 104 116 103L70 98C54 96 44 83 47 70Z" fill="var(--goggle-fill)" stroke="currentColor" stroke-width="2.5"/>
@@ -196,145 +192,16 @@
                 </svg>
                 <button id="choose" class="button secondary" type="button" aria-describedby="formats">
                   <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
-                  选择图片
+                  选择图片或短视频
                 </button>
-                <p class="empty-preview__hint">或将照片拖到这里</p>
-                <p id="formats" class="formats">JPG / PNG / BMP / WebP · 最大 8 MiB</p>
+                <p id="empty-hint" class="empty-preview__hint">或将单人照片或 MP4 短视频拖到这里</p>
+                <p id="formats" class="formats">图片 JPG / PNG / BMP / WebP · 最大 8 MiB
+视频 MP4 · 5–60 秒 · 最大 100 MiB · 最高 1080p</p>
               </div>
               <div id="image-preview" class="image-preview" hidden>
                 <div class="preview-stage">
                   <img id="preview" alt="待识别的单人照片">
                 </div>
-                <div class="file-info">
-                  <div class="file-meta">
-                    <strong id="filename"></strong>
-                    <span id="file-details"></span>
-                  </div>
-                  <div class="file-actions">
-                    <button id="replace" class="text-button" type="button">
-                      <svg class="icon icon--sm" aria-hidden="true"><use href="#i-replace"/></svg>
-                      更换
-                    </button>
-                    <button id="clear" class="text-button" type="button">
-                      <svg class="icon icon--sm" aria-hidden="true"><use href="#i-close"/></svg>
-                      清空
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <input id="file" type="file" accept=".jpg,.jpeg,.png,.bmp,.webp" aria-label="上传单人照片" hidden>
-            </div>
-
-            <p id="error" class="error" role="alert" hidden></p>
-
-            <div class="inference-tools">
-              <button id="view-result" type="button" aria-controls="result-zone" hidden>
-                <span id="view-label">查看结果</span>
-                <svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron"/></svg>
-              </button>
-              <button id="predict" class="button primary" type="button" data-mode="idle" disabled>
-                <span id="predict-text">开始识别</span>
-                <span class="primary__icon" aria-hidden="true">
-                  <svg class="icon primary__arrow"><use href="#i-arrow-right"/></svg>
-                  <svg class="icon primary__spinner"><use href="#i-spinner"/></svg>
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div id="result-card" class="card result-card" hidden>
-          <div class="card-heading">
-            <h2>
-              <svg class="icon" aria-hidden="true"><use href="#i-goggles-check"/></svg>
-              识别结果
-            </h2>
-            <span id="result-state" class="status-pill"></span>
-          </div>
-
-          <div id="result-zone" class="result-zone" data-state="empty" aria-live="polite" aria-atomic="true" aria-busy="false">
-            <div class="verdict">
-              <span class="verdict__icon" aria-hidden="true">
-                <svg class="icon verdict-icon verdict-icon--busy"><use href="#i-spinner"/></svg>
-                <svg class="icon verdict-icon verdict-icon--positive"><use href="#i-goggles-check"/></svg>
-                <svg class="icon verdict-icon verdict-icon--negative"><use href="#i-goggles-off"/></svg>
-                <svg class="icon verdict-icon verdict-icon--uncertain"><use href="#i-info"/></svg>
-                <svg class="icon verdict-icon verdict-icon--error"><use href="#i-alert"/></svg>
-              </span>
-              <div class="verdict__copy">
-                <p id="result-title" class="result-title" tabindex="-1"></p>
-                <p id="result-description" class="result-description"></p>
-              </div>
-            </div>
-          </div>
-
-          <div id="scores" class="scores" aria-label="两类分类分数" hidden>
-            <div class="score-item">
-              <div class="score-label">
-                <span class="score-name">
-                  <svg class="icon icon--sm score-icon score-icon--wearing" aria-hidden="true"><use href="#i-check"/></svg>
-                  佩戴护目镜
-                </span>
-                <strong id="wearing-score">—</strong>
-              </div>
-              <div class="bar">
-                <div id="wearing-bar" class="bar-fill wearing" role="progressbar" aria-label="佩戴护目镜分数" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
-              </div>
-            </div>
-            <div class="score-item">
-              <div class="score-label">
-                <span class="score-name">
-                  <svg class="icon icon--sm score-icon score-icon--missing" aria-hidden="true"><use href="#i-x"/></svg>
-                  未佩戴护目镜
-                </span>
-                <strong id="not-wearing-score">—</strong>
-              </div>
-              <div class="bar">
-                <div id="not-wearing-bar" class="bar-fill not-wearing" role="progressbar" aria-label="未佩戴护目镜分数" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
-              </div>
-            </div>
-          </div>
-          <p id="score-note" class="score-note" hidden>分类分数未经概率校准，不等于判断正确率。</p>
-
-          <div id="result-footer" class="result-footer" hidden>
-            <div id="result-meta" class="result-meta" hidden>
-              <span id="dimensions"></span>
-              <span id="timing"></span>
-            </div>
-            <a id="download" class="download" download="goggles-result.json" hidden>
-              <span class="download__label">
-                <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
-                下载本次判断 JSON
-              </span>
-            </a>
-          </div>
-        </div>
-      </section>
-
-      <section id="try-video" class="workspace video-workspace" aria-label="视频识别工作区" hidden>
-        <div class="card upload-card video-upload-card">
-          <div class="card-heading">
-            <h2>
-              <svg class="icon" aria-hidden="true"><use href="#i-video"/></svg>
-              视频分析
-            </h2>
-            <span id="video-capability-tag" class="small-tag">MP4 · 5–60 秒</span>
-          </div>
-          <div class="card-body">
-            <div id="video-dropzone" class="dropzone video-dropzone" data-mode="empty" aria-label="视频拖放区域">
-              <div id="video-empty-preview" class="empty-preview">
-                <svg class="visor video-visor" viewBox="0 0 320 120" aria-hidden="true" fill="none" stroke-linejoin="round">
-                  <path d="M60 26C94 11 226 11 260 26L273 70C276 83 266 96 250 98L204 103C193 104 187 98 181 89L170 72C165 65 155 65 150 72L139 89C133 98 127 104 116 103L70 98C54 96 44 83 47 70Z" fill="var(--goggle-fill)" stroke="currentColor" stroke-width="2.5"/>
-                  <path d="M72 36C107 25 213 25 248 36L257 70C259 76 253 84 246 85L207 90C201 90 198 87 194 80L180 61C170 48 150 48 140 61L126 80C122 87 119 90 113 90L74 85C67 84 61 76 63 70Z" stroke="currentColor" stroke-width="1.5"/>
-                  <path d="M48 48 23 40 18 48 20 71 49 78M272 48l25-8 5 8-2 23-29 7" stroke="currentColor" stroke-width="2.5"/>
-                  <path d="M78 49 104 41M84 60l38-11" stroke="currentColor" opacity=".35" stroke-width="2"/>
-                </svg>
-                <button id="video-choose" class="button secondary" type="button" aria-describedby="video-formats" disabled>
-                  <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
-                  选择视频
-                </button>
-                <p class="empty-preview__hint">或将 MP4 短视频拖到这里</p>
-                <p id="video-formats" class="formats">MP4 · 5–60 秒 · 最大 100 MiB · 最高 1080p</p>
               </div>
               <div id="video-preview" class="video-preview" hidden>
                 <div class="video-stage">
@@ -345,28 +212,31 @@
                     </div>
                   </div>
                 </div>
-                <div class="file-info">
-                  <div class="file-meta">
-                    <strong id="video-filename" class="video-filename"></strong>
-                    <span id="video-file-details" class="video-file-details"></span>
-                  </div>
-                  <div class="file-actions">
-                    <button id="video-replace" class="text-button" type="button" disabled>
-                      <svg class="icon icon--sm" aria-hidden="true"><use href="#i-replace"/></svg>
-                      更换
-                    </button>
-                    <button id="video-clear" class="text-button" type="button" disabled>
-                      <svg class="icon icon--sm" aria-hidden="true"><use href="#i-close"/></svg>
-                      清空
-                    </button>
-                  </div>
-                </div>
-                <p class="video-local-note">本地预览，尚未上传；点击“开始视频分析”后才会上传到本机服务。</p>
               </div>
-              <input id="video-file" type="file" accept=".mp4,video/mp4" aria-label="上传 MP4 视频" hidden disabled>
+              <div id="file-info" class="file-info" hidden>
+                <div class="file-meta">
+                  <strong id="filename"></strong>
+                  <span id="file-details"></span>
+                </div>
+                <div class="file-actions">
+                  <button id="replace" class="text-button" type="button">
+                    <svg class="icon icon--sm" aria-hidden="true"><use href="#i-replace"/></svg>
+                    更换
+                  </button>
+                  <button id="clear" class="text-button" type="button">
+                    <svg class="icon icon--sm" aria-hidden="true"><use href="#i-close"/></svg>
+                    清空
+                  </button>
+                </div>
+              </div>
+              <input id="file" type="file" accept=".jpg,.jpeg,.png,.bmp,.webp,.mp4,video/mp4,image/jpeg,image/png,image/bmp,image/webp" aria-label="上传单人照片或 MP4 短视频" hidden>
             </div>
 
-            <div class="video-options" aria-label="视频分析参数">
+            <p id="error" class="error" role="alert" hidden></p>
+
+            <p id="video-local-note" class="video-local-note" hidden>本地预览，尚未上传；点击“开始视频分析”后才会上传到本机服务。</p>
+
+            <div id="video-options" class="video-options" aria-label="视频分析参数" hidden>
               <label class="model-control">
                 <span>采样帧率</span>
                 <span class="select-wrap">
@@ -386,7 +256,21 @@
 
             <p id="video-error" class="error" role="alert" hidden></p>
 
-            <div class="inference-tools video-tools">
+            <div id="image-tools" class="inference-tools" hidden>
+              <button id="view-result" type="button" aria-controls="result-zone" hidden>
+                <span id="view-label">查看结果</span>
+                <svg class="icon icon--sm" aria-hidden="true"><use href="#i-chevron"/></svg>
+              </button>
+              <button id="predict" class="button primary" type="button" data-mode="idle" disabled>
+                <span id="predict-text">开始识别</span>
+                <span class="primary__icon" aria-hidden="true">
+                  <svg class="icon primary__arrow"><use href="#i-arrow-right"/></svg>
+                  <svg class="icon primary__spinner"><use href="#i-spinner"/></svg>
+                </span>
+              </button>
+            </div>
+
+            <div id="video-tools" class="inference-tools video-tools" hidden>
               <button id="video-cancel" class="button secondary video-cancel" type="button" hidden>取消分析</button>
               <button id="video-analyze" class="button primary" type="button" data-mode="idle" disabled>
                 <span id="video-analyze-text">开始视频分析</span>
@@ -399,110 +283,172 @@
           </div>
         </div>
 
-        <div id="video-result-card" class="card result-card video-result-card" hidden>
+        <div id="result-card" class="card result-card" hidden>
           <div class="card-heading">
             <h2>
-              <svg class="icon" aria-hidden="true"><use href="#i-video"/></svg>
-              视频分析结果
+              <svg class="icon" aria-hidden="true"><use id="result-heading-icon" href="#i-goggles-check"/></svg>
+              <span id="result-heading-title">识别结果</span>
             </h2>
-            <span id="video-result-state" class="status-pill"></span>
+            <span id="result-state" class="status-pill"></span>
+            <span id="video-result-state" class="status-pill" hidden></span>
           </div>
 
-          <div id="video-result-zone" class="result-zone" data-state="empty" aria-live="polite" aria-atomic="true" aria-busy="false">
-            <div class="verdict">
-              <span class="verdict__icon" aria-hidden="true">
-                <svg class="icon verdict-icon verdict-icon--busy"><use href="#i-spinner"/></svg>
-                <svg class="icon verdict-icon verdict-icon--positive"><use href="#i-goggles-check"/></svg>
-                <svg class="icon verdict-icon verdict-icon--negative"><use href="#i-goggles-off"/></svg>
-                <svg class="icon verdict-icon verdict-icon--uncertain"><use href="#i-info"/></svg>
-                <svg class="icon verdict-icon verdict-icon--error"><use href="#i-alert"/></svg>
-              </span>
-              <div class="verdict__copy">
-                <p id="video-result-title" class="result-title" tabindex="-1"></p>
-                <p id="video-result-description" class="result-description"></p>
-              </div>
-            </div>
-          </div>
-
-          <div id="video-progress-panel" class="video-progress-panel" hidden>
-            <div class="video-progress-head">
-              <span id="video-progress-stage">准备上传</span>
-              <strong id="video-progress-percent">0%</strong>
-            </div>
-            <div id="video-progress-bar" class="video-progress-bar" role="progressbar" aria-label="视频分析进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%">
-              <span id="video-progress-fill" class="video-progress-fill"></span>
-            </div>
-            <p id="video-progress-detail" class="video-progress-detail"></p>
-          </div>
-
-          <div id="video-result-body" class="video-result-body" hidden>
-            <dl class="video-metrics" aria-label="视频总体统计">
-              <div><dt>佩戴时长</dt><dd id="video-duration-wearing">—</dd></div>
-              <div><dt>未佩戴时长</dt><dd id="video-duration-not-wearing">—</dd></div>
-              <div><dt>无法判断时长</dt><dd id="video-duration-unable">—</dd></div>
-              <div><dt>有效覆盖率</dt><dd id="video-coverage">—</dd></div>
-              <div><dt>有效时段佩戴率</dt><dd id="video-wearing-rate">—</dd></div>
-            </dl>
-            <p id="video-result-note" class="video-result-note">有效覆盖率 =（佩戴 + 未佩戴）时长 ÷ 视频总时长；有效时段佩戴率 = 佩戴时长 ÷ 有效时长，无有效时段时显示“—”。时长与比例来自服务端结果。</p>
-
-            <section class="video-block" aria-labelledby="video-timeline-title">
-              <div class="video-block-head">
-                <h3 id="video-timeline-title">时间线</h3>
-                <div class="video-legend" aria-label="时间线状态图例">
-                  <span class="legend-item legend-wearing">佩戴</span>
-                  <span class="legend-item legend-not-wearing">未佩戴</span>
-                  <span class="legend-item legend-unable">无法判断</span>
+          <div id="result-image-panel" hidden>
+            <div id="result-zone" class="result-zone" data-state="empty" aria-live="polite" aria-atomic="true" aria-busy="false">
+              <div class="verdict">
+                <span class="verdict__icon" aria-hidden="true">
+                  <svg class="icon verdict-icon verdict-icon--busy"><use href="#i-spinner"/></svg>
+                  <svg class="icon verdict-icon verdict-icon--positive"><use href="#i-goggles-check"/></svg>
+                  <svg class="icon verdict-icon verdict-icon--negative"><use href="#i-goggles-off"/></svg>
+                  <svg class="icon verdict-icon verdict-icon--uncertain"><use href="#i-info"/></svg>
+                  <svg class="icon verdict-icon verdict-icon--error"><use href="#i-alert"/></svg>
+                </span>
+                <div class="verdict__copy">
+                  <p id="result-title" class="result-title" tabindex="-1"></p>
+                  <p id="result-description" class="result-description"></p>
                 </div>
               </div>
-              <div id="video-timeline" class="video-timeline" role="group" aria-label="视频时间线，点击片段跳转到对应时刻"></div>
-              <p id="video-timeline-caption" class="video-timeline-caption"></p>
-              <div id="video-segments" class="video-segments" role="group" aria-label="时间线片段列表，点击跳转到对应时刻"></div>
-            </section>
+            </div>
 
-            <section id="video-detail" class="video-block video-detail" aria-labelledby="video-detail-title" aria-live="polite">
-              <h3 id="video-detail-title">片段与证据帧详情</h3>
-              <p id="video-detail-empty" class="video-detail-empty">点击时间线色块、片段列表或采样帧，可跳转预览并查看该时刻详情。</p>
-              <div id="video-detail-content" class="video-detail-content" hidden>
-                <h4>选中片段</h4>
-                <dl class="video-detail-grid">
-                  <div><dt>片段范围</dt><dd id="video-detail-segment">—</dd></div>
-                  <div><dt>片段状态</dt><dd id="video-detail-segment-status">—</dd></div>
-                  <div><dt>片段原因</dt><dd id="video-detail-segment-reason">—</dd></div>
-                  <div><dt>证据帧</dt><dd id="video-detail-evidence">—</dd></div>
-                </dl>
-                <h4>当前时刻采样帧</h4>
-                <dl class="video-detail-grid">
-                  <div><dt>时间戳</dt><dd id="video-detail-time">—</dd></div>
-                  <div><dt>标签 / 状态</dt><dd id="video-detail-label">—</dd></div>
-                  <div><dt>原因</dt><dd id="video-detail-reason">—</dd></div>
-                  <div><dt>置信度</dt><dd id="video-detail-confidence">—</dd></div>
-                  <div><dt>分类分数</dt><dd id="video-detail-probabilities">—</dd></div>
-                  <div><dt>人脸框 face_box</dt><dd id="video-detail-facebox">—</dd></div>
-                  <div><dt>frame_index / 单帧耗时 / 设备</dt><dd id="video-detail-meta">—</dd></div>
-                </dl>
+            <div id="scores" class="scores" aria-label="两类分类分数" hidden>
+              <div class="score-item">
+                <div class="score-label">
+                  <span class="score-name">
+                    <svg class="icon icon--sm score-icon score-icon--wearing" aria-hidden="true"><use href="#i-check"/></svg>
+                    佩戴护目镜
+                  </span>
+                  <strong id="wearing-score">—</strong>
+                </div>
+                <div class="bar">
+                  <div id="wearing-bar" class="bar-fill wearing" role="progressbar" aria-label="佩戴护目镜分数" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+                </div>
               </div>
-            </section>
+              <div class="score-item">
+                <div class="score-label">
+                  <span class="score-name">
+                    <svg class="icon icon--sm score-icon score-icon--missing" aria-hidden="true"><use href="#i-x"/></svg>
+                    未佩戴护目镜
+                  </span>
+                  <strong id="not-wearing-score">—</strong>
+                </div>
+                <div class="bar">
+                  <div id="not-wearing-bar" class="bar-fill not-wearing" role="progressbar" aria-label="未佩戴护目镜分数" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+                </div>
+              </div>
+            </div>
+            <p id="score-note" class="score-note" hidden>分类分数未经概率校准，不等于判断正确率。</p>
 
-            <section class="video-block" aria-labelledby="video-frames-title">
-              <div class="video-block-head">
-                <h3 id="video-frames-title">采样帧</h3>
-                <span id="video-frames-count" class="small-tag">—</span>
+            <div id="result-footer" class="result-footer" hidden>
+              <div id="result-meta" class="result-meta" hidden>
+                <span id="dimensions"></span>
+                <span id="timing"></span>
               </div>
-              <div id="video-frames" class="video-frames" role="group" aria-label="采样帧列表，点击跳转到对应时刻"></div>
-            </section>
+              <a id="download" class="download" download="goggles-result.json" hidden>
+                <span class="download__label">
+                  <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
+                  下载本次判断 JSON
+                </span>
+              </a>
+            </div>
           </div>
 
-          <div id="video-result-footer" class="result-footer" hidden>
-            <div id="video-result-meta" class="result-meta" hidden>
-              <span id="video-result-dimensions"></span>
-              <span id="video-result-timing"></span>
+          <div id="result-video-panel" hidden>
+            <div id="video-result-zone" class="result-zone" data-state="empty" aria-live="polite" aria-atomic="true" aria-busy="false">
+              <div class="verdict">
+                <span class="verdict__icon" aria-hidden="true">
+                  <svg class="icon verdict-icon verdict-icon--busy"><use href="#i-spinner"/></svg>
+                  <svg class="icon verdict-icon verdict-icon--positive"><use href="#i-goggles-check"/></svg>
+                  <svg class="icon verdict-icon verdict-icon--negative"><use href="#i-goggles-off"/></svg>
+                  <svg class="icon verdict-icon verdict-icon--uncertain"><use href="#i-info"/></svg>
+                  <svg class="icon verdict-icon verdict-icon--error"><use href="#i-alert"/></svg>
+                </span>
+                <div class="verdict__copy">
+                  <p id="video-result-title" class="result-title" tabindex="-1"></p>
+                  <p id="video-result-description" class="result-description"></p>
+                </div>
+              </div>
             </div>
-            <a id="video-download" class="download" download="goggles-video-result.json" hidden>
-              <span class="download__label">
-                <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
-                下载视频结果 JSON
-              </span>
-            </a>
+
+            <div id="video-progress-panel" class="video-progress-panel" hidden>
+              <div class="video-progress-head">
+                <span id="video-progress-stage">准备上传</span>
+                <strong id="video-progress-percent">0%</strong>
+              </div>
+              <div id="video-progress-bar" class="video-progress-bar" role="progressbar" aria-label="视频分析进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%">
+                <span id="video-progress-fill" class="video-progress-fill"></span>
+              </div>
+              <p id="video-progress-detail" class="video-progress-detail"></p>
+            </div>
+
+            <div id="video-result-body" class="video-result-body" hidden>
+              <dl class="video-metrics" aria-label="视频总体统计">
+                <div><dt>佩戴时长</dt><dd id="video-duration-wearing">—</dd></div>
+                <div><dt>未佩戴时长</dt><dd id="video-duration-not-wearing">—</dd></div>
+                <div><dt>无法判断时长</dt><dd id="video-duration-unable">—</dd></div>
+                <div><dt>有效覆盖率</dt><dd id="video-coverage">—</dd></div>
+                <div><dt>有效时段佩戴率</dt><dd id="video-wearing-rate">—</dd></div>
+              </dl>
+              <p id="video-result-note" class="video-result-note">有效覆盖率 =（佩戴 + 未佩戴）时长 ÷ 视频总时长；有效时段佩戴率 = 佩戴时长 ÷ 有效时长，无有效时段时显示“—”。时长与比例来自服务端结果。</p>
+
+              <section class="video-block" aria-labelledby="video-timeline-title">
+                <div class="video-block-head">
+                  <h3 id="video-timeline-title">时间线</h3>
+                  <div class="video-legend" aria-label="时间线状态图例">
+                    <span class="legend-item legend-wearing">佩戴</span>
+                    <span class="legend-item legend-not-wearing">未佩戴</span>
+                    <span class="legend-item legend-unable">无法判断</span>
+                  </div>
+                </div>
+                <div id="video-timeline" class="video-timeline" role="group" aria-label="视频时间线，点击片段跳转到对应时刻"></div>
+                <p id="video-timeline-caption" class="video-timeline-caption"></p>
+                <div id="video-segments" class="video-segments" role="group" aria-label="时间线片段列表，点击跳转到对应时刻"></div>
+              </section>
+
+              <section id="video-detail" class="video-block video-detail" aria-labelledby="video-detail-title" aria-live="polite">
+                <h3 id="video-detail-title">片段与证据帧详情</h3>
+                <p id="video-detail-empty" class="video-detail-empty">点击时间线色块、片段列表或采样帧，可跳转预览并查看该时刻详情。</p>
+                <div id="video-detail-content" class="video-detail-content" hidden>
+                  <h4>选中片段</h4>
+                  <dl class="video-detail-grid">
+                    <div><dt>片段范围</dt><dd id="video-detail-segment">—</dd></div>
+                    <div><dt>片段状态</dt><dd id="video-detail-segment-status">—</dd></div>
+                    <div><dt>片段原因</dt><dd id="video-detail-segment-reason">—</dd></div>
+                    <div><dt>证据帧</dt><dd id="video-detail-evidence">—</dd></div>
+                  </dl>
+                  <h4>当前时刻采样帧</h4>
+                  <dl class="video-detail-grid">
+                    <div><dt>时间戳</dt><dd id="video-detail-time">—</dd></div>
+                    <div><dt>标签 / 状态</dt><dd id="video-detail-label">—</dd></div>
+                    <div><dt>原因</dt><dd id="video-detail-reason">—</dd></div>
+                    <div><dt>置信度</dt><dd id="video-detail-confidence">—</dd></div>
+                    <div><dt>分类分数</dt><dd id="video-detail-probabilities">—</dd></div>
+                    <div><dt>人脸框 face_box</dt><dd id="video-detail-facebox">—</dd></div>
+                    <div><dt>frame_index / 单帧耗时 / 设备</dt><dd id="video-detail-meta">—</dd></div>
+                  </dl>
+                </div>
+              </section>
+
+              <section class="video-block" aria-labelledby="video-frames-title">
+                <div class="video-block-head">
+                  <h3 id="video-frames-title">采样帧</h3>
+                  <span id="video-frames-count" class="small-tag">—</span>
+                </div>
+                <div id="video-frames" class="video-frames" role="group" aria-label="采样帧列表，点击跳转到对应时刻"></div>
+              </section>
+            </div>
+
+            <div id="video-result-footer" class="result-footer" hidden>
+              <div id="video-result-meta" class="result-meta" hidden>
+                <span id="video-result-dimensions"></span>
+                <span id="video-result-timing"></span>
+              </div>
+              <a id="video-download" class="download" download="goggles-video-result.json" hidden>
+                <span class="download__label">
+                  <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
+                  下载视频结果 JSON
+                </span>
+              </a>
+            </div>
           </div>
         </div>
       </section>

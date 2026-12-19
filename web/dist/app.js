@@ -37,9 +37,6 @@
     function element(id) {
         return document.getElementById(id);
     }
-    const acceptedTypes = new Set([
-        "image/jpeg", "image/png", "image/bmp", "image/x-ms-bmp", "image/webp",
-    ]);
     // Pages opened through a proxy or public address upload to a remote server.
     const loopbackHosts = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
     const externalEntry = !loopbackHosts.has(location.hostname);
@@ -59,11 +56,12 @@
     let maxUploadBytes = 8 * 1024 * 1024;
     let hasOutcome = false;
     let runtimeSeq = 0;
+    let activeKind = "empty";
+    let pendingDetachedVideoCancel = null;
     let videoCapabilities = null;
     let videoFile = null;
     let videoObjectURL = null;
     let videoDownloadURL = null;
-    let videoSelectionId = 0;
     let videoRunId = 0;
     let videoReading = false;
     let videoBusy = false;
@@ -87,7 +85,8 @@
     }
     function updateControls() {
         const waiting = busy && ahead > 0;
-        element("predict").disabled = !file || !metadataReady || (busy && !waiting) || reading || connecting;
+        element("predict").disabled = activeKind !== "image" || !file || !metadataReady
+            || (busy && !waiting) || reading || connecting;
         const retry = element("result-zone").dataset.state === "error";
         const action = retry ? "重新识别" : hasOutcome ? "再次识别" : "开始识别";
         const pending = waiting ? `前方 ${ahead} 个任务 · 取消排队` : "识别中…";
@@ -183,12 +182,55 @@
         }
         return /[。！？.!?]$/.test(trimmed) ? trimmed + hint : `${trimmed}。${hint}`;
     }
-    function showError(message) {
-        cancelRequest();
-        clearResult();
-        element("error").textContent = file ? message + " 已保留原图，请重新选择。" : message;
-        element("error").hidden = false;
+    function updateResultHeading(kind) {
+        const video = kind === "video";
+        element("result-heading-title").textContent = video ? "视频分析结果" : "识别结果";
+        element("result-heading-icon").setAttribute("href", video ? "#i-video" : "#i-goggles-check");
+    }
+    function syncWorkspaceVisibility() {
+        const empty = activeKind === "empty";
+        const image = activeKind === "image";
+        const video = activeKind === "video";
+        element("empty-preview").hidden = !empty;
+        element("image-preview").hidden = !image;
+        element("video-preview").hidden = !video;
+        element("file-info").hidden = empty || reading || (video && videoReading);
+        element("image-tools").hidden = !image;
+        element("video-options").hidden = !video;
+        element("video-local-note").hidden = !video;
+        element("video-tools").hidden = !video;
+        element("result-image-panel").hidden = !image;
+        element("result-video-panel").hidden = !video;
+        element("result-state").hidden = !image;
+        element("video-result-state").hidden = !video;
+        updateResultHeading(activeKind);
+        element("dropzone").dataset.kind = activeKind;
+        element("workspace").dataset.kind = activeKind;
+        if (!video) {
+            setVideoBannerError(null);
+        }
+        else {
+            element("error").textContent = "";
+            element("error").hidden = true;
+        }
+    }
+    function setInputMode(kind) {
+        activeKind = kind;
+        syncWorkspaceVisibility();
         updateControls();
+        updateVideoControls();
+    }
+    function showSelectionError(message) {
+        if (activeKind === "video") {
+            setVideoBannerError(message);
+        }
+        else {
+            setVideoBannerError(null);
+            element("error").textContent = message;
+            element("error").hidden = false;
+        }
+        updateControls();
+        updateVideoControls();
     }
     function cancelRequest() {
         requestId += 1;
@@ -199,37 +241,119 @@
         busy = false;
         ahead = 0;
     }
-    async function setFile(nextFile) {
-        const current = ++selectionId;
+    function releaseImageSelectionState() {
+        cancelRequest();
         reading = false;
-        if (!nextFile) {
-            cancelRequest();
-            file = null;
-            connectionError = false;
-            element("preview").removeAttribute("src");
-            if (previewURL) {
-                URL.revokeObjectURL(previewURL);
-                previewURL = null;
+        file = null;
+        connectionError = false;
+        element("preview").removeAttribute("src");
+        if (previewURL) {
+            URL.revokeObjectURL(previewURL);
+            previewURL = null;
+        }
+        clearResult();
+        element("error").textContent = "";
+        element("error").hidden = true;
+        updateControls();
+    }
+    function requestDetachedVideoCancel(taskId) {
+        const cleanup = fetch(`/api/video/${encodeURIComponent(taskId)}`, { method: "DELETE" })
+            .then((response) => {
+            if (response && typeof response.text === "function") {
+                return response.text().catch(() => "");
             }
-            element("image-preview").hidden = true;
-            element("empty-preview").hidden = false;
-            element("dropzone").dataset.mode = "empty";
-            clearResult();
-            updateControls();
+            return "";
+        })
+            .then(() => undefined)
+            .catch(() => undefined)
+            .finally(() => {
+            if (pendingDetachedVideoCancel === cleanup) {
+                pendingDetachedVideoCancel = null;
+            }
+        });
+        pendingDetachedVideoCancel = cleanup;
+    }
+    function detachVideoRequestsForReset() {
+        const taskId = videoActiveTaskId;
+        const active = videoBusy || videoCancelling;
+        stopVideoRequests();
+        if (taskId && active) {
+            requestDetachedVideoCancel(taskId);
+        }
+    }
+    function releaseVideoSelectionState() {
+        detachVideoRequestsForReset();
+        videoReading = false;
+        videoBusy = false;
+        videoCancelling = false;
+        videoActiveTaskId = null;
+        videoFile = null;
+        videoHasOutcome = false;
+        setVideoBannerError(null);
+        const player = element("video-player");
+        try {
+            player.pause();
+        }
+        catch {
+            // Ignore pause failures for an unloaded preview.
+        }
+        player.removeAttribute("src");
+        try {
+            player.load();
+        }
+        catch {
+            // Ignore preview reset failures when the media element is unavailable.
+        }
+        if (videoObjectURL) {
+            URL.revokeObjectURL(videoObjectURL);
+            videoObjectURL = null;
+        }
+        hideVideoFaceOverlay();
+        clearVideoResult();
+        updateVideoControls();
+    }
+    async function selectInputFile(nextFile) {
+        const current = ++selectionId;
+        releaseImageSelectionState();
+        releaseVideoSelectionState();
+        element("result-card").hidden = true;
+        element("error").textContent = "";
+        element("error").hidden = true;
+        element("video-error").textContent = "";
+        element("video-error").hidden = true;
+        element("filename").textContent = "";
+        element("file-details").textContent = "";
+        element("dropzone").classList.remove("is-dragging");
+        element("dropzone").dataset.mode = "empty";
+        setInputMode("empty");
+        if (!nextFile) {
             return;
         }
-        const supported = acceptedTypes.has(nextFile.type)
-            || /\.(jpe?g|png|bmp|webp)$/i.test(nextFile.name);
-        if (!supported || nextFile.size === 0) {
-            showError("请选择完整的静态 JPG、PNG、BMP 或 WebP 照片。");
+        const kind = VideoLogic.classifyInputFile({
+            name: nextFile.name,
+            type: nextFile.type,
+            size: nextFile.size,
+        });
+        if (kind === "image") {
+            await loadImageSelection(nextFile, current);
+            return;
+        }
+        if (kind === "video") {
+            await loadVideoSelection(nextFile, current);
+            return;
+        }
+        showSelectionError("仅支持 JPG、PNG、BMP、WebP 图片或 MP4 短视频，请重新选择。");
+    }
+    async function loadImageSelection(nextFile, current) {
+        if (nextFile.size <= 0) {
+            showSelectionError("请选择完整的静态 JPG、PNG、BMP 或 WebP 照片。");
             return;
         }
         if (nextFile.size > maxUploadBytes) {
-            showError("图片超过上传上限，请先将图片缩小至 8 MiB 以内。");
+            showSelectionError("图片超过上传上限，请先将图片缩小至 8 MiB 以内。");
             return;
         }
         reading = true;
-        element("error").hidden = true;
         updateControls();
         const candidateURL = URL.createObjectURL(nextFile);
         const candidate = new Image();
@@ -239,11 +363,8 @@
             if (current !== selectionId) {
                 return;
             }
-            cancelRequest();
+            reading = false;
             connectionError = false;
-            if (previewURL) {
-                URL.revokeObjectURL(previewURL);
-            }
             previewURL = candidateURL;
             file = nextFile;
             const preview = element("preview");
@@ -253,23 +374,103 @@
             element("filename").textContent = file.name;
             element("file-details").textContent = candidate.naturalWidth + " × "
                 + candidate.naturalHeight + " px · " + (file.size / 1024).toFixed(1) + " KiB";
-            element("image-preview").hidden = false;
-            element("empty-preview").hidden = true;
             element("dropzone").dataset.mode = "filled";
-            clearResult();
+            setInputMode("image");
+            cancelRequest();
         }
         catch {
             if (current === selectionId) {
-                showError("图片无法预览，请检查文件是否完整，或重新导出为静态图片。");
+                reading = false;
+                file = null;
+                element("preview").removeAttribute("src");
+                element("dropzone").dataset.mode = "empty";
+                setInputMode("empty");
+                showSelectionError("图片无法预览，请检查文件是否完整，或重新导出为静态图片。");
             }
         }
         finally {
             if (previewURL !== candidateURL) {
                 URL.revokeObjectURL(candidateURL);
             }
-            if (current === selectionId) {
+            if (current === selectionId && reading) {
                 reading = false;
                 updateControls();
+            }
+        }
+    }
+    async function loadVideoSelection(nextFile, current) {
+        if (!videoCapabilities) {
+            showSelectionError(metadataReady
+                ? "当前服务未启用视频分析。"
+                : "视频分析能力尚未就绪，请稍后再试。");
+            return;
+        }
+        const problem = VideoLogic.validateVideoFile({
+            name: nextFile.name,
+            type: nextFile.type,
+            size: nextFile.size,
+        }, videoCapabilities);
+        if (problem) {
+            showSelectionError(problem);
+            return;
+        }
+        let candidateURL = URL.createObjectURL(nextFile);
+        const player = element("video-player");
+        try {
+            videoReading = true;
+            element("dropzone").dataset.mode = "filled";
+            setInputMode("video");
+            player.src = candidateURL;
+            player.load();
+            const info = await waitForVideoMetadata(player, 8000);
+            if (current !== selectionId) {
+                return;
+            }
+            videoObjectURL = candidateURL;
+            candidateURL = null;
+            videoFile = nextFile;
+            videoReading = false;
+            videoHasOutcome = false;
+            videoCurrentResult = null;
+            videoCurrentSnapshot = null;
+            clearVideoResult();
+            element("result-card").hidden = true;
+            element("filename").textContent = nextFile.name;
+            element("file-details").textContent =
+                `${VideoLogic.formatBytes(nextFile.size)} · 时长 ${VideoLogic.formatDurationSeconds(info.duration)} · `
+                    + `${info.width} × ${info.height} px`;
+            element("dropzone").dataset.mode = "filled";
+            setInputMode("video");
+        }
+        catch {
+            if (current === selectionId) {
+                videoReading = false;
+                videoFile = null;
+                try {
+                    player.pause();
+                }
+                catch {
+                    // Ignore pause failures for an unloaded preview.
+                }
+                player.removeAttribute("src");
+                try {
+                    player.load();
+                }
+                catch {
+                    // Ignore preview reset failures when the media element is unavailable.
+                }
+                clearVideoResult();
+                element("result-card").hidden = true;
+                element("filename").textContent = "";
+                element("file-details").textContent = "";
+                element("dropzone").dataset.mode = "empty";
+                setInputMode("empty");
+                showSelectionError("视频无法在浏览器中预览，请确认文件完整且为浏览器支持的 MP4 编码（如 H.264）。");
+            }
+        }
+        finally {
+            if (candidateURL) {
+                URL.revokeObjectURL(candidateURL);
             }
         }
     }
@@ -608,7 +809,7 @@
         const metadataLocked = !videoCapabilities || !metadataReady;
         const locked = videoBusy || videoReading || videoCancelling;
         const analyze = element("video-analyze");
-        analyze.disabled = !videoFile || metadataLocked || locked;
+        analyze.disabled = activeKind !== "video" || !videoFile || metadataLocked || locked;
         analyze.dataset.mode = videoBusy || videoReading ? "busy" : "idle";
         element("video-analyze-text").textContent = videoBusy
             ? videoActiveTaskId
@@ -616,11 +817,11 @@
                 : "上传校验中…"
             : videoReading ? "正在读取…" : videoHasOutcome ? "再次分析" : "开始视频分析";
         const cancel = element("video-cancel");
-        cancel.hidden = !(videoBusy && videoActiveTaskId);
+        cancel.hidden = !(activeKind === "video" && videoBusy && videoActiveTaskId);
         cancel.disabled = videoCancelling;
         cancel.textContent = videoCancelling ? "正在取消…" : "取消分析";
-        for (const id of ["video-choose", "video-replace", "video-clear", "video-file", "video-sample-fps", "video-method"]) {
-            element(id).disabled = locked || metadataLocked;
+        for (const id of ["video-sample-fps", "video-method"]) {
+            element(id).disabled = locked || metadataLocked || activeKind !== "video";
         }
         element("video-result-zone").setAttribute("aria-busy", String(videoBusy || videoReading));
     }
@@ -682,19 +883,29 @@
     function applyVideoAvailability(caps) {
         videoCapabilities = caps;
         const available = caps !== null;
-        element("try-video").hidden = !available;
-        element("nav-video").hidden = !available;
+        const imageMiB = maxUploadBytes / (1024 * 1024);
+        const imageLimit = Number.isInteger(imageMiB) ? String(imageMiB) : imageMiB.toFixed(1);
+        const imageFormats = `图片 JPG / PNG / BMP / WebP · 最大 ${imageLimit} MiB`;
         if (caps) {
             populateVideoOptions(caps);
-            element("video-formats").textContent = VideoLogic.describeVideoLimits(caps);
-            element("video-capability-tag").textContent =
-                `MP4 · ${Math.round(caps.min_duration_ms / 1000)}–${Math.round(caps.max_duration_ms / 1000)} 秒`;
+            const minSeconds = Math.round(caps.min_duration_ms / 1000);
+            const maxSeconds = Math.round(caps.max_duration_ms / 1000);
+            const maxMiB = Math.round(caps.max_upload_bytes / (1024 * 1024));
+            element("formats").textContent =
+                `${imageFormats}\n视频 MP4 · ${minSeconds}–${maxSeconds} 秒 · 最大 ${maxMiB} MiB · 最高 ${caps.max_short_edge}p`;
+            element("empty-hint").textContent = "或将单人照片或 MP4 短视频拖到这里";
             element("video-limits").textContent =
-                `同时最多 ${caps.max_active_tasks} 个活动任务、${caps.max_queued_tasks} 个排队任务；默认采样 `
-                    + `${caps.default_sample_fps} FPS、${VideoLogic.methodLabel(caps.default_method)}。`;
+                `${VideoLogic.describeVideoLimits(caps)}。同时最多 ${caps.max_active_tasks} 个活动任务、`
+                    + `${caps.max_queued_tasks} 个排队任务；默认采样 ${caps.default_sample_fps} FPS、`
+                    + `${VideoLogic.methodLabel(caps.default_method)}。`;
         }
         else {
+            element("formats").textContent = imageFormats;
+            element("empty-hint").textContent = "或将单人照片拖到这里";
             element("video-limits").textContent = "当前服务未启用视频分析。";
+            if (activeKind === "video") {
+                void selectInputFile(null);
+            }
         }
         updateVideoControls();
     }
@@ -1404,20 +1615,21 @@
         }
     }
     async function startVideoAnalysis() {
-        if (!VideoLogic || !videoFile || !videoCapabilities || !metadataReady
+        if (!VideoLogic || activeKind !== "video" || !videoFile || !videoCapabilities || !metadataReady
             || videoBusy || videoReading || videoCancelling) {
             return;
         }
         const selectedFile = videoFile;
         const caps = videoCapabilities;
         const runId = ++videoRunId;
+        const pendingDetached = pendingDetachedVideoCancel;
         videoBusy = true;
         videoCancelling = false;
         videoHasOutcome = false;
         videoActiveTaskId = null;
         setVideoBannerError(null);
         clearVideoResult();
-        element("video-result-card").hidden = false;
+        element("result-card").hidden = false;
         setVideoResultVisual("busy", "busy", "上传中");
         element("video-result-title").textContent = "正在上传并校验视频";
         element("video-result-description").textContent = "视频仅上传到本机服务，校验通过后会自动开始分析。";
@@ -1435,6 +1647,12 @@
         let responseReceived = false;
         let taskCreated = false;
         try {
+            if (pendingDetached) {
+                await pendingDetached;
+                if (runId !== videoRunId || !videoBusy) {
+                    return;
+                }
+            }
             const query = new URLSearchParams({ sample_fps: sampleFps, method });
             const response = await fetch(`/api/video?${query.toString()}`, {
                 method: "POST",
@@ -1445,6 +1663,15 @@
             responseReceived = true;
             const parsed = await parseJsonSafely(response);
             if (runId !== videoRunId || !videoBusy) {
+                if (response.ok && parsed.ok && parsed.value && typeof parsed.value === "object"
+                    && !Array.isArray(parsed.value)) {
+                    const stale = parsed.value;
+                    if (typeof stale.task_id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(stale.task_id)
+                        && typeof stale.status === "string" && isVideoTaskStatus(stale.status)
+                        && !isTerminalVideoStatus(stale.status)) {
+                        requestDetachedVideoCancel(stale.task_id);
+                    }
+                }
                 return;
             }
             setConnection(true, serviceName + "已连接");
@@ -1608,132 +1835,6 @@
             timer = window.setTimeout(() => finish(false, new Error("timeout")), timeoutMs);
         });
     }
-    async function setVideoFile(nextFile) {
-        if (videoBusy || videoReading) {
-            return;
-        }
-        const current = ++videoSelectionId;
-        if (!nextFile) {
-            clearVideoSelection();
-            return;
-        }
-        if (!videoCapabilities) {
-            setVideoBannerError("视频分析未启用，无法选择视频。");
-            return;
-        }
-        const problem = VideoLogic.validateVideoFile({
-            name: nextFile.name,
-            type: nextFile.type,
-            size: nextFile.size,
-        }, videoCapabilities);
-        if (problem) {
-            setVideoBannerError(problem);
-            updateVideoControls();
-            return;
-        }
-        setVideoBannerError(null);
-        videoReading = true;
-        updateVideoControls();
-        const previousURL = videoObjectURL;
-        const player = element("video-player");
-        const preview = element("video-preview");
-        const emptyPreview = element("video-empty-preview");
-        const dropzone = element("video-dropzone");
-        const previousPreviewHidden = preview.hidden;
-        const previousEmptyHidden = emptyPreview.hidden;
-        const previousMode = dropzone.dataset.mode ?? "empty";
-        let candidateURL = URL.createObjectURL(nextFile);
-        try {
-            // Chromium defers metadata loading for display:none video elements; keep
-            // the preview visible while probing the local blob and restore on failure.
-            preview.hidden = false;
-            emptyPreview.hidden = true;
-            player.src = candidateURL;
-            player.load();
-            const info = await waitForVideoMetadata(player, 8000);
-            if (current !== videoSelectionId) {
-                preview.hidden = previousPreviewHidden;
-                emptyPreview.hidden = previousEmptyHidden;
-                dropzone.dataset.mode = previousMode;
-                return;
-            }
-            if (videoObjectURL) {
-                URL.revokeObjectURL(videoObjectURL);
-            }
-            videoObjectURL = candidateURL;
-            candidateURL = null;
-            videoFile = nextFile;
-            videoHasOutcome = false;
-            videoCurrentResult = null;
-            clearVideoResult();
-            element("video-result-card").hidden = true;
-            element("video-filename").textContent = nextFile.name;
-            element("video-file-details").textContent =
-                `${VideoLogic.formatBytes(nextFile.size)} · 时长 ${VideoLogic.formatDurationSeconds(info.duration)} · `
-                    + `${info.width} × ${info.height} px`;
-            preview.hidden = false;
-            emptyPreview.hidden = true;
-            dropzone.dataset.mode = "filled";
-            updateVideoControls();
-        }
-        catch {
-            if (current === videoSelectionId) {
-                if (previousURL) {
-                    player.src = previousURL;
-                    player.load();
-                }
-                else {
-                    player.removeAttribute("src");
-                    player.load();
-                }
-                preview.hidden = previousPreviewHidden;
-                emptyPreview.hidden = previousEmptyHidden;
-                dropzone.dataset.mode = previousMode;
-                setVideoBannerError("视频无法在浏览器中预览，请确认文件完整且为浏览器支持的 MP4 编码（如 H.264）。");
-            }
-        }
-        finally {
-            if (candidateURL) {
-                URL.revokeObjectURL(candidateURL);
-            }
-            if (current === videoSelectionId) {
-                videoReading = false;
-                updateVideoControls();
-            }
-        }
-    }
-    function clearVideoSelection() {
-        if (videoBusy || videoReading) {
-            return;
-        }
-        videoSelectionId += 1;
-        stopVideoRequests();
-        videoFile = null;
-        videoHasOutcome = false;
-        setVideoBannerError(null);
-        const player = element("video-player");
-        try {
-            player.pause();
-        }
-        catch {
-            // Ignore pause failures for an unloaded preview.
-        }
-        player.removeAttribute("src");
-        player.load();
-        if (videoObjectURL) {
-            URL.revokeObjectURL(videoObjectURL);
-            videoObjectURL = null;
-        }
-        hideVideoFaceOverlay();
-        element("video-preview").hidden = true;
-        element("video-empty-preview").hidden = false;
-        element("video-dropzone").dataset.mode = "empty";
-        element("video-filename").textContent = "";
-        element("video-file-details").textContent = "";
-        clearVideoResult();
-        element("video-result-card").hidden = true;
-        updateVideoControls();
-    }
     async function connect() {
         if (connecting || busy || videoBusy) {
             return;
@@ -1758,8 +1859,8 @@
             applyRuntimeInfo(model);
             serviceName = metadata.server_preview || externalEntry ? "服务器" : "本机服务";
             element("processing-note").textContent = metadata.server_preview || externalEntry
-                ? "点击识别后上传，仅在服务器内存中处理"
-                : "图片仅在本机处理";
+                ? "点击识别后上传，仅在服务器中处理"
+                : "图片与视频仅在本机处理";
             metadataReady = true;
             maxUploadBytes = metadata.max_upload_bytes || maxUploadBytes;
             const video = isVideoCapabilities(metadata.video) ? metadata.video : null;
@@ -1785,15 +1886,15 @@
     element("choose").addEventListener("click", () => element("file").click());
     element("replace").addEventListener("click", () => element("file").click());
     element("clear").addEventListener("click", () => {
-        setFile(null);
+        void selectInputFile(null);
         element("choose").focus();
     });
     element("file").addEventListener("change", (event) => {
         const input = event.target;
-        const selected = input.files[0];
+        const selected = input.files ? input.files[0] : undefined;
         input.value = "";
         if (selected) {
-            setFile(selected);
+            void selectInputFile(selected);
         }
     });
     for (const type of ["dragenter", "dragover"]) {
@@ -1810,13 +1911,12 @@
     element("dropzone").addEventListener("drop", (event) => {
         event.preventDefault();
         element("dropzone").classList.remove("is-dragging");
-        if (event.dataTransfer.files.length !== 1) {
-            selectionId += 1;
-            reading = false;
-            showError("每次请只放入一张单人照片。");
+        const files = event.dataTransfer ? event.dataTransfer.files : null;
+        if (!files || files.length !== 1) {
+            showSelectionError("每次请只放入一个图片或视频文件。");
             return;
         }
-        setFile(event.dataTransfer.files[0]);
+        void selectInputFile(files[0]);
     });
     for (const type of ["dragover", "drop"]) {
         window.addEventListener(type, (event) => event.preventDefault());
@@ -1839,59 +1939,6 @@
     resultObserver.observe(element("result-title"));
     window.addEventListener("resize", updateResultLink);
     element("reconnect").addEventListener("click", connect);
-    element("video-choose").addEventListener("click", () => {
-        if (!videoBusy && !videoReading) {
-            element("video-file").click();
-        }
-    });
-    element("video-replace").addEventListener("click", () => {
-        if (!videoBusy && !videoReading) {
-            element("video-file").click();
-        }
-    });
-    element("video-clear").addEventListener("click", () => {
-        if (videoBusy || videoReading) {
-            return;
-        }
-        clearVideoSelection();
-        element("video-choose").focus();
-    });
-    element("video-file").addEventListener("change", (event) => {
-        const input = event.target;
-        const selected = input.files ? input.files[0] : undefined;
-        input.value = "";
-        if (selected) {
-            void setVideoFile(selected);
-        }
-    });
-    for (const type of ["dragenter", "dragover"]) {
-        element("video-dropzone").addEventListener(type, (event) => {
-            event.preventDefault();
-            if (videoBusy || videoReading) {
-                return;
-            }
-            element("video-dropzone").classList.add("is-dragging");
-        });
-    }
-    element("video-dropzone").addEventListener("dragleave", (event) => {
-        if (!element("video-dropzone").contains(event.relatedTarget)) {
-            element("video-dropzone").classList.remove("is-dragging");
-        }
-    });
-    element("video-dropzone").addEventListener("drop", (event) => {
-        event.preventDefault();
-        element("video-dropzone").classList.remove("is-dragging");
-        if (videoBusy || videoReading) {
-            return;
-        }
-        const files = event.dataTransfer ? event.dataTransfer.files : null;
-        if (!files || files.length !== 1) {
-            setVideoBannerError("每次请只放入一个 MP4 视频文件。");
-            updateVideoControls();
-            return;
-        }
-        void setVideoFile(files[0]);
-    });
     element("video-analyze").addEventListener("click", () => {
         void startVideoAnalysis();
     });
@@ -1903,13 +1950,23 @@
         cancelRequest();
         if (previewURL) {
             URL.revokeObjectURL(previewURL);
+            previewURL = null;
         }
         if (resultURL) {
             URL.revokeObjectURL(resultURL);
+            resultURL = null;
         }
         const activeVideoTask = videoActiveTaskId;
-        videoSelectionId += 1;
+        const activeVideoRun = videoBusy || videoCancelling;
         stopVideoRequests();
+        const player = element("video-player");
+        try {
+            player.pause();
+        }
+        catch {
+            // Ignore pause failures during page unload.
+        }
+        player.removeAttribute("src");
         if (videoObjectURL) {
             URL.revokeObjectURL(videoObjectURL);
             videoObjectURL = null;
@@ -1918,7 +1975,7 @@
             URL.revokeObjectURL(videoDownloadURL);
             videoDownloadURL = null;
         }
-        if (activeVideoTask) {
+        if (activeVideoTask && activeVideoRun) {
             try {
                 void fetch(`/api/video/${encodeURIComponent(activeVideoTask)}`, {
                     method: "DELETE",
@@ -1930,5 +1987,7 @@
             }
         }
     });
+    clearResult();
+    setInputMode("empty");
     connect();
 })();

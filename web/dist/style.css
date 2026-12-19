@@ -283,8 +283,7 @@ a:focus-visible,
   transition: color var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease);
 }
 
-body:not(:has(#support:target)):not(:has(#try-video:target)) .topnav a[href="#try-image"],
-body:has(#try-video:target):not(:has(#support:target)) .topnav a[href="#try-video"],
+body:not(:has(#support:target)) .topnav a[href="#workspace"],
 body:has(#support:target) .topnav a[href="#support"] {
   background: var(--mint-soft);
   color: var(--mint);
@@ -635,6 +634,7 @@ body:has(#support:target) .topnav a[href="#support"] {
 }
 
 .dropzone[data-mode="filled"] {
+  gap: 12px;
   border-style: solid;
   border-color: var(--line-soft);
   padding: var(--space-3);
@@ -674,10 +674,15 @@ body:has(#support:target) .topnav a[href="#support"] {
 }
 
 .formats {
+  max-width: 38em;
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 11.5px;
+  line-height: 1.65;
   letter-spacing: 0.02em;
+  white-space: pre-line;
+  word-break: keep-all;
+  text-wrap: balance;
 }
 
 .image-preview {
@@ -733,6 +738,7 @@ body:has(#support:target) .topnav a[href="#support"] {
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 11.5px;
+  overflow-wrap: anywhere;
 }
 
 .file-actions {
@@ -926,6 +932,12 @@ select:disabled {
 
 .result-card {
   position: relative;
+  min-width: 0;
+}
+
+#result-image-panel,
+#result-video-panel {
+  display: contents;
 }
 
 .result-zone {
@@ -2323,6 +2335,7 @@ body { transition: background-color 200ms var(--ease), color 200ms var(--ease); 
 }
 
 .video-local-note {
+  margin-top: -4px;
   color: var(--muted);
   font-size: 12px;
   line-height: 1.55;
