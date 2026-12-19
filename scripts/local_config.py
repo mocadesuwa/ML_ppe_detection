@@ -148,9 +148,28 @@ def inference_pipeline(
     device: str | None,
     weights: str | None,
     face_weights: str = FACE_WEIGHTS,
+    *,
+    require_release: bool = False,
 ) -> GogglesYoloClassifier:
     model = local.get("model", {})
     face = project_path(model.get("face", face_weights))
+    if require_release:
+        if "experiment" in local:
+            raise ValueError(
+                "Round 7 demo server uses the fixed release weights; "
+                "remove experiment from configs/local.yaml"
+            )
+        if weights is not None:
+            raise ValueError("Round 7 demo server does not accept custom classifier weights")
+        for component, key, value in (
+            ("face", "face", face),
+            ("classifier", "classifier", project_path(model.get("classifier", CLASSIFIER_WEIGHTS))),
+            ("reverse", "reverse", project_path(model["reverse"]) if "reverse" in model else None),
+        ):
+            if value is not None and not weights_manifest.is_release_weight_path(value, component):
+                raise ValueError(
+                    f"Round 7 demo server requires release weights for model.{key}: {model.get(key)!r}"
+                )
     if weights is None and "experiment" in local:
         weights = f"results/{local['experiment']}/formal/weights/best.pt"
     classifier = project_path(

@@ -34,6 +34,7 @@ from scripts import ds_training_io as ds_io
 from scripts import r5_augment
 from scripts import r5_preregistration as r5_prereg
 from scripts.local_config import device_name
+from src.inference import weights_manifest
 from src.common import (
     load_yaml,
     local_caches,
@@ -118,12 +119,12 @@ NEW_STRUCTURE_REQUIRED_FIELDS = (
     "metadata_versions_sha256",
     "structure_sha256",
 )
-PRODUCTION_CLASSIFIER = "weights/goggles-yolo11n-cls-course300.pt"
+PRODUCTION_CLASSIFIER = "weights/goggles.pt"
 PRODUCTION_CLASSIFIER_SHA = "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3"
-FACE_WEIGHTS = "weights/yolov8n-face.onnx"
+FACE_WEIGHTS = "weights/face.onnx"
 FACE_SHA = "fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046"
 INITIAL_WEIGHTS = "results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt"
-REVERSE_WEIGHTS = "weights/goggles-reverse-type.pt"
+REVERSE_WEIGHTS = "weights/reverse.pt"
 REVERSE_SHA = "18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626"
 SELECTION_RULE = (
     "val end-to-end correct desc, not_wearing false positives asc, wearing F1 desc, "
@@ -273,9 +274,12 @@ def validate_experiment_config(
         raise ValueError(f"Stable source originals root must be {expected_originals}")
     if data_path == expected_holdout or data_path.name == "test":
         raise ValueError("Refusing to use a test-only path as training data")
-    face_path = (base / plan["face_weights"]).resolve() if not Path(plan["face_weights"]).is_absolute() else Path(plan["face_weights"]).resolve()
-    if face_path != (base / FACE_WEIGHTS).resolve():
+    resolved_face = weights_manifest.classify_weight_path(plan["face_weights"], "face", root=base)
+    if resolved_face != FACE_WEIGHTS:
         raise ValueError(f"Training face detector weights must be {FACE_WEIGHTS}")
+    # Frozen experiment configs keep their historical alias strings; normalize
+    # to the standard path so archived legacy alias files are not required.
+    plan["face_weights"] = FACE_WEIGHTS
 
     geometry = str(plan.get("crop_geometry", "production"))
     if geometry not in {"production", "tight_eye_v1"}:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -26,6 +27,22 @@ CLASSIFIER_WEIGHTS = weights_manifest.PRODUCTION_PATHS["classifier"]
 REVERSE_WEIGHTS = weights_manifest.PRODUCTION_PATHS["reverse"]
 FACE_SHA = weights_manifest.FACE_SHA
 CLASSIFIER_SHA = weights_manifest.CLASSIFIER_SHA
+DEFAULT_CV_THREADS = 8
+DEFAULT_TORCH_THREADS = 2
+_THREAD_COUNT_LIMITS = (1, 64)
+
+
+def _configured_thread_count(env_name: str, default: int) -> int:
+    """Read an optional integer thread override, clamped to 1..64 on invalid range."""
+    raw = os.environ.get(env_name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        return default
+    low, high = _THREAD_COUNT_LIMITS
+    return max(low, min(high, value))
 
 
 class GogglesYoloClassifier:
@@ -38,6 +55,9 @@ class GogglesYoloClassifier:
         self.classifier_weights = classifier_weights.resolve()
         self.face_digest = sha256(self.face_weights)
         self.classifier_digest = sha256(self.classifier_weights)
+        # Cache safe release metadata once per pipeline; runtime_info() is called
+        # by /api/models and must not re-read the manifest on every request.
+        self._release_metadata = weights_manifest.classifier_metadata(self.classifier_digest)
         self.requested_device = requested_device
         self.reverse_weights = reverse_weights
         self.reverse_model: tuple[YOLO, int] | None = None
@@ -49,7 +69,7 @@ class GogglesYoloClassifier:
 
     def runtime_info(self) -> dict[str, str]:
         """Return safe runtime metadata (never local paths)."""
-        metadata = weights_manifest.classifier_metadata(self.classifier_digest)
+        metadata = self._release_metadata
         return {
             "model_version": metadata["model_version"],
             "training_dataset": metadata["training_dataset"],
@@ -62,10 +82,15 @@ class GogglesYoloClassifier:
             return
         try:
             local_caches()
+            import cv2
             import torch
             from ultralytics import YOLO
 
-            torch.set_num_threads(2)
+            # ultralytics resets OpenCV threading on import; re-apply the configured value.
+            cv2.setNumThreads(_configured_thread_count("GOGGLES_CV_THREADS", DEFAULT_CV_THREADS))
+            torch.set_num_threads(
+                _configured_thread_count("GOGGLES_TORCH_THREADS", DEFAULT_TORCH_THREADS)
+            )
             if sha256(self.classifier_weights) != self.classifier_digest:
                 raise RuntimeError("YOLO classifier weights changed before loading")
             classifier = YOLO(str(self.classifier_weights), task="classify")
@@ -99,7 +124,7 @@ class GogglesYoloClassifier:
             import cv2
             import numpy as np
 
-            cv2.setNumThreads(2)
+            cv2.setNumThreads(_configured_thread_count("GOGGLES_CV_THREADS", DEFAULT_CV_THREADS))
             weights = self.face_weights.read_bytes()
             if hashlib.sha256(weights).hexdigest() != self.face_digest:
                 raise RuntimeError("YOLO face weights changed before loading")
@@ -200,10 +225,9 @@ def create_inference_pipeline(
             canonical = weights_manifest.classify_weight_path(value, component, root=manifest_root)
         if canonical is None:
             return Path(value).resolve(), False
-        path = Path(value)
-        if not path.is_absolute():
-            path = manifest_root / path
-        return path.resolve(), True
+        # Canonical and legacy release aliases always resolve to the manifest's
+        # standard path, so archived legacy alias files are never required.
+        return (manifest_root / canonical).resolve(), True
 
     reverse, reverse_release = resolve(reverse_weights, "reverse")
     if not reverse.is_file() or sha256(reverse) != reverse_sha:

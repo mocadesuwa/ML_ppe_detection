@@ -726,4 +726,4 @@ class FaceStageTests(unittest.TestCase):
         self.assertIn("dataset/faces", help_text)
         self.assertIn("Legacy", help_text)
         self.assertIn("review.csv", help_text)
-        self.assertIn("weights/yolov8n-face.onnx", help_text)
+        self.assertIn("weights/face.onnx", help_text)

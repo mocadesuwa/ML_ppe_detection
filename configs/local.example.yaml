@@ -45,6 +45,6 @@ val:
 #   train: dataset/goggles
 #   holdout: dataset/goggles/test
 # model:
-#   face: weights/yolov8n-face.onnx
-#   classifier: weights/goggles-yolo11n-cls-course300.pt
-#   reverse: weights/goggles-reverse-type.pt
+#   face: weights/face.onnx
+#   classifier: weights/goggles.pt
+#   reverse: weights/reverse.pt

@@ -1,15 +1,21 @@
-"""Strict loader and safe lookup helpers for the published weights manifest.
+"""Strict loader and safe lookup helpers for the single-demo weights manifest.
 
-The manifest (``weights/manifest.json``, schema v1) is the single entry point
-for the standard release weight names.  Validation is fail-closed: malformed
-JSON, schema drift, unsafe paths, missing files or mismatched SHA-256 digests
-all raise ``ValueError``.  Lookup helpers only expose safe metadata fields
-(version/training dataset/role), never local filesystem paths.
+The manifest (``weights/manifest.json``, schema v1) describes the single
+resident demo pipeline: three production weights (face detection, goggles
+classifier and reverse-eyewear exclusion) under their standard paths, plus
+documentation-only offline evidence.  Validation is fail-closed for the three
+production weights: malformed JSON, schema drift, unsafe paths, missing active
+files, published-SHA drift or mismatched SHA-256/size values all raise
+``ValueError``.  Offline evidence (legacy alias copies, rollback classifier,
+unused base weights and historical candidate notes) is never loaded or
+validated as an active weight.
+
+Lookup helpers only expose safe metadata fields (version/training dataset/role),
+never local filesystem paths.
 """
 from __future__ import annotations
 
 import json
-import math
 import re
 from pathlib import Path
 from typing import Any
@@ -19,13 +25,11 @@ from src.common import ROOT, sha256
 MANIFEST_REL = "weights/manifest.json"
 MANIFEST_SCHEMA_VERSION = 1
 
-# Fixed published release hashes (docs/releases/production-2026-12-16.md and
-# docs/releases/production-2026-12-09.md).  The manifest must never drift from
-# these values.
+# Fixed published release hashes (docs/releases/production-2026-12-16.md).  The
+# manifest must never drift from these values.
 FACE_SHA = "fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046"
 CLASSIFIER_SHA = "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3"
 REVERSE_SHA = "18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626"
-ROLLBACK_CLASSIFIER_SHA = "2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645"
 
 PRODUCTION_PATHS: dict[str, str] = {
     "face": "weights/face.onnx",
@@ -40,6 +44,9 @@ FIXED_PRODUCTION_SHA256: dict[str, str] = {
 COMPONENT_BY_PRODUCTION_PATH: dict[str, str] = {
     path: component for component, path in PRODUCTION_PATHS.items()
 }
+# Documentation-only compatibility aliases.  Legacy files were archived to
+# .archive/weights/offline/; path resolution maps these strings to the canonical
+# standard paths without requiring the old files to exist.
 LEGACY_WEIGHT_ALIASES: dict[str, str] = {
     "weights/yolov8n-face.onnx": "weights/face.onnx",
     "weights/goggles-yolo11n-cls-course300.pt": "weights/goggles.pt",
@@ -53,10 +60,8 @@ LEGACY_ALIASES_BY_COMPONENT: dict[str, tuple[str, ...]] = {
     )
     for component in PRODUCTION_PATHS
 }
-ROLLBACK_CLASSIFIER_PATH = "weights/goggles-yolo11n-cls-reverse-v1.pt"
-FIXED_ROLLBACK_SHA256: dict[str, str] = {
-    ROLLBACK_CLASSIFIER_PATH: ROLLBACK_CLASSIFIER_SHA,
-}
+REQUIRED_MANIFEST_FIELDS = ("release", "weights", "offline_evidence", "compatibility")
+REMOVED_ACTIVE_FIELDS = ("candidates", "initialization", "rollback")
 UNREGISTERED = "unregistered"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _RELEASE_STRING_FIELDS = ("id", "label", "status", "model_name", "architecture")
@@ -219,7 +224,11 @@ def _validate_production_weights(
                     raise ValueError(f"Duplicate weights manifest legacy path: {safe}")
                 seen_legacy.add(safe)
                 canonical = LEGACY_WEIGHT_ALIASES.get(safe)
-                if canonical is not None and canonical != path:
+                if canonical is None:
+                    raise ValueError(
+                        f"Weights manifest legacy path {safe} is not a registered documentation alias"
+                    )
+                if canonical != path:
                     raise ValueError(
                         f"Weights manifest legacy path {safe} does not alias {path}"
                     )
@@ -236,208 +245,12 @@ def _validate_production_weights(
         raise ValueError(f"Weights manifest is missing production paths: {missing}")
 
 
-def _rollback_entries(rollback: object) -> list[dict[str, Any]]:
-    if isinstance(rollback, dict):
-        entries = [rollback]
-    elif isinstance(rollback, list):
-        entries = rollback
-    else:
-        raise ValueError("Weights manifest rollback must be an object or list of objects")
-    if not entries:
-        raise ValueError("Weights manifest rollback must not be empty")
-    normalized: list[dict[str, Any]] = []
-    for index, entry in enumerate(entries):
-        if not isinstance(entry, dict):
-            raise ValueError(f"Weights manifest rollback[{index}] must be an object")
-        normalized.append(entry)
-    return normalized
-
-
-def _validate_rollback(rollback: object, root: Path, *, verify_files: bool) -> None:
-    entries = _rollback_entries(rollback)
-    seen_paths: set[str] = set()
-    for index, entry in enumerate(entries):
-        label = f"rollback[{index}]"
-        path = _safe_weight_rel(entry.get("path"), f"{label}.path")
-        if path in seen_paths:
-            raise ValueError(f"Duplicate weights manifest rollback path: {path}")
-        seen_paths.add(path)
-        digest = entry.get("sha256")
-        if not _is_sha256(digest):
-            raise ValueError(f"Invalid weights manifest sha256 for {label}: {digest!r}")
-        expected_sha = FIXED_ROLLBACK_SHA256.get(path)
-        if expected_sha is None or digest != expected_sha:
-            raise ValueError(
-                f"Weights manifest rollback SHA-256 drift for {path}: manifest={digest} published={expected_sha}"
-            )
-        bytes_value = entry.get("bytes")
-        if not isinstance(bytes_value, int) or isinstance(bytes_value, bool) or bytes_value < 0:
-            raise ValueError(f"Invalid weights manifest bytes for {label}: {bytes_value!r}")
-        _require_nonempty_str(entry.get("version"), f"{label}.version")
-        _training_dataset_id(entry.get("training_dataset"), f"{label}.training_dataset")
-        if "release" in entry:
-            _release_id(entry.get("release"), f"{label}.release")
-        _validate_file_entry(
-            root,
-            path,
-            digest,
-            bytes_value,
-            label=f"{label}.{path}",
-            verify_files=verify_files,
-        )
-
-
-def _safe_repo_rel(value: object, label: str) -> str:
-    if not isinstance(value, str) or not value or value != value.strip():
-        raise ValueError(f"Invalid weights manifest path {label}: {value!r}")
-    if "\\" in value or value.startswith("/") or re.match(r"^[A-Za-z]:", value):
-        raise ValueError(f"Weights manifest path {label} must be repository-relative: {value!r}")
-    parts = value.split("/")
-    if any(part in ("", ".", "..") for part in parts):
-        raise ValueError(f"Unsafe weights manifest path {label}: {value!r}")
-    return value
-
-
-def _validate_threshold_value(value: object, label: str, depth: int = 0) -> None:
-    if value is None or isinstance(value, bool):
-        return
-    if isinstance(value, (int, float)):
-        if not math.isfinite(value):
-            raise ValueError(f"Invalid ensemble candidate threshold {label}: {value!r}")
-        return
-    if isinstance(value, dict):
-        if depth >= 4:
-            raise ValueError(f"Invalid ensemble candidate threshold {label}: {value!r}")
-        for key, item in value.items():
-            if not isinstance(key, str) or not key.strip():
-                raise ValueError(f"Invalid ensemble candidate threshold key {label}: {key!r}")
-            _validate_threshold_value(item, f"{label}.{key}", depth + 1)
-        return
-    if isinstance(value, list):
-        if depth >= 4:
-            raise ValueError(f"Invalid ensemble candidate threshold {label}: {value!r}")
-        for index, item in enumerate(value):
-            _validate_threshold_value(item, f"{label}[{index}]", depth + 1)
-        return
-    if isinstance(value, str) and value.strip():
-        return
-    raise ValueError(f"Invalid ensemble candidate threshold {label}: {value!r}")
-
-
-def _validate_ensemble_candidate(
-    entry: dict[str, Any], index: int, root: Path, *, verify_files: bool
-) -> None:
-    label = f"candidates[{index}]"
-    for field in (
-        "id",
-        "kind",
-        "component",
-        "eligible_default",
-        "status",
-        "members",
-        "aggregation",
-        "thresholds",
-        "reverse",
-        "notes",
-    ):
-        if field not in entry:
-            raise ValueError(f"Ensemble candidate missing required field: {label}.{field}")
-    _require_nonempty_str(entry.get("id"), f"{label}.id")
-    if entry.get("kind") != "ensemble":
-        raise ValueError(f"Ensemble candidate kind must be 'ensemble': {label}.kind")
-    if entry.get("component") != "classifier":
-        raise ValueError(f"Ensemble candidate component must be 'classifier': {label}.component")
-    if entry.get("eligible_default") is not False:
-        raise ValueError(f"Ensemble candidate eligible_default must be false: {label}.eligible_default")
-    _require_nonempty_str(entry.get("status"), f"{label}.status")
-    notes = entry.get("notes")
-    if isinstance(notes, str):
-        _require_nonempty_str(notes, f"{label}.notes")
-    elif isinstance(notes, list) and notes:
-        for note_index, note in enumerate(notes):
-            _require_nonempty_str(note, f"{label}.notes[{note_index}]")
-    else:
-        raise ValueError(f"Invalid ensemble candidate notes: {label}.notes")
-    members = entry.get("members")
-    if not isinstance(members, list) or not members:
-        raise ValueError(f"Ensemble candidate members must be a non-empty list: {label}.members")
-    seen_paths: set[str] = set()
-    seen_shas: set[str] = set()
-    for member_index, member in enumerate(members):
-        member_label = f"{label}.members[{member_index}]"
-        if not isinstance(member, dict):
-            raise ValueError(f"Ensemble candidate member must be an object: {member_label}")
-        for field in ("path", "sha256", "role"):
-            if field not in member:
-                raise ValueError(f"Ensemble candidate member missing required field: {member_label}.{field}")
-        path = _safe_repo_rel(member.get("path"), f"{member_label}.path")
-        if path in seen_paths:
-            raise ValueError(f"Duplicate ensemble candidate member path: {path}")
-        seen_paths.add(path)
-        digest = member.get("sha256")
-        if not _is_sha256(digest):
-            raise ValueError(f"Invalid weights manifest sha256 for {member_label}: {digest!r}")
-        if digest in seen_shas:
-            raise ValueError(f"Duplicate ensemble candidate member sha256: {digest}")
-        seen_shas.add(digest)
-        _require_nonempty_str(member.get("role"), f"{member_label}.role")
-        resolved = _resolve_under_root(root, path, f"{member_label}.path")
-        if not resolved.is_file():
-            raise ValueError(f"Ensemble candidate member file is missing: {path}")
-        if "bytes" in member:
-            bytes_value = member.get("bytes")
-            if not isinstance(bytes_value, int) or isinstance(bytes_value, bool) or bytes_value < 0:
-                raise ValueError(f"Invalid weights manifest bytes for {member_label}: {bytes_value!r}")
-            if resolved.stat().st_size != bytes_value:
-                raise ValueError(
-                    f"Weights manifest bytes mismatch for {member_label}: {path} "
-                    f"actual={resolved.stat().st_size} expected={bytes_value}"
-                )
-        if verify_files:
-            actual_sha = sha256(resolved)
-            if actual_sha != digest:
-                raise ValueError(
-                    f"Weights manifest SHA-256 mismatch for {member_label}: {path} "
-                    f"actual={actual_sha} expected={digest}"
-                )
-    aggregation = entry.get("aggregation")
-    if not isinstance(aggregation, dict):
-        raise ValueError(f"Ensemble candidate aggregation must be an object: {label}.aggregation")
-    if aggregation.get("method") != "mean_probabilities":
-        raise ValueError(
-            f"Ensemble candidate aggregation.method must be 'mean_probabilities': {label}.aggregation.method"
-        )
-    if aggregation.get("labels") != ["not_wearing", "wearing"]:
-        raise ValueError(
-            f"Ensemble candidate aggregation.labels must be ['not_wearing', 'wearing']: {label}.aggregation.labels"
-        )
-    thresholds = entry.get("thresholds")
-    if not isinstance(thresholds, dict) or not thresholds:
-        raise ValueError(f"Ensemble candidate thresholds must be a non-empty object: {label}.thresholds")
-    for key, value in thresholds.items():
-        if not isinstance(key, str) or not key.strip():
-            raise ValueError(f"Invalid ensemble candidate threshold key: {label}.thresholds.{key!r}")
-        _validate_threshold_value(value, f"{label}.thresholds.{key}")
-    reverse = entry.get("reverse")
-    if not isinstance(reverse, dict):
-        raise ValueError(f"Ensemble candidate reverse must be an object: {label}.reverse")
-    if not isinstance(reverse.get("enabled"), bool):
-        raise ValueError(f"Ensemble candidate reverse.enabled must be a boolean: {label}.reverse.enabled")
-    policy = _require_nonempty_str(reverse.get("policy"), f"{label}.reverse.policy")
-    if reverse["enabled"] and policy != "existing_veto":
-        raise ValueError(
-            f"Ensemble candidate reverse.policy must be 'existing_veto' when enabled: {label}.reverse.policy"
-        )
-
-
-def _validate_candidates(candidates: object, root: Path, *, verify_files: bool) -> None:
-    if not isinstance(candidates, list):
-        raise ValueError("Weights manifest candidates must be a list")
-    for index, entry in enumerate(candidates):
-        if not isinstance(entry, dict):
-            raise ValueError(f"Weights manifest candidates[{index}] must be an object")
-        if entry.get("kind") == "ensemble":
-            _validate_ensemble_candidate(entry, index, root, verify_files=verify_files)
+def _validate_offline_evidence(offline_evidence: object) -> None:
+    """Validate only the documentation container; never load or hash its files."""
+    if not isinstance(offline_evidence, dict) or not offline_evidence:
+        raise ValueError("Weights manifest offline_evidence must be a non-empty object")
+    if offline_evidence.get("loaded_as_active_weights") not in (None, False):
+        raise ValueError("Weights manifest offline_evidence must not be marked as active weights")
 
 
 def _validate_manifest_payload(
@@ -448,15 +261,15 @@ def _validate_manifest_payload(
     schema_version = data.get("schema_version")
     if type(schema_version) is not int or schema_version != MANIFEST_SCHEMA_VERSION:
         raise ValueError(f"Unsupported weights manifest schema_version: {schema_version!r}")
-    for key in ("release", "weights", "rollback", "candidates", "initialization", "compatibility"):
+    for key in REQUIRED_MANIFEST_FIELDS:
         if key not in data:
             raise ValueError(f"Weights manifest missing required field: {key}")
+    for key in REMOVED_ACTIVE_FIELDS:
+        if key in data:
+            raise ValueError(f"Weights manifest must not contain legacy active field: {key}")
     _validate_release(data["release"])
     _validate_production_weights(data["weights"], root, verify_files=verify_files)
-    _validate_rollback(data["rollback"], root, verify_files=verify_files)
-    _validate_candidates(data["candidates"], root, verify_files=verify_files)
-    if not isinstance(data["initialization"], (list, dict)):
-        raise ValueError("Weights manifest initialization must be a list or object")
+    _validate_offline_evidence(data["offline_evidence"])
     if not isinstance(data["compatibility"], (str, list, dict)):
         raise ValueError("Weights manifest compatibility must be a string, list or object")
     return data
@@ -471,7 +284,8 @@ def load_manifest(
     """Read and strictly validate ``weights/manifest.json``.
 
     Raises ``ValueError`` on any missing file, malformed schema, path escape,
-    published-SHA drift, missing weight file or weight SHA/size mismatch.
+    published-SHA drift, missing production weight file or weight SHA/size
+    mismatch.  Offline evidence is never validated as an active weight.
     """
     if path is not None:
         manifest_file = Path(path)
@@ -537,9 +351,11 @@ def lookup_by_digest(
     path: Path | None = None,
     root: Path | None = None,
 ) -> dict[str, str] | None:
-    """Return safe metadata for the entry matching ``digest`` (or ``None``).
+    """Return safe metadata for an active production digest (or ``None``).
 
-    Only safe fields are returned; local filesystem paths are never exposed.
+    Only active production entries are returned; offline evidence and unknown
+    digests return ``None``.  Only safe fields are returned; local filesystem
+    paths are never exposed.
     """
     if not _is_sha256(digest):
         raise ValueError(f"Invalid weight digest: {digest!r}")
@@ -548,9 +364,6 @@ def lookup_by_digest(
     for entry in manifest.get("weights", []):
         if isinstance(entry, dict) and entry.get("sha256") == digest:
             return _safe_entry_info(entry, "production")
-    for entry in _rollback_entries(manifest.get("rollback")):
-        if entry.get("sha256") == digest:
-            return _safe_entry_info(entry, "rollback")
     return None
 
 
@@ -561,7 +374,7 @@ def classifier_metadata(
     path: Path | None = None,
     root: Path | None = None,
 ) -> dict[str, str]:
-    """Safe classifier metadata for runtime_info; unknown/invalid -> unregistered."""
+    """Safe classifier metadata for runtime_info; unknown/offline/invalid -> unregistered."""
     try:
         info = lookup_by_digest(digest, manifest, path=path, root=root)
     except (OSError, ValueError, TypeError):
@@ -579,7 +392,9 @@ def classify_weight_path(
 ) -> str | None:
     """Map a canonical or legacy release path to its canonical relative path.
 
-    Returns ``None`` for custom/candidate paths or a path for another component.
+    Legacy aliases map to the canonical standard path even when the legacy file
+    has been archived offline.  Returns ``None`` for custom/candidate/rollback
+    paths or a path for another component.
     """
     if component not in PRODUCTION_PATHS:
         raise ValueError(f"Unknown weight component: {component!r}")

@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 SOURCE = "dataset/originals"
 DATASET = "dataset/faces"
-BASELINE = "weights/yolov8n-face.onnx"
+BASELINE = "weights/face.onnx"
 SPLITS = ("train", "val")
 EXPECTED_SPLIT_COUNTS = {"train": 210, "val": 45}
 EXPECTED_TOTAL = 255
@@ -833,7 +833,7 @@ def main() -> None:
         "--prelabel-model",
         default=BASELINE,
         help=(
-            "Legacy-only ONNX face prelabel weights used by prepare (default: weights/yolov8n-face.onnx). "
+            "Legacy-only ONNX face prelabel weights used by prepare (default: weights/face.onnx). "
             "Never used to recreate or overwrite the frozen DS-REF-01 dataset/faces."
         ),
     )

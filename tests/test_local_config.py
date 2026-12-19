@@ -76,6 +76,14 @@ class LocalConfigTests(unittest.TestCase):
             self.assertEqual(factory.call_args.kwargs["classifier_weights"], project_path("override.pt"))
 
     def test_canonical_and_legacy_model_paths_are_treated_as_release_defaults(self) -> None:
+        for legacy in (
+            "weights/yolov8n-face.onnx",
+            "weights/goggles-yolo11n-cls-course300.pt",
+            "weights/goggles-reverse-type.pt",
+        ):
+            self.assertFalse(project_path(legacy).exists())
+        for standard in ("weights/face.onnx", "weights/goggles.pt", "weights/reverse.pt"):
+            self.assertTrue(project_path(standard).is_file())
         path_sets = (
             {
                 "face": "weights/face.onnx",
@@ -135,6 +143,33 @@ class LocalConfigTests(unittest.TestCase):
         )
         self.assertEqual(legacy.runtime_info()["model_version"], "course300-20261216")
         self.assertEqual(legacy.runtime_info()["training_dataset"], "course300_20261216")
+
+    def test_server_require_release_rejects_experiment_and_custom_weights(self) -> None:
+        for local in (
+            {"experiment": "run_2"},
+            {"device": "cpu", "model": {"classifier": "custom.pt"}},
+            {"device": "cpu", "model": {"face": "results/x/formal/weights/best.pt"}},
+            {"device": "cpu", "model": {"reverse": "results/x/reverse.pt"}},
+        ):
+            with self.subTest(local=local), self.assertRaisesRegex(ValueError, "Round 7 demo server"):
+                local_config.inference_pipeline(local, None, None, require_release=True)
+        with patch.object(local_config, "create_inference_pipeline") as factory:
+            local_config.inference_pipeline(
+                {
+                    "device": "cpu",
+                    "model": {
+                        "face": "weights/face.onnx",
+                        "classifier": "weights/goggles.pt",
+                        "reverse": "weights/reverse.pt",
+                    },
+                },
+                None,
+                None,
+                require_release=True,
+            )
+            factory.assert_called_once_with(
+                "cpu", face_weights=None, classifier_weights=None, reverse_weights=None
+            )
 
     def test_bad_settings_cannot_start_training_or_select_an_invalid_run(self) -> None:
         for text in ("train: {start: true}", "experiment: ../bad", "val: {resize_oversize: 'false'}"):

@@ -459,7 +459,7 @@ def select_group_oof_oversample(
 
 # ----------------------------- E10 reverse three-arm sandbox spec -----------------------------
 
-PRODUCTION_REVERSE_WEIGHTS = "weights/goggles-reverse-type.pt"
+PRODUCTION_REVERSE_WEIGHTS = "weights/reverse.pt"
 PRODUCTION_REVERSE_SHA = "18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626"
 E10_ARMS = ("reverse_off", "reverse_on_legacy", "reverse_on_candidate")
 LEGACY_REVERSE_POLICY: dict[str, Any] = {

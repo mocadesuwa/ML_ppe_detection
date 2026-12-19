@@ -2,6 +2,22 @@
 
 在仓库根目录使用项目 Python 环境运行。训练参数集中在 [goggles_yolo.yaml](goggles_yolo.yaml)，其中的路径相对于仓库根目录。
 
+## 单一演示配置（course300-20261216）
+
+网页、单图/批量预测与开发集验证共用 `src/inference/goggles_yolo.py` 的 `create_inference_pipeline()` 和同一套常驻单管线（单 worker 只加载一套固定模型，不提供模型选择/切换 UI，不启用多模型或 S2/ensemble）。活跃配置只使用 `weights/` 下三条标准权重：
+
+| 角色 | 标准路径 | 文档别名（旧名，仅历史兼容） | SHA-256 | 字节 |
+| --- | --- | --- | --- | ---: |
+| 人脸定位 | `weights/face.onnx` | `weights/yolov8n-face.onnx` | `fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046` | 12139175 |
+| 佩戴分类 | `weights/goggles.pt` | `weights/goggles-yolo11n-cls-course300.pt` | `23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3` | 3189378 |
+| 反向排除 | `weights/reverse.pt` | `weights/goggles-reverse-type.pt` | `18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626` | 3202337 |
+
+- `weights/manifest.json` 为简化后的 schema v1 单一演示清单：`release` + 三条 `weights` 生产条目（标准路径/SHA/字节/文档别名 `legacy_paths`）+ `offline_evidence`（回滚与历史证据 SHA/说明，不加载不校验为活跃权重）+ `compatibility`；不再包含顶层 `candidates`、`initialization`、`rollback` 等活跃登记字段。
+- `weights/` 仅保留上述三条标准权重、`manifest.json`、`README.md`（可留 `.gitkeep`）。旧名别名副本、回滚分类权重（`goggles-yolo11n-cls-reverse-v1.pt`，SHA-256 `2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645`，3,199,713 字节）与无引用基础权重（`yolo11n.pt`、`yolo26n.pt`）已离线归档到 `.archive/weights/offline/`，校验/恢复清单为 `.archive/weights/offline/CHECKSUMS.json`（记录原/新相对路径、字节、SHA-256、原因、恢复方法）。默认入口不自动加载回滚或候选权重；历史候选与 S2 证据仅保留在 `results/`，不自动升级。
+- 旧别名参数（`weights/yolov8n-face.onnx`、`weights/goggles-yolo11n-cls-course300.pt`、`weights/goggles-reverse-type.pt`）会被 `create_inference_pipeline()` / `classify_weight_path()` 解析到标准名并做发布 SHA 校验，旧文件离线后仍可用；冻结 `configs/experiments/**` 保持原样且可复现。
+- 校验归档与标准权重：`.venv\Scripts\python.exe -B -X utf8 -m scripts.verify_r5_assets --root .`。恢复旧名副本仅在显式历史复现时从 `.archive/weights/offline/` 复制回 `weights/` 并核对 SHA-256/字节；回滚需先停止本机服务/worker、显式授权后从归档复制回分类权重并核对 SHA、按 `docs/releases/production-2026-12-09.md` 切换并回归，不自动触发。
+- 推理加载线程默认 OpenCV `8`（环境变量 `GOGGLES_CV_THREADS` 覆盖）、PyTorch `2`（`GOGGLES_TORCH_THREADS` 覆盖），覆盖值为整数并按 `1..64` clamp；阈值、有效性门控、反向排除和输出字段保持现役不变。完整权重/归档说明见 [weights/README.md](../weights/README.md)。
+
 预检、训练和验证均需固定实验名：第二阶段用 `--name <实验名>` 或 `train.name`，第一阶段用 `--stage face --name <实验名>` 或 `face_train.name`/`face_val.name`；留空或写 `auto` 会在预检时报错（自动编号已禁用）。
 
 训练第一阶段人脸框时，默认使用 DS-REF-01 现役 `dataset/faces/data.yaml`（255 图/255 标签，真实人脸框 `0: face`，train 210 / val 45，无 test）与来源目录 `dataset/originals`；用 `python -m scripts.train --stage face` 预检，追加 `--start` 才启动。预检/训练前按 `dataset/metadata/` 复核图像、标签、相对路径 `data.yaml`、逐图审核 approved 证据和文件哈希（fail-closed），只读不改写冻结数据，也不要求 `dataset/faces/review.csv` 或 `images/test`。详见[第一阶段训练说明](../docs/face_stage_training.md)。本机参数只需填在 `local.yaml` 的 `face_train:` 中，未填写则使用内置默认值，但 `face_train.name` 必须显式指定固定实验名（或用 `--name`），留空或写 `auto` 会报错。本机 `model.face` 只负责选用已导出的兼容 ONNX，不会启动检测训练。
@@ -59,7 +75,7 @@ server:
 
 | 操作 | 所需文件 |
 | --- | --- |
-| 训练预检（不带 `--start`） | `dataset/goggles/`：`manifest.csv`、`groups.json` 与各划分分类图；`dataset/originals/`（`images/`、`sources.csv`、`licenses.json`）；`dataset/faces/data.yaml` 与 `dataset/metadata/versions.json`、`checksums.json` 等现役清单；人脸定位权重 `weights/yolov8n-face.onnx`；初始分类权重 `results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt`。第一阶段另核对 `dataset/faces` 与 metadata 审核/哈希绑定。 |
+| 训练预检（不带 `--start`） | `dataset/goggles/`：`manifest.csv`、`groups.json` 与各划分分类图；`dataset/originals/`（`images/`、`sources.csv`、`licenses.json`）；`dataset/faces/data.yaml` 与 `dataset/metadata/versions.json`、`checksums.json` 等现役清单；人脸定位权重 `weights/face.onnx`；初始分类权重 `results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt`。第一阶段另核对 `dataset/faces` 与 metadata 审核/哈希绑定。 |
 | 正式训练（带 `--start`） | 同上，另需可用的 CUDA PyTorch；第一阶段 `--start` 前同样只读校验冻结数据。 |
 | 开发验证 | DS-REF-01 `dataset/goggles`（`val` 分区）、`dataset/faces`（`val` 45 张）和三份[推理权重](../README.md#快速开始)；指定 `--weights` 时只替换主分类权重。 |
 | 单图或批量预测 | 三份[推理权重](../README.md#快速开始)和待识别原图，不需要训练数据。 |

@@ -86,20 +86,68 @@ class GogglesYoloTests(unittest.TestCase):
         )
         self.assertNotIn(str(Path.cwd()), json.dumps(model.runtime_info()))
 
-    def test_legacy_aliases_are_accepted_and_validated_as_release_weights(self):
+    def test_legacy_aliases_resolve_to_canonical_standard_weights_without_old_files(self):
+        legacy_paths = (
+            Path("weights/yolov8n-face.onnx"),
+            Path("weights/goggles-yolo11n-cls-course300.pt"),
+            Path("weights/goggles-reverse-type.pt"),
+        )
+        self.assertFalse(any(path.exists() for path in legacy_paths))
         model = yolo.create_inference_pipeline(
             "cpu",
-            face_weights=Path("weights/yolov8n-face.onnx"),
-            classifier_weights=Path("weights/goggles-yolo11n-cls-course300.pt"),
-            reverse_weights=Path("weights/goggles-reverse-type.pt"),
+            face_weights=legacy_paths[0],
+            classifier_weights=legacy_paths[1],
+            reverse_weights=legacy_paths[2],
         )
-        self.assertEqual(model.face_weights.name, "yolov8n-face.onnx")
-        self.assertEqual(model.classifier_weights.name, "goggles-yolo11n-cls-course300.pt")
-        self.assertEqual(model.reverse_weights.name, "goggles-reverse-type.pt")
+        self.assertEqual(model.face_weights, Path(yolo.FACE_WEIGHTS).resolve())
+        self.assertEqual(model.classifier_weights, Path(yolo.CLASSIFIER_WEIGHTS).resolve())
+        self.assertEqual(model.reverse_weights, Path(yolo.REVERSE_WEIGHTS).resolve())
+        self.assertEqual(model.face_weights.name, "face.onnx")
+        self.assertEqual(model.classifier_weights.name, "goggles.pt")
+        self.assertEqual(model.reverse_weights.name, "reverse.pt")
         self.assertEqual(model.face_digest, yolo.FACE_SHA)
         self.assertEqual(model.classifier_digest, yolo.CLASSIFIER_SHA)
         self.assertEqual(model.runtime_info()["model_version"], "course300-20261216")
         self.assertEqual(model.runtime_info()["training_dataset"], "course300_20261216")
+
+    def test_runtime_thread_configuration_defaults_and_env_override(self):
+        import os
+
+        self.assertEqual(yolo.DEFAULT_CV_THREADS, 8)
+        self.assertEqual(yolo.DEFAULT_TORCH_THREADS, 2)
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(yolo._configured_thread_count("GOGGLES_CV_THREADS", yolo.DEFAULT_CV_THREADS), 8)
+            self.assertEqual(
+                yolo._configured_thread_count("GOGGLES_TORCH_THREADS", yolo.DEFAULT_TORCH_THREADS), 2
+            )
+        cases = (
+            ("GOGGLES_CV_THREADS", "4", 4),
+            ("GOGGLES_CV_THREADS", "0", 1),
+            ("GOGGLES_CV_THREADS", "-3", 1),
+            ("GOGGLES_CV_THREADS", "999", 64),
+            ("GOGGLES_CV_THREADS", "not-an-int", 8),
+            ("GOGGLES_TORCH_THREADS", "8", 8),
+            ("GOGGLES_TORCH_THREADS", "0", 1),
+            ("GOGGLES_TORCH_THREADS", "bad", 2),
+        )
+        for name, raw, expected in cases:
+            with self.subTest(name=name, raw=raw), patch.dict(os.environ, {name: raw}):
+                default = 8 if name == "GOGGLES_CV_THREADS" else 2
+                self.assertEqual(yolo._configured_thread_count(name, default), expected)
+        fake_torch = SimpleNamespace(set_num_threads=Mock())
+        with patch.dict(os.environ, {"GOGGLES_TORCH_THREADS": "5"}), patch.dict(
+            sys.modules,
+            {
+                "torch": fake_torch,
+                "ultralytics": SimpleNamespace(
+                    YOLO=Mock(return_value=SimpleNamespace(names={0: "wearing", 1: "not_wearing"}))
+                ),
+            },
+        ), patch.object(yolo, "local_caches", return_value=None):
+            model = self.model
+            model.classifier = None
+            model._load_classifier()
+        fake_torch.set_num_threads.assert_called_once_with(5)
 
     def test_default_factory_fails_closed_when_manifest_missing_or_drifted(self):
         temporary = tempfile.TemporaryDirectory()

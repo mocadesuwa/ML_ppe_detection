@@ -1,4 +1,4 @@
-"""Fail-closed tests for the weights manifest loader and runtime metadata."""
+"""Fail-closed tests for the single-demo weights manifest loader and runtime metadata."""
 from __future__ import annotations
 
 import copy
@@ -16,6 +16,8 @@ from PIL import Image
 
 from src.inference import goggles_reverse, goggles_yolo, weights_manifest as wm
 
+ROLLBACK_SHA = "2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645"
+
 
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -32,7 +34,6 @@ class WeightsManifestTests(unittest.TestCase):
             "weights/face.onnx": b"fixture-face-bytes",
             "weights/goggles.pt": b"fixture-classifier-bytes",
             "weights/reverse.pt": b"fixture-reverse-bytes",
-            "weights/goggles-yolo11n-cls-reverse-v1.pt": b"fixture-rollback-bytes",
         }
         for relative, payload in self.payloads.items():
             (self.root / relative).write_bytes(payload)
@@ -89,22 +90,24 @@ class WeightsManifestTests(unittest.TestCase):
                     "training_dataset": "course300_20261216",
                 },
             ],
-            "rollback": {
-                "role": "rollback",
-                "component": "classifier",
-                "id": "goggles-reverse-v1",
-                "path": wm.ROLLBACK_CLASSIFIER_PATH,
-                "legacy_paths": [],
-                "sha256": _sha(self.payloads[wm.ROLLBACK_CLASSIFIER_PATH]),
-                "bytes": len(self.payloads[wm.ROLLBACK_CLASSIFIER_PATH]),
-                "format": "pt",
-                "release": "f067beb27e23-reverse-v1",
-                "version": "f067beb27e23-reverse-v1",
-                "training_dataset": "unknown",
+            "offline_evidence": {
+                "archive_root": ".archive/weights/offline",
+                "checksums_path": ".archive/weights/offline/CHECKSUMS.json",
+                "loaded_as_active_weights": False,
+                "rollback": {
+                    "role": "rollback",
+                    "component": "classifier",
+                    "id": "goggles-reverse-v1",
+                    "original_path": "weights/goggles-yolo11n-cls-reverse-v1.pt",
+                    "archived_path": ".archive/weights/offline/goggles-yolo11n-cls-reverse-v1.pt",
+                    "sha256": ROLLBACK_SHA,
+                    "bytes": 3199713,
+                    "version": "f067beb27e23-reverse-v1",
+                    "training_dataset": "unknown",
+                },
+                "notes": "fixture offline evidence; never loaded as active weights",
             },
-            "candidates": [],
-            "initialization": [],
-            "compatibility": {},
+            "compatibility": {"single_demo_pipeline": True, "notes": ["fixture"]},
         }
         self.manifest_path = self.weights / "manifest.json"
         self.write_manifest()
@@ -116,9 +119,6 @@ class WeightsManifestTests(unittest.TestCase):
             "weights/reverse.pt": _sha(self.payloads["weights/reverse.pt"]),
         }
 
-    def expected_rollback(self) -> dict[str, str]:
-        return {wm.ROLLBACK_CLASSIFIER_PATH: _sha(self.payloads[wm.ROLLBACK_CLASSIFIER_PATH])}
-
     def write_manifest(self, overrides: dict | None = None) -> None:
         payload = copy.deepcopy(self.manifest)
         if overrides:
@@ -126,20 +126,23 @@ class WeightsManifestTests(unittest.TestCase):
         self.manifest_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
     def patch_fixed(self):
-        return (
-            patch.dict(wm.FIXED_PRODUCTION_SHA256, self.expected_production(), clear=True),
-            patch.dict(wm.FIXED_ROLLBACK_SHA256, self.expected_rollback(), clear=True),
-        )
+        return patch.dict(wm.FIXED_PRODUCTION_SHA256, self.expected_production(), clear=True)
 
     def load_fixture(self) -> dict:
-        production_patch, rollback_patch = self.patch_fixed()
-        with production_patch, rollback_patch:
+        with self.patch_fixed():
             return wm.load_manifest(self.manifest_path)
 
     def test_real_manifest_loads_and_lookup_is_safe(self) -> None:
         manifest = wm.load_manifest()
         self.assertEqual(manifest["schema_version"], 1)
         self.assertEqual(manifest["release"]["id"], "course300-20261216")
+        self.assertEqual(
+            set(manifest),
+            {"schema_version", "release", "weights", "offline_evidence", "compatibility"},
+        )
+        for removed in ("candidates", "initialization", "rollback"):
+            self.assertNotIn(removed, manifest)
+        self.assertFalse(manifest["offline_evidence"]["loaded_as_active_weights"])
         self.assertEqual(
             {entry["path"] for entry in manifest["weights"]},
             {"weights/face.onnx", "weights/goggles.pt", "weights/reverse.pt"},
@@ -160,6 +163,7 @@ class WeightsManifestTests(unittest.TestCase):
                 entry["sha256"],
                 wm.production_sha256(components[canonical], manifest=manifest),
             )
+            self.assertFalse((wm.project_root() / legacy).exists())
 
         classifier = wm.lookup_by_digest(wm.CLASSIFIER_SHA)
         self.assertIsNotNone(classifier)
@@ -176,13 +180,12 @@ class WeightsManifestTests(unittest.TestCase):
         self.assertNotIn(".onnx", serialized)
         self.assertNotIn(str(Path.cwd()), serialized)
 
-        rollback = wm.lookup_by_digest(wm.ROLLBACK_CLASSIFIER_SHA)
-        self.assertIsNotNone(rollback)
-        assert rollback is not None
-        self.assertEqual(rollback["role"], "rollback")
-        self.assertEqual(rollback["version"], "f067beb27e23-reverse-v1")
-        self.assertEqual(rollback["training_dataset"], "unknown")
-        self.assertNotIn("path", rollback)
+        # Offline/rollback digests are never loaded or exposed as production metadata.
+        self.assertIsNone(wm.lookup_by_digest(ROLLBACK_SHA))
+        self.assertEqual(
+            wm.classifier_metadata(ROLLBACK_SHA),
+            {"model_version": "unregistered", "training_dataset": "unregistered"},
+        )
         self.assertIsNone(wm.lookup_by_digest("0" * 64))
         with self.assertRaises(ValueError):
             wm.lookup_by_digest("not-a-digest")
@@ -207,8 +210,7 @@ class WeightsManifestTests(unittest.TestCase):
         self.assertEqual(manifest["schema_version"], 1)
 
     def test_missing_files_tampered_sha_and_bytes_fail_closed(self) -> None:
-        production_patch, rollback_patch = self.patch_fixed()
-        with production_patch, rollback_patch:
+        with self.patch_fixed():
             # Missing production file.
             face = self.root / "weights/face.onnx"
             original = face.read_bytes()
@@ -230,22 +232,28 @@ class WeightsManifestTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "bytes mismatch"):
                 wm.load_manifest(self.manifest_path)
             self.write_manifest()
-
-            # Missing rollback file.
-            rollback_path = self.root / wm.ROLLBACK_CLASSIFIER_PATH
-            rollback_bytes = rollback_path.read_bytes()
-            rollback_path.unlink()
-            with self.assertRaisesRegex(ValueError, "file is missing"):
-                wm.load_manifest(self.manifest_path)
-            rollback_path.write_bytes(rollback_bytes)
-            rollback_path.write_bytes(b"Y" * len(rollback_bytes))
-            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
-                wm.load_manifest(self.manifest_path)
-            rollback_path.write_bytes(rollback_bytes)
             self.assertEqual(wm.load_manifest(self.manifest_path)["schema_version"], 1)
 
+    def test_offline_evidence_files_are_not_required_or_validated_as_active_weights(self) -> None:
+        with self.patch_fixed():
+            # No legacy alias/rollback archive files exist in this fixture; loading still succeeds.
+            self.assertFalse((self.root / ".archive").exists())
+            manifest = wm.load_manifest(self.manifest_path)
+            self.assertIn("rollback", manifest["offline_evidence"])
+            # Pointing offline evidence at nonexistent/hypothetical paths does not affect active validation.
+            mutated = copy.deepcopy(self.manifest)
+            mutated["offline_evidence"]["rollback"]["archived_path"] = ".archive/weights/offline/missing.pt"
+            mutated["offline_evidence"]["rollback"]["sha256"] = "0" * 64
+            self.write_manifest(mutated)
+            loaded = wm.load_manifest(self.manifest_path)
+            self.assertEqual(
+                loaded["offline_evidence"]["rollback"]["archived_path"],
+                ".archive/weights/offline/missing.pt",
+            )
+            self.write_manifest()
+
     def test_invalid_schema_fields_paths_and_drift_fail_closed(self) -> None:
-        with self.patch_fixed()[0], self.patch_fixed()[1]:
+        with self.patch_fixed():
             cases: list[tuple[str, dict, str]] = []
 
             def add(name: str, mutator, pattern: str) -> None:
@@ -272,10 +280,17 @@ class WeightsManifestTests(unittest.TestCase):
             add("undoctor-dataset", lambda p: p["weights"][0].pop("training_dataset"), "training_dataset")
             add("legacy-unsafe", lambda p: p["weights"][0].update(legacy_paths=["../legacy.onnx"]), "Unsafe weights manifest path")
             add("legacy-cross-component", lambda p: p["weights"][1].update(legacy_paths=["weights/yolov8n-face.onnx"]), "does not alias")
-            add("rollback-empty", lambda p: p.update(rollback=[]), "must not be empty")
-            add("rollback-path", lambda p: p["rollback"].update(path="weights/other.pt"), "rollback SHA-256 drift")
-            add("candidates-type", lambda p: p.update(candidates={}), "candidates must be a list")
-            add("initialization-type", lambda p: p.update(initialization="x"), "initialization must be a list or object")
+            add("legacy-unknown", lambda p: p["weights"][0].update(legacy_paths=["weights/other.onnx"]), "not a registered documentation alias")
+            add("offline-type", lambda p: p.update(offline_evidence=[]), "offline_evidence must be a non-empty object")
+            add(
+                "offline-active",
+                lambda p: p["offline_evidence"].update(loaded_as_active_weights=True),
+                "must not be marked as active weights",
+            )
+            add("compatibility-type", lambda p: p.update(compatibility=3), "compatibility must be a string, list or object")
+            add("removed-candidates", lambda p: p.update(candidates=[]), "legacy active field: candidates")
+            add("removed-initialization", lambda p: p.update(initialization=[]), "legacy active field: initialization")
+            add("removed-rollback", lambda p: p.update(rollback={}), "legacy active field: rollback")
 
             # Manifest SHA drift: entry claims the digest of a different, valid file.
             def drift(payload: dict) -> None:
@@ -292,6 +307,7 @@ class WeightsManifestTests(unittest.TestCase):
             self.assertEqual(wm.load_manifest(self.manifest_path)["schema_version"], 1)
 
     def test_legacy_alias_mapping_and_release_path_classification(self) -> None:
+        self.assertFalse(any((self.root / legacy).exists() for legacy in wm.LEGACY_WEIGHT_ALIASES))
         for legacy, canonical in wm.LEGACY_WEIGHT_ALIASES.items():
             component = {
                 "weights/face.onnx": "face",
@@ -306,152 +322,12 @@ class WeightsManifestTests(unittest.TestCase):
                 self.assertTrue(wm.is_release_weight_path(legacy, component, root=self.root))
                 other = next(c for c in ("face", "classifier", "reverse") if c != component)
                 self.assertIsNone(wm.classify_weight_path(legacy, other, root=self.root))
+        self.assertEqual(wm.classify_weight_path("weights/face.onnx", "face", root=self.root), "weights/face.onnx")
+        self.assertIsNone(wm.classify_weight_path("weights/goggles-yolo11n-cls-reverse-v1.pt", "classifier", root=self.root))
         self.assertIsNone(wm.classify_weight_path("results/candidate.pt", "classifier", root=self.root))
         self.assertIsNone(
             wm.classify_weight_path(self.root / "results/candidate.pt", "classifier", root=self.root)
         )
-
-    def _ensemble_candidate(self) -> dict:
-        member_payloads = {
-            "results/r6_ensemble/member_a.pt": b"ensemble-member-a",
-            "results/r6_ensemble/member_b.pt": b"ensemble-member-b",
-        }
-        members = []
-        for relative, payload in member_payloads.items():
-            target = self.root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(payload)
-            members.append({"path": relative, "sha256": _sha(payload), "role": "classifier_member"})
-        return {
-            "id": "r6-s2-ensemble-preview",
-            "kind": "ensemble",
-            "component": "classifier",
-            "eligible_default": False,
-            "status": "candidate_preview",
-            "members": members,
-            "aggregation": {"method": "mean_probabilities", "labels": ["not_wearing", "wearing"]},
-            "thresholds": {"wearing": 0.60, "unknown": {"rule": "max_probability_lt", "value": 0.55}},
-            "reverse": {"enabled": True, "policy": "existing_veto"},
-            "notes": "val-selected preview; not released; historical test access recorded",
-        }
-
-    def test_ensemble_candidate_schema_validates_members_without_changing_defaults(self) -> None:
-        candidate = self._ensemble_candidate()
-        self.write_manifest({"candidates": [candidate]})
-        production_patch, rollback_patch = self.patch_fixed()
-        with production_patch, rollback_patch:
-            manifest = wm.load_manifest(self.manifest_path)
-            # Candidate members are validated but never exposed as production metadata.
-            member_sha = candidate["members"][0]["sha256"]
-            self.assertIsNone(wm.lookup_by_digest(member_sha, manifest))
-            # A weights/-prefixed member path is also a valid repository-relative path.
-            updated = copy.deepcopy(candidate)
-            updated["members"][1] = {
-                "path": "weights/goggles.pt",
-                "sha256": _sha(self.payloads["weights/goggles.pt"]),
-                "role": "shared_release_member",
-            }
-            self.write_manifest({"candidates": [updated]})
-            self.assertEqual(wm.load_manifest(self.manifest_path)["candidates"][0]["id"], candidate["id"])
-        self.write_manifest()
-
-    def test_round6_s2_candidate_shape_is_accepted(self) -> None:
-        legacy_name = "weights/goggles-yolo11n-cls-course300.pt"
-        (self.root / legacy_name).write_bytes(self.payloads["weights/goggles.pt"])
-        member_paths = ["results/r6_ensemble/member_a.pt", "results/r6_ensemble/member_b.pt"]
-        base = self._ensemble_candidate()
-        members = list(base["members"])
-        members.append(
-            {
-                "path": legacy_name,
-                "sha256": _sha(self.payloads["weights/goggles.pt"]),
-                "role": "member",
-            }
-        )
-        for member in members[:2]:
-            member["role"] = "member"
-        candidate = {
-            "id": "round6-s2-ens3-binary60",
-            "kind": "ensemble",
-            "role": "candidate",
-            "component": "classifier",
-            "eligible_default": False,
-            "status": "not_released_nonreal_holdout_target_not_met",
-            "members": members,
-            "aggregation": {"method": "mean_probabilities", "labels": ["not_wearing", "wearing"]},
-            "thresholds": {"wearing": 0.60, "else": "not_wearing", "unknown": None},
-            "reverse": {"enabled": True, "policy": "existing_veto"},
-            "notes": ["val-selected preview", "not released; historical test accessed"],
-        }
-        self.write_manifest({"candidates": [candidate]})
-        production_patch, rollback_patch = self.patch_fixed()
-        with production_patch, rollback_patch:
-            manifest = wm.load_manifest(self.manifest_path)
-        self.assertEqual(manifest["candidates"][0]["id"], "round6-s2-ens3-binary60")
-        self.assertEqual(len(manifest["candidates"][0]["members"]), 3)
-        self.assertIsNone(wm.lookup_by_digest(members[0]["sha256"], manifest))
-        self.assertEqual(
-            wm.lookup_by_digest(_sha(self.payloads["weights/goggles.pt"]), manifest)["role"],
-            "production",
-        )
-        self.write_manifest()
-
-    def test_invalid_ensemble_candidate_fails_closed(self) -> None:
-        base_candidate = self._ensemble_candidate()
-        production_patch, rollback_patch = self.patch_fixed()
-        with production_patch, rollback_patch:
-            cases: list[tuple[str, dict, str]] = []
-
-            def add_case(name: str, mutator, pattern: str) -> None:
-                candidate = copy.deepcopy(base_candidate)
-                mutator(candidate)
-                cases.append((name, {"candidates": [candidate]}, pattern))
-
-            add_case("eligible-default", lambda c: c.update(eligible_default=True), "eligible_default must be false")
-            add_case("component", lambda c: c.update(component="face_detection"), "component must be 'classifier'")
-            add_case("missing-status", lambda c: c.pop("status"), "missing required field")
-            add_case("missing-notes", lambda c: c.pop("notes"), "missing required field")
-            add_case("empty-notes", lambda c: c.update(notes="  "), "notes")
-            add_case("members-empty", lambda c: c.update(members=[]), "members must be a non-empty list")
-            add_case("member-missing-role", lambda c: c["members"][0].pop("role"), "missing required field")
-            add_case("member-absolute", lambda c: c["members"][0].update(path="C:/tmp/member.pt"), "repository-relative")
-            add_case("member-escape", lambda c: c["members"][0].update(path="../member.pt"), "Unsafe")
-            add_case(
-                "member-missing-file",
-                lambda c: c["members"][0].update(path="results/r6_ensemble/missing.pt"),
-                "file is missing",
-            )
-            add_case(
-                "member-sha-mismatch",
-                lambda c: c["members"][0].update(sha256="0" * 64),
-                "SHA-256 mismatch",
-            )
-            add_case("member-bad-sha", lambda c: c["members"][0].update(sha256="xyz"), "Invalid weights manifest sha256")
-            add_case("member-duplicate-path", lambda c: c["members"][1].update(path=c["members"][0]["path"]), "Duplicate ensemble candidate member path")
-            add_case("member-duplicate-sha", lambda c: c["members"][1].update(sha256=c["members"][0]["sha256"]), "Duplicate ensemble candidate member sha256")
-            add_case("aggregation-method", lambda c: c["aggregation"].update(method="median"), "mean_probabilities")
-            add_case("aggregation-labels", lambda c: c["aggregation"].update(labels=["wearing", "not_wearing"]), "aggregation.labels")
-            add_case("thresholds-empty", lambda c: c.update(thresholds={}), "thresholds must be a non-empty object")
-            add_case("thresholds-nan", lambda c: c.update(thresholds={"wearing": float("nan")}), "Invalid ensemble candidate threshold")
-            add_case("thresholds-object-invalid-key", lambda c: c.update(thresholds={"": 0.6}), "Invalid ensemble candidate threshold key")
-            add_case("reverse-enabled", lambda c: c["reverse"].update(enabled="yes"), "reverse.enabled must be a boolean")
-            add_case("reverse-policy", lambda c: c["reverse"].update(policy="promote"), "reverse.policy must be 'existing_veto'")
-            for name, override, pattern in cases:
-                with self.subTest(name=name):
-                    self.write_manifest(override)
-                    with self.assertRaisesRegex(ValueError, pattern):
-                        wm.load_manifest(self.manifest_path)
-
-            # Member-weighted files are re-hashed on the full load path.
-            self.write_manifest({"candidates": [base_candidate]})
-            member_path = self.root / base_candidate["members"][0]["path"]
-            original = member_path.read_bytes()
-            member_path.write_bytes(b"X" * len(original))
-            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
-                wm.load_manifest(self.manifest_path)
-            member_path.write_bytes(original)
-            self.write_manifest()
-            self.assertEqual(wm.load_manifest(self.manifest_path)["schema_version"], 1)
 
 
 class RuntimeInfoTests(unittest.TestCase):
@@ -497,6 +373,13 @@ class RuntimeInfoTests(unittest.TestCase):
             self.assertNotIn(forbidden, serialized)
         # runtime_info returns fresh dictionaries each call.
         self.assertIsNot(model.runtime_info(), info)
+
+    def test_runtime_info_uses_cached_metadata_without_reloading_manifest(self) -> None:
+        model = self.make_custom_model()
+        with patch.object(wm, "classifier_metadata", side_effect=AssertionError("manifest reload")):
+            info = model.runtime_info()
+        self.assertEqual(info["model_version"], "unregistered")
+        self.assertEqual(info["training_dataset"], "unregistered")
 
     def test_device_selected_once_at_init_and_reused(self) -> None:
         with patch.object(goggles_yolo, "select_device", return_value=1) as select, patch(

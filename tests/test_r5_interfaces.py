@@ -283,7 +283,7 @@ class E10ReverseSandboxTests(unittest.TestCase):
             interfaces.reverse_sandbox_record(candidate_file, role="legacy", root=root)
         with self.assertRaisesRegex(ValueError, "Legacy reverse SHA"):
             interfaces.reverse_sandbox_record(
-                "weights/goggles-reverse-type.pt", role="legacy", sha256_value="0" * 64, root=root
+                interfaces.PRODUCTION_REVERSE_WEIGHTS, role="legacy", sha256_value="0" * 64, root=root
             )
         legacy = interfaces.production_reverse_record(root=root)
         self.assertEqual(legacy["sha256"], interfaces.PRODUCTION_REVERSE_SHA)

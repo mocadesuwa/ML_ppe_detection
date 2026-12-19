@@ -178,28 +178,22 @@ FROZEN_SNAPSHOT_EXPECTED: tuple[dict[str, str], ...] = (
 
 RELEASED_WEIGHTS: tuple[dict[str, str], ...] = (
     {
-        "role": "face_localization",
-        "path": "weights/yolov8n-face.onnx",
+        "role": "production_face_localization",
+        "path": "weights/face.onnx",
         "sha256": "fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046",
         "release_record": "docs/releases/production-2026-12-16.md",
     },
     {
-        "role": "classifier_course300",
-        "path": "weights/goggles-yolo11n-cls-course300.pt",
+        "role": "production_classifier_course300",
+        "path": "weights/goggles.pt",
         "sha256": "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3",
         "release_record": "docs/releases/production-2026-12-16.md",
     },
     {
-        "role": "reverse_type",
-        "path": "weights/goggles-reverse-type.pt",
+        "role": "production_reverse_type",
+        "path": "weights/reverse.pt",
         "sha256": "18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626",
         "release_record": "docs/releases/production-2026-12-16.md",
-    },
-    {
-        "role": "rollback_classifier",
-        "path": "weights/goggles-yolo11n-cls-reverse-v1.pt",
-        "sha256": "2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645",
-        "release_record": "docs/releases/production-2026-12-09.md",
     },
 )
 
@@ -218,7 +212,21 @@ MANIFEST_LEGACY_ALIASES = {
 MANIFEST_LEGACY_BY_CANONICAL = {
     canonical: legacy for legacy, canonical in MANIFEST_LEGACY_ALIASES.items()
 }
-MANIFEST_ROLLBACK_PATH = "weights/goggles-yolo11n-cls-reverse-v1.pt"
+MANIFEST_REQUIRED_FIELDS = ("release", "weights", "offline_evidence", "compatibility")
+MANIFEST_REMOVED_ACTIVE_FIELDS = ("candidates", "initialization", "rollback")
+MANIFEST_LEGACY_EXPECTED_SHAS = {
+    "weights/face.onnx": "fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046",
+    "weights/goggles.pt": "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3",
+    "weights/reverse.pt": "18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626",
+}
+OFFLINE_ARCHIVE_REL = ".archive/weights/offline"
+OFFLINE_CHECKSUMS_REL = ".archive/weights/offline/CHECKSUMS.json"
+OFFLINE_ROLLBACK_ORIGINAL_PATH = "weights/goggles-yolo11n-cls-reverse-v1.pt"
+OFFLINE_ROLLBACK_ARCHIVED_PATH = ".archive/weights/offline/goggles-yolo11n-cls-reverse-v1.pt"
+OFFLINE_ROLLBACK_SHA = "2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645"
+OFFLINE_BASE_PATHS = ("weights/yolo11n.pt", "weights/yolo26n.pt")
+WEIGHTS_DIR_ALLOWED_FILES = ("face.onnx", "goggles.pt", "reverse.pt", "manifest.json", "README.md", ".gitkeep")
+WEIGHTS_DIR_REQUIRED_FILES = ("face.onnx", "goggles.pt", "reverse.pt", "manifest.json", "README.md")
 
 PATH_MAP_REL = "dataset/path_map.v1.json"
 
@@ -351,6 +359,183 @@ def _select_indices(total: int, limit: int | None) -> list[int]:
 # ---------------------------------------------------------------------------
 
 
+def _check_weights_directory(root: Path) -> tuple[list[str], dict[str, Any]]:
+    """Verify weights/ contains only the single-demo assets and manifest docs."""
+    issues: list[str] = []
+    weights_dir = root / "weights"
+    forbidden = sorted(
+        set(MANIFEST_LEGACY_ALIASES)
+        | {OFFLINE_ROLLBACK_ORIGINAL_PATH}
+        | set(OFFLINE_BASE_PATHS)
+    )
+    report: dict[str, Any] = {
+        "path": "weights",
+        "exists": weights_dir.is_dir(),
+        "allowed_files": list(WEIGHTS_DIR_ALLOWED_FILES),
+        "required_files": list(WEIGHTS_DIR_REQUIRED_FILES),
+        "entries": [],
+        "forbidden_present": [],
+        "ok": False,
+    }
+    if not weights_dir.is_dir():
+        issues.append("weights_dir_missing: weights")
+        return issues, report
+    for path in sorted(weights_dir.rglob("*")):
+        relative = path.relative_to(root).as_posix()
+        entry = {
+            "path": relative,
+            "is_dir": path.is_dir(),
+            "bytes": path.stat().st_size if path.is_file() else None,
+        }
+        report["entries"].append(entry)
+        if path.is_dir():
+            issues.append(f"weights_dir_unexpected_directory: {relative}")
+            continue
+        inner = path.relative_to(weights_dir).as_posix()
+        if inner not in WEIGHTS_DIR_ALLOWED_FILES:
+            issues.append(f"weights_dir_unexpected_file: {relative}")
+    for name in WEIGHTS_DIR_REQUIRED_FILES:
+        if not (weights_dir / name).is_file():
+            issues.append(f"weights_dir_missing_required: weights/{name}")
+    for relative in forbidden:
+        if (root / relative).exists():
+            report["forbidden_present"].append(relative)
+            issues.append(f"offline_weight_present_in_weights: {relative}")
+    report["ok"] = not issues
+    return issues, report
+
+
+def check_offline_archive(root: Path) -> dict[str, Any]:
+    """Validate .archive/weights/offline/CHECKSUMS.json when the archive exists."""
+    root = Path(root)
+    issues: list[str] = []
+    warnings: list[str] = []
+    archive_dir = root / OFFLINE_ARCHIVE_REL
+    checksums_path = root / OFFLINE_CHECKSUMS_REL
+    details: dict[str, Any] = {
+        "archive_dir": OFFLINE_ARCHIVE_REL,
+        "checksums_path": OFFLINE_CHECKSUMS_REL,
+        "exists": checksums_path.is_file(),
+        "archive_exists": archive_dir.is_dir(),
+        "entries": [],
+        "schema_version": None,
+    }
+    if not archive_dir.exists() and not checksums_path.exists():
+        warnings.append("offline_archive_absent")
+        return _result(issues, warnings, details)
+    if not archive_dir.is_dir():
+        issues.append(f"offline_archive_dir_missing: {OFFLINE_ARCHIVE_REL}")
+        return _result(issues, warnings, details)
+    if not checksums_path.is_file():
+        issues.append(f"offline_checksums_missing: {OFFLINE_CHECKSUMS_REL}")
+        return _result(issues, warnings, details)
+    try:
+        payload = _read_json(checksums_path)
+    except (OSError, ValueError) as error:
+        issues.append(f"offline_checksums_invalid_json: {error}")
+        return _result(issues, warnings, details)
+    if not isinstance(payload, dict):
+        issues.append("offline_checksums_root_not_object")
+        return _result(issues, warnings, details)
+    schema_version = payload.get("schema_version")
+    details["schema_version"] = schema_version
+    if schema_version is not None and schema_version != 1:
+        issues.append(f"offline_checksums_schema_invalid: {schema_version!r}")
+    files = payload.get("files")
+    if not isinstance(files, list) or not files:
+        issues.append("offline_checksums_files_invalid: expected non-empty list")
+        return _result(issues, warnings, details)
+    listed_archived: set[str] = set()
+    seen_original: set[str] = set()
+    for index, item in enumerate(files):
+        label = f"offline_checksums.files[{index}]"
+        if not isinstance(item, dict):
+            issues.append(f"offline_checksum_entry_invalid: {label} must be object")
+            continue
+        original = item.get("original_path")
+        archived = item.get("archived_path")
+        digest = item.get("sha256")
+        bytes_value = item.get("bytes")
+        reason = item.get("reason")
+        restore = item.get("restore_method")
+        entry_ok = True
+        if not _safe_rel_path(original) or not original.startswith("weights/"):
+            issues.append(f"offline_checksum_entry_invalid: {label}.original_path={original!r}")
+            entry_ok = False
+        if (
+            not _safe_rel_path(archived)
+            or not archived.startswith(OFFLINE_ARCHIVE_REL + "/")
+            or archived != f"{OFFLINE_ARCHIVE_REL}/{Path(original).name}"
+        ):
+            issues.append(f"offline_checksum_entry_invalid: {label}.archived_path={archived!r}")
+            entry_ok = False
+        if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
+            issues.append(f"offline_checksum_entry_invalid: {label}.sha256={digest!r}")
+            entry_ok = False
+        if not isinstance(bytes_value, int) or isinstance(bytes_value, bool) or bytes_value < 0:
+            issues.append(f"offline_checksum_entry_invalid: {label}.bytes={bytes_value!r}")
+            entry_ok = False
+        if not isinstance(reason, str) or not reason.strip():
+            issues.append(f"offline_checksum_entry_invalid: {label}.reason")
+            entry_ok = False
+        if not isinstance(restore, str) or not restore.strip():
+            issues.append(f"offline_checksum_entry_invalid: {label}.restore_method")
+            entry_ok = False
+        if not entry_ok:
+            continue
+        assert isinstance(original, str) and isinstance(archived, str)
+        assert isinstance(digest, str) and isinstance(bytes_value, int)
+        if original in seen_original:
+            issues.append(f"offline_checksum_duplicate_original: {original}")
+        seen_original.add(original)
+        if archived in listed_archived:
+            issues.append(f"offline_checksum_duplicate_archived: {archived}")
+        listed_archived.add(archived)
+        archived_path = root / archived
+        archived_exists = archived_path.is_file()
+        actual_sha = sha256_file(archived_path) if archived_exists else None
+        actual_bytes = archived_path.stat().st_size if archived_exists else None
+        matches = bool(archived_exists and actual_sha == digest and actual_bytes == bytes_value)
+        if not archived_exists:
+            issues.append(f"offline_archived_file_missing: {archived}")
+        else:
+            if actual_bytes != bytes_value:
+                issues.append(
+                    f"offline_archived_bytes_mismatch: {archived} actual={actual_bytes} expected={bytes_value}"
+                )
+            if actual_sha != digest:
+                issues.append(
+                    f"offline_archived_sha_mismatch: {archived} actual={actual_sha} expected={digest}"
+                )
+        original_exists = (root / original).is_file()
+        if original_exists:
+            issues.append(f"offline_original_present_in_weights: {original}")
+        details["entries"].append(
+            {
+                "original_path": original,
+                "archived_path": archived,
+                "expected_sha256": digest,
+                "actual_sha256": actual_sha,
+                "expected_bytes": bytes_value,
+                "actual_bytes": actual_bytes,
+                "exists": archived_exists,
+                "matches_expected": matches,
+                "original_in_weights": original_exists,
+            }
+        )
+    if archive_dir.is_dir():
+        for path in sorted(archive_dir.iterdir()):
+            relative = path.relative_to(root).as_posix()
+            if path.is_file() and path == checksums_path:
+                continue
+            if path.is_dir():
+                issues.append(f"offline_archive_unexpected_directory: {relative}")
+            elif relative not in listed_archived:
+                issues.append(f"offline_archive_unlisted_file: {relative}")
+    details["ok"] = not issues
+    return _result(issues, warnings, details)
+
+
 def _check_weights_manifest(
     root: Path,
     expected_by_canonical: dict[str, str],
@@ -368,6 +553,7 @@ def _check_weights_manifest(
         "production": [],
         "legacy": [],
         "rollback": None,
+        "offline_evidence": {"present": False},
         "issues": manifest_issues,
     }
     if not manifest_path.is_file():
@@ -383,14 +569,20 @@ def _check_weights_manifest(
         payload = None
 
     entries_by_path: dict[str, dict[str, Any]] = {}
+    legacy_paths_by_canonical: dict[str, list[str]] = {}
     if isinstance(payload, dict):
         schema_version = payload.get("schema_version")
         report["schema_version"] = schema_version
         if type(schema_version) is not int or schema_version != WEIGHTS_MANIFEST_SCHEMA_VERSION:
             manifest_issues.append(f"weights_manifest_schema_invalid: {schema_version!r}")
-        for key in ("release", "weights", "rollback", "candidates", "initialization", "compatibility"):
+        for key in MANIFEST_REQUIRED_FIELDS:
             if key not in payload:
                 manifest_issues.append(f"weights_manifest_schema_invalid: missing {key}")
+        for key in MANIFEST_REMOVED_ACTIVE_FIELDS:
+            if key in payload:
+                manifest_issues.append(
+                    f"weights_manifest_schema_invalid: legacy active field present {key}"
+                )
         release = payload.get("release")
         if not isinstance(release, dict):
             manifest_issues.append("weights_manifest_release_invalid: expected object")
@@ -406,10 +598,16 @@ def _check_weights_manifest(
                     value = dataset.get(field)
                     if not isinstance(value, str) or not value.strip():
                         manifest_issues.append(f"weights_manifest_release_invalid: training_dataset.{field}")
-        if not isinstance(payload.get("candidates"), list):
-            manifest_issues.append("weights_manifest_schema_invalid: candidates must be list")
-        if not isinstance(payload.get("initialization"), (list, dict)):
-            manifest_issues.append("weights_manifest_schema_invalid: initialization must be list or object")
+        offline = payload.get("offline_evidence")
+        if not isinstance(offline, dict) or not offline:
+            manifest_issues.append("weights_manifest_offline_evidence_invalid: expected non-empty object")
+        else:
+            report["offline_evidence"]["present"] = True
+            report["offline_evidence"]["loaded_as_active_weights"] = offline.get("loaded_as_active_weights")
+            if offline.get("loaded_as_active_weights") not in (None, False):
+                manifest_issues.append(
+                    "weights_manifest_offline_evidence_invalid: loaded_as_active_weights must be false"
+                )
         if not isinstance(payload.get("compatibility"), (str, list, dict)):
             manifest_issues.append("weights_manifest_schema_invalid: compatibility must be string/list/object")
 
@@ -446,6 +644,7 @@ def _check_weights_manifest(
             if not isinstance(legacy_paths, list):
                 manifest_issues.append(f"weights_manifest_legacy_invalid[{path}]: legacy_paths must be list")
             else:
+                seen_legacy: set[str] = set()
                 for legacy in legacy_paths:
                     if (
                         not isinstance(legacy, str)
@@ -454,19 +653,75 @@ def _check_weights_manifest(
                     ):
                         manifest_issues.append(f"weights_manifest_legacy_invalid[{path}]: {legacy!r}")
                         continue
+                    if legacy in seen_legacy:
+                        manifest_issues.append(f"weights_manifest_legacy_invalid[{path}]: duplicate {legacy}")
+                        continue
+                    seen_legacy.add(legacy)
                     canonical = MANIFEST_LEGACY_ALIASES.get(legacy)
-                    if canonical is not None and canonical != path:
+                    if canonical is None:
+                        manifest_issues.append(
+                            f"weights_manifest_legacy_invalid[{path}]: unknown alias {legacy}"
+                        )
+                    elif canonical != path:
                         manifest_issues.append(
                             f"weights_manifest_legacy_invalid[{path}]: {legacy} aliases {canonical}"
                         )
-                    legacy_file = root / legacy
-                    if legacy not in MANIFEST_LEGACY_ALIASES:
-                        if not legacy_file.is_file():
-                            manifest_issues.append(f"weights_manifest_legacy_invalid[{path}]: missing file {legacy}")
-                        elif isinstance(digest, str) and SHA256_RE.fullmatch(digest) and sha256_file(legacy_file) != digest:
-                            manifest_issues.append(
-                                f"weights_manifest_legacy_invalid[{path}]: SHA mismatch {legacy}"
-                            )
+                legacy_paths_by_canonical[path] = list(seen_legacy)
+
+        rollback_report: dict[str, Any] = {
+            "path": OFFLINE_ROLLBACK_ORIGINAL_PATH,
+            "archived_path": OFFLINE_ROLLBACK_ARCHIVED_PATH,
+            "expected_sha256": expected_rollback,
+            "manifest_sha256": None,
+            "exists": (root / OFFLINE_ROLLBACK_ORIGINAL_PATH).is_file(),
+            "archived_exists": (root / OFFLINE_ROLLBACK_ARCHIVED_PATH).is_file(),
+            "matches_expected": False,
+        }
+        if expected_rollback is None:
+            manifest_issues.append(f"weights_manifest_expected_sha_missing: {OFFLINE_ROLLBACK_ORIGINAL_PATH}")
+        if isinstance(offline, dict):
+            rollback_obj = offline.get("rollback")
+            if rollback_obj is None:
+                manifest_issues.append("weights_manifest_rollback_missing")
+            elif not isinstance(rollback_obj, dict):
+                manifest_issues.append("weights_manifest_rollback_invalid: expected object")
+            else:
+                digest = rollback_obj.get("sha256")
+                if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
+                    manifest_issues.append("weights_manifest_rollback_invalid: sha256")
+                else:
+                    rollback_report["manifest_sha256"] = digest
+                    if expected_rollback is not None and digest != expected_rollback:
+                        manifest_issues.append(
+                            f"weights_manifest_rollback_sha_mismatch: manifest={digest} expected={expected_rollback}"
+                        )
+                bytes_value = rollback_obj.get("bytes")
+                if not isinstance(bytes_value, int) or isinstance(bytes_value, bool) or bytes_value < 0:
+                    manifest_issues.append("weights_manifest_rollback_invalid: bytes")
+                if rollback_obj.get("role") != "rollback":
+                    manifest_issues.append(f"weights_manifest_rollback_invalid: role={rollback_obj.get('role')!r}")
+                if rollback_obj.get("original_path") != OFFLINE_ROLLBACK_ORIGINAL_PATH:
+                    manifest_issues.append(
+                        f"weights_manifest_rollback_invalid: original_path={rollback_obj.get('original_path')!r}"
+                    )
+                if rollback_obj.get("archived_path") != OFFLINE_ROLLBACK_ARCHIVED_PATH:
+                    manifest_issues.append(
+                        f"weights_manifest_rollback_invalid: archived_path={rollback_obj.get('archived_path')!r}"
+                    )
+                rollback_report["bytes"] = bytes_value
+                rollback_report["version"] = rollback_obj.get("version")
+                rollback_report["matches_expected"] = bool(
+                    expected_rollback is not None
+                    and rollback_report["manifest_sha256"] == expected_rollback
+                    and isinstance(bytes_value, int)
+                    and not isinstance(bytes_value, bool)
+                    and bytes_value >= 0
+                    and rollback_obj.get("role") == "rollback"
+                    and rollback_obj.get("original_path") == OFFLINE_ROLLBACK_ORIGINAL_PATH
+                    and rollback_obj.get("archived_path") == OFFLINE_ROLLBACK_ARCHIVED_PATH
+                    and not rollback_report["exists"]
+                )
+        report["rollback"] = rollback_report
 
     for canonical in MANIFEST_CANONICAL_WEIGHTS:
         expected_sha = expected_by_canonical.get(canonical)
@@ -480,6 +735,12 @@ def _check_weights_manifest(
         if entry is not None and expected_sha is not None and manifest_sha != expected_sha:
             manifest_issues.append(
                 f"weights_manifest_sha_mismatch[{canonical}]: manifest={manifest_sha} expected={expected_sha}"
+            )
+        legacy_expected = MANIFEST_LEGACY_BY_CANONICAL[canonical]
+        registered_legacy = legacy_paths_by_canonical.get(canonical, [])
+        if entry is not None and legacy_expected not in registered_legacy:
+            manifest_issues.append(
+                f"weights_manifest_legacy_missing[{canonical}]: {legacy_expected}"
             )
         standard_path = root / canonical
         standard_exists = standard_path.is_file()
@@ -517,111 +778,23 @@ def _check_weights_manifest(
                 "bytes": standard_bytes,
             }
         )
-        legacy = MANIFEST_LEGACY_BY_CANONICAL[canonical]
-        legacy_path = root / legacy
+        legacy_path = root / legacy_expected
         legacy_exists = legacy_path.is_file()
         legacy_actual = sha256_file(legacy_path) if legacy_exists else None
-        legacy_matches = bool(legacy_exists and expected_sha is not None and legacy_actual == expected_sha)
-        if not legacy_exists:
-            manifest_issues.append(f"manifest_legacy_weight_missing: {legacy}")
-        elif expected_sha is not None and legacy_actual != expected_sha:
-            manifest_issues.append(
-                f"manifest_legacy_weight_sha_mismatch: {legacy} actual={legacy_actual} expected={expected_sha}"
-            )
-        report["legacy"].append(
-            {
-                "path": legacy,
-                "canonical": canonical,
-                "expected_sha256": expected_sha,
-                "actual_sha256": legacy_actual,
-                "exists": legacy_exists,
-                "matches_expected": legacy_matches,
-                "matches_standard": bool(legacy_exists and standard_exists and legacy_actual == standard_actual),
-            }
-        )
+        legacy_expected_sha = MANIFEST_LEGACY_EXPECTED_SHAS[canonical]
+        legacy_report = {
+            "path": legacy_expected,
+            "canonical": canonical,
+            "expected_sha256": legacy_expected_sha,
+            "actual_sha256": legacy_actual,
+            "exists_in_weights": legacy_exists,
+            "archived_path": f"{OFFLINE_ARCHIVE_REL}/{Path(legacy_expected).name}",
+            "documented_in_manifest": legacy_expected in registered_legacy,
+            "matches_expected": bool(legacy_expected in registered_legacy and not legacy_exists),
+            "matches_standard": standard_matches,
+        }
+        report["legacy"].append(legacy_report)
 
-    rollback_report: dict[str, Any] = {
-        "path": MANIFEST_ROLLBACK_PATH,
-        "expected_sha256": expected_rollback,
-        "manifest_sha256": None,
-        "actual_sha256": None,
-        "exists": (root / MANIFEST_ROLLBACK_PATH).is_file(),
-        "matches_expected": False,
-    }
-    if expected_rollback is None and isinstance(payload, dict):
-        manifest_issues.append(f"weights_manifest_expected_sha_missing: {MANIFEST_ROLLBACK_PATH}")
-    if isinstance(payload, dict):
-        rollback_obj = payload.get("rollback")
-        if isinstance(rollback_obj, dict):
-            rollback_entries: list[Any] = [rollback_obj]
-        elif isinstance(rollback_obj, list):
-            rollback_entries = rollback_obj
-        else:
-            rollback_entries = []
-            manifest_issues.append("weights_manifest_rollback_invalid: expected object or list")
-        if not rollback_entries:
-            manifest_issues.append("weights_manifest_rollback_missing")
-        matched_rollback: dict[str, Any] | None = None
-        for index, item in enumerate(rollback_entries):
-            label = f"rollback[{index}]"
-            if not isinstance(item, dict):
-                manifest_issues.append(f"weights_manifest_rollback_invalid: {label} must be object")
-                continue
-            path = item.get("path")
-            if not isinstance(path, str) or not path.startswith("weights/") or not _safe_rel_path(path):
-                manifest_issues.append(f"weights_manifest_rollback_invalid: {label}.path={path!r}")
-                continue
-            digest = item.get("sha256")
-            if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
-                manifest_issues.append(f"weights_manifest_rollback_invalid: {label}.sha256")
-                continue
-            bytes_value = item.get("bytes")
-            if not isinstance(bytes_value, int) or isinstance(bytes_value, bool) or bytes_value < 0:
-                manifest_issues.append(f"weights_manifest_rollback_invalid: {label}.bytes")
-            if path == MANIFEST_ROLLBACK_PATH and matched_rollback is None:
-                matched_rollback = item
-            elif path != MANIFEST_ROLLBACK_PATH:
-                rollback_file = root / path
-                if not rollback_file.is_file() or sha256_file(rollback_file) != digest:
-                    manifest_issues.append(f"weights_manifest_rollback_invalid: file mismatch {path}")
-        if matched_rollback is None:
-            if rollback_entries:
-                manifest_issues.append(f"weights_manifest_rollback_missing: {MANIFEST_ROLLBACK_PATH}")
-        else:
-            manifest_sha = matched_rollback.get("sha256")
-            rollback_report["manifest_sha256"] = manifest_sha
-            if expected_rollback is not None and manifest_sha != expected_rollback:
-                manifest_issues.append(
-                    f"weights_manifest_rollback_sha_mismatch: manifest={manifest_sha} expected={expected_rollback}"
-                )
-            rollback_path = root / MANIFEST_ROLLBACK_PATH
-            exists = rollback_path.is_file()
-            actual = sha256_file(rollback_path) if exists else None
-            rollback_report["exists"] = exists
-            rollback_report["actual_sha256"] = actual
-            matches = bool(exists and expected_rollback is not None and actual == expected_rollback and manifest_sha == expected_rollback)
-            rollback_report["matches_expected"] = matches
-            if not exists:
-                manifest_issues.append(f"weights_manifest_rollback_missing_file: {MANIFEST_ROLLBACK_PATH}")
-            elif expected_rollback is not None and actual != expected_rollback:
-                manifest_issues.append(
-                    f"weights_manifest_rollback_sha_mismatch: {MANIFEST_ROLLBACK_PATH} actual={actual} expected={expected_rollback}"
-                )
-            manifest_bytes = matched_rollback.get("bytes")
-            if (
-                exists
-                and isinstance(manifest_bytes, int)
-                and not isinstance(manifest_bytes, bool)
-                and rollback_path.stat().st_size != manifest_bytes
-            ):
-                manifest_issues.append(
-                    f"weights_manifest_rollback_bytes_mismatch: {MANIFEST_ROLLBACK_PATH} actual={rollback_path.stat().st_size} manifest={manifest_bytes}"
-                )
-    elif expected_rollback is not None or not manifest_path.is_file():
-        rollback_path = root / MANIFEST_ROLLBACK_PATH
-        rollback_report["exists"] = rollback_path.is_file()
-        rollback_report["actual_sha256"] = sha256_file(rollback_path) if rollback_path.is_file() else None
-    report["rollback"] = rollback_report
     report["ok"] = not manifest_issues
     return manifest_issues, report
 
@@ -659,23 +832,41 @@ def check_release_weights(
                 "release_record": spec.get("release_record"),
             }
         )
-    expected_by_path = {spec["path"]: spec["sha256"] for spec in expected}
     expected_by_canonical: dict[str, str] = {}
-    for path, sha in expected_by_path.items():
+    for spec in expected:
+        path = spec["path"]
         if path in MANIFEST_CANONICAL_WEIGHTS:
-            expected_by_canonical[path] = sha
+            expected_by_canonical[path] = spec["sha256"]
         elif path in MANIFEST_LEGACY_ALIASES:
-            expected_by_canonical[MANIFEST_LEGACY_ALIASES[path]] = sha
+            expected_by_canonical[MANIFEST_LEGACY_ALIASES[path]] = spec["sha256"]
     manifest_issues, manifest_report = _check_weights_manifest(
         root,
         expected_by_canonical,
-        expected_by_path.get(MANIFEST_ROLLBACK_PATH),
+        OFFLINE_ROLLBACK_SHA,
     )
     issues.extend(manifest_issues)
+    dir_issues, weights_dir_report = _check_weights_directory(root)
+    issues.extend(dir_issues)
+    offline_archive_result = check_offline_archive(root)
+    issues.extend(offline_archive_result["issues"])
+    warnings.extend(offline_archive_result["warnings"])
     documents: list[dict[str, Any]] = []
     if check_release_docs:
+        doc_specs: list[dict[str, str]] = list(expected)
+        rollback_spec = {
+            "role": "rollback_classifier",
+            "path": OFFLINE_ROLLBACK_ORIGINAL_PATH,
+            "sha256": OFFLINE_ROLLBACK_SHA,
+            "release_record": "docs/releases/production-2026-12-09.md",
+        }
+        if not any(
+            spec.get("sha256") == rollback_spec["sha256"]
+            and spec.get("release_record") == rollback_spec["release_record"]
+            for spec in doc_specs
+        ):
+            doc_specs.append(rollback_spec)
         by_doc: dict[str, list[dict[str, str]]] = {}
-        for spec in expected:
+        for spec in doc_specs:
             doc = spec.get("release_record")
             if doc:
                 by_doc.setdefault(doc, []).append(spec)
@@ -705,7 +896,13 @@ def check_release_weights(
     return _result(
         issues,
         warnings,
-        {"weights": weights, "release_documents": documents, "manifest": manifest_report},
+        {
+            "weights": weights,
+            "release_documents": documents,
+            "manifest": manifest_report,
+            "weights_dir": weights_dir_report,
+            "offline_archive": offline_archive_result,
+        },
     )
 
 
