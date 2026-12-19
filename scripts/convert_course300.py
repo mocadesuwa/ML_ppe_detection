@@ -1,4 +1,10 @@
-"""Convert the frozen whole-image course300 split into the reviewed v5-compatible layout."""
+"""历史复现专用：将冻结的旧版 course300 整图划分转换为已审核的 v5 兼容布局。
+
+旧数据树原位于 ``dataset/processed/course300_20261216``；DS-REF-01 物理整理后正式
+``dataset/`` 已不再包含 ``dataset/processed``。本脚本不提供旧树默认路径：
+``--source`` 必须显式指定历史/备份副本，输出默认写入
+``.cache/dataset_work/temporary/``，并拒绝写入 ``dataset/`` 等受保护目录。
+"""
 from __future__ import annotations
 
 import argparse
@@ -8,14 +14,19 @@ import shutil
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
+from scripts import ds_training_io as ds_io
 from src.common import project_path, sha256, utc_now, write_json
 from src.common import dataset_config  # pyright: ignore[reportUnknownVariableType] (shared YAML loader)
 from src.data.check_dataset import validate
 
-SOURCE = "dataset/processed/course300_20261216"
-OUTPUT = "dataset/processed/course300_20261216_yolo"
-HOLDOUT = "dataset/processed/course300_20261216_holdout"
-V5_MANIFEST = "dataset/processed/head_detection_v5/manifest.json"
+# Canonical label of the retired historical source tree, kept only for provenance metadata.
+HISTORICAL_SOURCE = "dataset/processed/course300_20261216"
+# Historical reproduction requires an explicit source; never default to the retired processed tree.
+SOURCE: str | None = None
+# Safe cache outputs: historical reproduction must never create a legacy tree under formal dataset/.
+OUTPUT = f"{ds_io.TEMP_WORK_REL}/temporary/course300_20261216_yolo"
+HOLDOUT = f"{ds_io.TEMP_WORK_REL}/temporary/course300_20261216_holdout"
+V5_MANIFEST: str | None = None
 SPLITS = ("train", "val", "test")
 CLASS_IDS = {"wearing": 0, "not_wearing": 1}
 NAMES = {0: "wearing_goggles", 1: "not_wearing_goggles"}
@@ -73,10 +84,20 @@ def convert(
     *,
     v5_manifest: Path | None = None,
 ) -> dict[str, int]:
-    """Create a new reviewed dataset; existing output directories are never overwritten."""
+    """Create a new reviewed dataset in a writable location; existing outputs are never overwritten."""
+    output = ds_io.assert_writable_output(output, label="converted dataset output")
+    holdout = ds_io.assert_writable_output(holdout, label="holdout manifest output")
     if output.exists() or holdout.exists():
         raise FileExistsError(f"Output already exists: {output if output.exists() else holdout}")
-    payload = _read_json(source / "manifest.json")
+    source_manifest = source / "manifest.json"
+    if not source_manifest.is_file():
+        raise FileNotFoundError(
+            f"Historical course300 source manifest.json not found: {source_manifest}. "
+            f"This converter only reproduces the retired {HISTORICAL_SOURCE} layout and requires "
+            "an explicit historical/backup source path; the active DS-REF-01 dataset does not "
+            "contain that legacy tree."
+        )
+    payload = _read_json(source_manifest)
     if not isinstance(payload, list) or not payload:
         raise ValueError("Source manifest must be a non-empty list")
     rows = cast(list[CourseSourceRow], payload)
@@ -153,7 +174,7 @@ def convert(
 
         manifest = {
             "format_version": 1,
-            "source": SOURCE,
+            "source": HISTORICAL_SOURCE,
             "head_boxes": "manual head boxes reused from v5 where SHA-256 matches; otherwise null",
             "label_boxes": "head box when available, otherwise whole-image class marker",
             "splits": splits,
@@ -189,16 +210,16 @@ def convert(
                 "Rows without a matching reviewed v5 head box keep box_xyxy null; "
                 "their label text is only a whole-image class marker. "
                 "Visual sampling, provenance and label limitations are documented in "
-                "dataset/processed/course300_20261216/README.md."
+                f"{HISTORICAL_SOURCE}/README.md."
             ),
             "license_source": (
-                "dataset/processed/course300_20261216/manifest.json "
+                f"{HISTORICAL_SOURCE}/manifest.json "
                 "(per-image source, license and attribution records)"
             ),
         })
         (staging / "README.md").write_text(
             "# course300 v5-compatible training dataset\n\n"
-            f"Generated from `{SOURCE}` without modifying the source files.\n\n"
+            f"Generated from `{HISTORICAL_SOURCE}` without modifying the source files.\n\n"
             "- `manifest.json` keeps course300 splits and groups, maps groups to integers, "
             "maps labels to class IDs 0 (wearing) and 1 (not wearing).\n"
             "- `box_xyxy` reuses reviewed v5 head boxes when SHA-256 matches; "
@@ -222,7 +243,7 @@ def convert(
         ]
         write_json(holdout_staging / "manifest.json", {
             "frozen_at": utc_now(),
-            "source": SOURCE,
+            "source": HISTORICAL_SOURCE,
             "protocol": (
                 "Disjoint test split from the frozen course300 release; "
                 "used only for leakage checks against train/val groups and image hashes."
@@ -240,18 +261,61 @@ def convert(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", default=SOURCE)
-    parser.add_argument("--output", default=OUTPUT)
-    parser.add_argument("--holdout", default=HOLDOUT)
-    parser.add_argument("--v5-manifest", default=V5_MANIFEST)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "历史复现示例（仅使用显式旧源与安全输出位置）：\n"
+            "  python -m scripts.convert_course300 --source <历史/备份的 course300_20261216 目录> "
+            "--output .cache/dataset_work/temporary/course300_20261216_yolo "
+            "--holdout .cache/dataset_work/temporary/course300_20261216_holdout"
+        ),
+    )
+    parser.add_argument(
+        "--source",
+        default=SOURCE,
+        help=(
+            "【必须显式指定】旧版 course300 数据树（含 manifest.json 与 train/val/test 原图）的"
+            "历史/备份路径；正式 DS-REF-01 dataset/ 已无 dataset/processed 旧树，不提供默认路径"
+        ),
+    )
+    parser.add_argument(
+        "--output",
+        default=OUTPUT,
+        help=(
+            "新的 v5 兼容 YOLO 输出目录；默认位于安全缓存 .cache/dataset_work/temporary/，"
+            "显式路径仅允许 results/ 或 .cache/dataset_work/ 等非受保护位置（拒绝 dataset/）"
+        ),
+    )
+    parser.add_argument(
+        "--holdout",
+        default=HOLDOUT,
+        help=(
+            "新的保留集输出目录；默认位于安全缓存 .cache/dataset_work/temporary/，"
+            "显式路径同样不得写入 dataset/ 等受保护目录"
+        ),
+    )
+    parser.add_argument(
+        "--v5-manifest",
+        default=V5_MANIFEST,
+        help=(
+            "可选：显式历史 head_detection_v5/manifest.json 路径，用于按 SHA-256 复用人工头框；"
+            "默认不读取旧 dataset/processed 路径，未提供时 box_xyxy 为 null"
+        ),
+    )
     args = parser.parse_args()
-    v5_path = project_path(args.v5_manifest)
+    if not args.source:
+        parser.error(
+            "历史复现必须显式提供 --source（旧 course300 数据树的历史/备份副本路径）。"
+            "正式 DS-REF-01 dataset/ 已无 dataset/processed 旧树，不会自动读取或创建它；"
+            "默认输出安全写往 .cache/dataset_work/temporary/。"
+        )
+    v5_path = project_path(args.v5_manifest) if args.v5_manifest else None
     counts = convert(
         project_path(args.source),
         project_path(args.output),
         project_path(args.holdout),
-        v5_manifest=v5_path if v5_path.is_file() else None,
+        v5_manifest=v5_path if v5_path is not None and v5_path.is_file() else None,
     )
     print(
         f"已生成 {args.output}：训练 {counts['train']} 张 | 验证 {counts['val']} 张 | "

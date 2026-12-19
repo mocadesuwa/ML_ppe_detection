@@ -1,13 +1,18 @@
 """Synthetic tests for course300 conversion and head-box-optional preparation."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from scripts import convert_course300 as converter
+from scripts import ds_training_io as ds_io
 from scripts.convert_course300 import convert
-from src.common import dataset_config, require_review, sha256
+from src.common import dataset_config, project_path, require_review, sha256
 
 
 class ConvertCourse300Tests(unittest.TestCase):
@@ -74,6 +79,122 @@ class ConvertCourse300Tests(unittest.TestCase):
         self.assertEqual(len(holdout["rows"]), 2)
         with self.assertRaises(FileExistsError):
             convert(self.source, self.output, self.holdout)
+
+    def test_defaults_are_safe_and_cli_requires_explicit_historical_source(self) -> None:
+        self.assertIsNone(converter.SOURCE)
+        self.assertIsNone(converter.V5_MANIFEST)
+        self.assertEqual(converter.OUTPUT, ".cache/dataset_work/temporary/course300_20261216_yolo")
+        self.assertEqual(converter.HOLDOUT, ".cache/dataset_work/temporary/course300_20261216_holdout")
+        self.assertEqual(
+            ds_io.assert_writable_output(project_path(converter.OUTPUT)),
+            project_path(converter.OUTPUT),
+        )
+        self.assertEqual(
+            ds_io.assert_writable_output(project_path(converter.HOLDOUT)),
+            project_path(converter.HOLDOUT),
+        )
+        legacy_processed = project_path("dataset/processed")
+        existed = legacy_processed.exists()
+        stderr = io.StringIO()
+        with (
+            patch("sys.argv", ["convert_course300"]),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(stderr),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            converter.main()
+        self.assertEqual(raised.exception.code, 2)
+        message = stderr.getvalue()
+        self.assertIn("历史复现", message)
+        self.assertIn("--source", message)
+        self.assertIn("dataset/processed", message)
+        if not existed:
+            self.assertFalse(legacy_processed.exists())
+
+    def test_help_describes_historical_reproduction_and_safe_defaults(self) -> None:
+        stdout = io.StringIO()
+        with (
+            patch("sys.argv", ["convert_course300", "--help"]),
+            contextlib.redirect_stdout(stdout),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            converter.main()
+        self.assertEqual(raised.exception.code, 0)
+        text = stdout.getvalue()
+        for expected in (
+            "历史复现",
+            "dataset/processed/course300_20261216",
+            "--source",
+            ".cache/dataset_work/temporary/",
+            "拒绝",
+        ):
+            self.assertIn(expected, text)
+
+    def test_cli_explicit_historical_paths_preserve_legacy_conversion_semantics(self) -> None:
+        output = self.root / "cli_output"
+        holdout = self.root / "cli_holdout"
+        legacy_processed = project_path("dataset/processed")
+        existed = legacy_processed.exists()
+        stdout = io.StringIO()
+        with (
+            patch("sys.argv", [
+                "convert_course300",
+                "--source", str(self.source),
+                "--output", str(output),
+                "--holdout", str(holdout),
+                "--v5-manifest", str(self.v5),
+            ]),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            converter.main()
+        self.assertIn("训练 4 张", stdout.getvalue())
+        manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["source"], converter.HISTORICAL_SOURCE)
+        self.assertEqual(manifest["splits"]["train"][0]["box_xyxy"], self.box)
+        self.assertIsNone(manifest["splits"]["train"][2]["box_xyxy"])
+        holdout_rows = json.loads((holdout / "manifest.json").read_text(encoding="utf-8"))["rows"]
+        self.assertEqual(len(holdout_rows), 2)
+        self.assertEqual(holdout_rows[0]["class_ids"], manifest["splits"]["test"][0]["class_ids"])
+        if not existed:
+            self.assertFalse(legacy_processed.exists())
+
+    def test_convert_rejects_protected_dataset_outputs_without_creating_legacy_tree(self) -> None:
+        legacy_processed = project_path("dataset/processed")
+        existed = legacy_processed.exists()
+        old_output = legacy_processed / "course300_20261216_yolo"
+        old_holdout = legacy_processed / "course300_20261216_holdout"
+        with self.assertRaisesRegex(ValueError, "protected"):
+            convert(self.source, old_output, old_holdout, v5_manifest=self.v5)
+        safe_output = self.root / "safe_output"
+        with self.assertRaisesRegex(ValueError, "protected"):
+            convert(self.source, safe_output, old_holdout, v5_manifest=self.v5)
+        self.assertFalse(safe_output.exists())
+        if not existed:
+            self.assertFalse(legacy_processed.exists())
+        with (
+            patch("sys.argv", [
+                "convert_course300",
+                "--source", str(self.source),
+                "--output", "dataset/processed/course300_20261216_yolo",
+                "--holdout", str(self.root / "cli_rejected_holdout"),
+            ]),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(ValueError, "protected"),
+        ):
+            converter.main()
+        self.assertFalse((self.root / "cli_rejected_holdout").exists())
+        if not existed:
+            self.assertFalse(legacy_processed.exists())
+
+    def test_missing_historical_source_error_explains_legacy_reproduction(self) -> None:
+        with self.assertRaises(FileNotFoundError) as raised:
+            convert(self.root / "missing_source", self.output, self.holdout)
+        message = str(raised.exception)
+        self.assertIn("Historical course300 source manifest.json", message)
+        self.assertIn("dataset/processed/course300_20261216", message)
+        self.assertIn("explicit historical/backup source", message)
 
     def test_prepare_includes_rows_without_head_boxes_and_requires_single_face(self) -> None:
         from PIL import Image

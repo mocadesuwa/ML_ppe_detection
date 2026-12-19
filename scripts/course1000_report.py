@@ -1,16 +1,23 @@
 """Generate historical Round4 M4 evidence reports without rebuilding old dataset trees.
 
 Default invocation is a dry-run (no files written). Writing requires an explicit
-``--output-dir``; inside the repository only ``.cache/dataset_work/validation/report_test/``
-is allowed, and an explicit path outside the repository is also allowed. Legacy
-old-tree defaults are disabled; historical evidence/crops may be supplied
+``--output-dir``; inside the repository only the ``.cache/dataset_work/validation/``
+tree is allowed, and an explicit path outside the repository is also allowed.
+Legacy old-tree defaults are disabled; historical evidence/crops may be supplied
 explicitly or resolved from new metadata, or through ``--legacy-reproduction``.
 Old agent output trees are never rebuilt or written by this generator.
+Historical literal old-tree paths are shown only with explicit
+``--legacy-reproduction`` when the old data actually exists; current report
+fields use current DS-REF-01 layout paths or explicit historical-evidence
+relative references.
 """
 from __future__ import annotations
 
 import argparse
+import copy
+import csv
 import json
+import re
 import statistics
 from collections import Counter
 from pathlib import Path
@@ -33,6 +40,8 @@ from scripts.course1000_experiments import (
 from src.common import PathMappingError, project_path, resolve_data_path, sha256, write_json
 from src.dataset_layout import (
     DatasetLayoutError,
+    is_legacy_path,
+    is_new_stable_path,
     load_versions,
     lookup_versions_ref,
     new_layout_present,
@@ -43,10 +52,27 @@ ROOT = project_path(".")
 RES = ROOT / "results"
 SRC_FINAL_NET = "db7a3d18918cc21a79d737018f8219eb547b20fb843c82d3d965fad4751b3a47"
 SRC_M3_CANDIDATE = "be158287b2759853475b641e6384bf3a846b900de5f751504ffbc4fddd1cf2eb"
-# Explicit historical-reproduction-only logical paths (never active defaults).
+# Explicit historical-reproduction-only logical paths (never active defaults or output paths).
 REPRO_EVIDENCE_LOGICAL = "dataset/interim/codebuddy1/round4/M4_train"
 REPRO_CROPS_LOGICAL = "dataset/interim/eye_crops"
-REPORT_OUTPUT_ALLOWED_REL = ".cache/dataset_work/validation/report_test"
+REPORT_OUTPUT_ALLOWED_REL = ".cache/dataset_work/validation"
+CURRENT_VERSION_ID = "course1000_v1_20261219"
+DERIVED_YOLO_VERSION_ID = "course1000_v1_20261219_yolo"
+HISTORICAL_EVIDENCE_BASE = (
+    "explicit --evidence-dir historical read-only M4 evidence input (not active dataset)"
+)
+REPORT_OUTPUT_BASE = "report output directory (--output-dir; dry-run makes no writes)"
+CROP_BUILD_RECORD_BY_EVAL = {
+    "E00_production_crops_148": "results/course1000_e01_baseline/crop_build_record.json",
+    "E01": "results/course1000_e01_baseline/crop_build_record.json",
+    "E02": "results/course1000_e02_augment/crop_build_record.json",
+    "E03_tight_crops": "results/course1000_e03_tight_crop/crop_build_record.json",
+    "E04": "results/course1000_e04_hard_negative/crop_build_record.json",
+    "E04_clean_code": "results/course1000_e04_hard_negative/crop_build_record.json",
+    "E06_seed42": "results/course1000_e06_seed42/crop_build_record.json",
+    "E06_seed123": "results/course1000_e06_seed123/crop_build_record.json",
+    "E06_seed777": "results/course1000_e06_seed777/crop_build_record.json",
+}
 DRY_RUN = True
 OUT: Path | None = None
 PLANNED_OUTPUTS: list[str] = []
@@ -69,7 +95,7 @@ def _guard_output_dir(path: Path, *, root: Path | None = None) -> Path:
         return resolved
     raise ValueError(
         "Report output inside the repository is only allowed under "
-        f"{REPORT_OUTPUT_ALLOWED_REL}/ (never dataset/interim, .archive, results or .cache elsewhere): {resolved}"
+        f"{REPORT_OUTPUT_ALLOWED_REL}/ (never dataset, .archive, results, weights, docs or other .cache trees): {resolved}"
     )
 
 
@@ -144,9 +170,11 @@ def _resolve_default_evidence_root(legacy_reproduction: bool) -> Path | None:
         probes = ("manifest_audit.json", "e06_multiseed_summary.json", "start_sha_manifest.json")
         for probe in probes:
             try:
-                return _legacy_resolve_read(f"{REPRO_EVIDENCE_LOGICAL}/{probe}").parent
-            except (PathMappingError, OSError):
+                candidate = _legacy_resolve_read(f"{REPRO_EVIDENCE_LOGICAL}/{probe}")
+            except (DatasetLayoutError, PathMappingError, OSError):
                 continue
+            if candidate.is_file():
+                return candidate.parent
     return None
 
 
@@ -161,9 +189,11 @@ def _resolve_default_crops_root(legacy_reproduction: bool) -> Path | None:
         )
         for probe in probes:
             try:
-                return _legacy_resolve_read(f"{REPRO_CROPS_LOGICAL}/{probe}").parent.parent
-            except (PathMappingError, OSError):
+                candidate = _legacy_resolve_read(f"{REPRO_CROPS_LOGICAL}/{probe}")
+            except (DatasetLayoutError, PathMappingError, OSError):
                 continue
+            if candidate.is_file():
+                return candidate.parent.parent
     return None
 
 
@@ -177,6 +207,437 @@ def _resolve_crops_file(relative: str, crops_root: Path | None) -> Path:
     if crops_root is None:
         raise RuntimeError("Historical eye-crops root is not configured; pass --crops-root")
     return crops_root / relative
+
+
+def _normalize_display_path(value: object, *, root: Path | None = None) -> str | None:
+    """Return a project-relative POSIX path for current fields; reject legacy paths."""
+    if not isinstance(value, (str, Path)):
+        return None
+    text = str(value).replace("\\", "/").strip()
+    if not text:
+        return None
+    base = (root or ROOT).resolve()
+    candidate = Path(text)
+    if candidate.is_absolute():
+        try:
+            text = candidate.resolve(strict=False).relative_to(base).as_posix()
+        except (OSError, ValueError):
+            return text
+    else:
+        parts = [part for part in text.split("/") if part not in ("", ".")]
+        if not parts or ".." in parts:
+            return None
+        text = "/".join(parts)
+    if is_legacy_path(text):
+        return None
+    return text
+
+
+def _reproduction_path_if_present(
+    value: object,
+    legacy_reproduction: bool,
+    *,
+    expect: str = "file",
+    root: Path | None = None,
+) -> dict[str, Any] | None:
+    """Expose a historical literal path only with --legacy-reproduction and existing data."""
+    if not legacy_reproduction or not isinstance(value, (str, Path)):
+        return None
+    text = str(value).replace("\\", "/").strip()
+    if not text:
+        return None
+    base = (root or ROOT).resolve()
+    candidate = Path(text)
+    try:
+        resolved = (
+            candidate.resolve(strict=False)
+            if candidate.is_absolute()
+            else (base / candidate).resolve(strict=False)
+        )
+        relative = resolved.relative_to(base).as_posix()
+    except (OSError, ValueError):
+        return None
+    exists = resolved.is_dir() if expect == "dir" else resolved.is_file()
+    if not exists:
+        return None
+    return {
+        "historical_reproduction": True,
+        "note": (
+            "Historical literal old-tree path shown only because --legacy-reproduction was "
+            "explicit and the old data exists; never an active dataset or output path."
+        ),
+        "path_base": "project root (historical reproduction only)",
+        "relative_path": relative,
+    }
+
+
+def _historical_reproduction_block(legacy_reproduction: bool, root: Path | None = None) -> dict[str, Any] | None:
+    if not legacy_reproduction:
+        return None
+    entries: dict[str, Any] = {}
+    candidates = (
+        ("evidence_root", REPRO_EVIDENCE_LOGICAL, "dir"),
+        ("crops_root", REPRO_CROPS_LOGICAL, "dir"),
+        ("training_logs", f"{REPRO_EVIDENCE_LOGICAL}/logs", "dir"),
+        ("provenance_remediation", f"{REPRO_EVIDENCE_LOGICAL}/provenance_remediation", "dir"),
+    )
+    for key, logical, expect in candidates:
+        reference = _reproduction_path_if_present(logical, True, expect=expect, root=root)
+        if reference is not None:
+            entries[key] = reference
+    if not entries:
+        return None
+    return {
+        "historical": True,
+        "note": (
+            "Historic old-tree locations reproduced only with explicit --legacy-reproduction "
+            "and present data; not active defaults and not current report fields."
+        ),
+        "entries": entries,
+    }
+
+
+def _historical_evidence_ref(
+    relative: str,
+    evidence_root: Path | None,
+    *,
+    expect: str = "file",
+) -> dict[str, Any] | None:
+    """Reference a historical evidence input file relative to explicit --evidence-dir."""
+    if evidence_root is None:
+        return None
+    clean = relative.replace("\\", "/").strip("/")
+    target = evidence_root / clean
+    exists = target.is_dir() if expect == "dir" else target.is_file()
+    if not exists:
+        return None
+    return {
+        "kind": "historical_evidence_input",
+        "path_base": HISTORICAL_EVIDENCE_BASE,
+        "relative_path": clean,
+    }
+
+
+def _provenance_remediation_refs(evidence_root: Path | None) -> dict[str, Any]:
+    return {
+        "report": _historical_evidence_ref("provenance_remediation/REPORT.md", evidence_root),
+        "clean_rerun_metadata": _historical_evidence_ref(
+            "provenance_remediation/clean_rerun_metadata.json", evidence_root
+        ),
+        "old_vs_clean_comparison": _historical_evidence_ref(
+            "provenance_remediation/old_vs_clean_comparison.json", evidence_root
+        ),
+        "commands_clean_rerun_log": _historical_evidence_ref(
+            "provenance_remediation/commands_clean_rerun.log", evidence_root
+        ),
+        "corrigendum": _historical_evidence_ref(
+            "provenance_remediation/corrigendum.json", evidence_root
+        ),
+        "regression_log": _historical_evidence_ref(
+            "provenance_remediation/run_regression.log", evidence_root
+        ),
+        "superseded_original_files": _historical_evidence_ref(
+            "provenance_remediation/superseded_original_files", evidence_root, expect="dir"
+        ),
+    }
+
+
+def _validate_current_layout(
+    root: Path | None = None,
+    *,
+    expected_frozen_sha: str | None = None,
+    expected_derived_sha: str | None = None,
+) -> dict[str, str]:
+    """Validate DS-REF-01 metadata and return current stable paths for report display."""
+    base = (root or ROOT).resolve()
+    if not new_layout_present(base):
+        raise DatasetLayoutError(f"New layout metadata missing: {base / 'dataset/metadata/versions.json'}")
+    versions = load_versions(base)
+    active = versions.get("active")
+    active_id = active.get("course1000") if isinstance(active, dict) else None
+    active_id = active_id or versions.get("active_course1000") or versions.get("course1000_active")
+    if active_id != CURRENT_VERSION_ID:
+        raise DatasetLayoutError(f"Unexpected active course1000 version in metadata: {active_id!r}")
+    active_versions = versions.get("active_versions")
+    if not isinstance(active_versions, dict) or not isinstance(active_versions.get(CURRENT_VERSION_ID), dict):
+        raise DatasetLayoutError(f"Missing active_versions entry for {CURRENT_VERSION_ID}")
+    active_info = active_versions[CURRENT_VERSION_ID]
+    snapshot_dir = active_info.get("frozen_snapshot_dir")
+    if not isinstance(snapshot_dir, str) or not snapshot_dir.strip():
+        raise DatasetLayoutError(f"Missing frozen_snapshot_dir for {CURRENT_VERSION_ID}")
+    frozen_rel = snapshot_dir.replace("\\", "/").rstrip("/") + "/manifest.json"
+    source_sha = active_info.get("source_manifest_sha256")
+    if expected_frozen_sha and isinstance(source_sha, str) and source_sha != expected_frozen_sha:
+        raise DatasetLayoutError(
+            f"Metadata source_manifest_sha256 {source_sha} differs from saved run.json {expected_frozen_sha}"
+        )
+    resolve_new_data_path(
+        frozen_rel,
+        root=base,
+        versions=versions,
+        verify_sha256=expected_frozen_sha,
+        expect="file",
+    )
+    freeze_manifests = versions.get("source_freeze_manifests")
+    yolo_info = (
+        freeze_manifests.get(DERIVED_YOLO_VERSION_ID)
+        if isinstance(freeze_manifests, dict)
+        else None
+    )
+    yolo_dir = yolo_info.get("snapshot_dir") if isinstance(yolo_info, dict) else None
+    if not isinstance(yolo_dir, str) or not yolo_dir.strip():
+        yolo_dir = f"dataset/metadata/versions/{DERIVED_YOLO_VERSION_ID}/"
+    yolo_rel = yolo_dir.replace("\\", "/").rstrip("/")
+    resolve_new_data_path(yolo_rel, root=base, versions=versions, expect="dir")
+    derived_rel = yolo_rel + "/manifest.json"
+    resolve_new_data_path(
+        derived_rel,
+        root=base,
+        versions=versions,
+        verify_sha256=expected_derived_sha,
+        expect="file",
+    )
+    targets = active_info.get("targets") if isinstance(active_info.get("targets"), dict) else {}
+    paths = {
+        "versions_metadata": "dataset/metadata/versions.json",
+        "frozen_manifest": frozen_rel,
+        "derived_metadata_dir": yolo_rel,
+        "derived_manifest": derived_rel,
+        "goggles_root": "dataset/goggles",
+        "goggles_manifest": str(targets.get("goggles_manifest") or "dataset/goggles/manifest.csv"),
+        "goggles_groups": str(targets.get("goggles_groups") or "dataset/goggles/groups.json"),
+        "originals_root": "dataset/originals",
+        "originals_sources": str(targets.get("originals_sources") or "dataset/originals/sources.csv"),
+        "originals_licenses": str(targets.get("originals_licenses") or "dataset/originals/licenses.json"),
+        "faces_data_yaml": str(targets.get("faces_data_yaml") or "dataset/faces/data.yaml"),
+    }
+    for key in ("goggles_manifest", "goggles_groups", "originals_sources", "originals_licenses", "faces_data_yaml"):
+        resolve_new_data_path(paths[key], root=base, versions=versions, expect="file")
+    for key in ("goggles_root", "originals_root"):
+        resolve_new_data_path(paths[key], root=base, versions=versions, expect="dir")
+    return paths
+
+
+def _load_current_goggles_index(
+    root: Path | None = None,
+    *,
+    layout: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    base = (root or ROOT).resolve()
+    manifest_rel = (layout or {}).get("goggles_manifest") or "dataset/goggles/manifest.csv"
+    manifest_path: Path | None = None
+    if new_layout_present(base):
+        try:
+            versions = load_versions(base)
+            manifest_path = resolve_new_data_path(
+                manifest_rel, root=base, versions=versions, expect="file"
+            )
+        except DatasetLayoutError:
+            manifest_path = None
+    if manifest_path is None:
+        candidate = base / manifest_rel
+        if candidate.is_file():
+            manifest_path = candidate
+    if manifest_path is None:
+        return {"manifest_path": None, "by_uid": {}, "by_sha": {}}
+    by_uid: dict[str, dict[str, Any]] = {}
+    by_sha: dict[str, dict[str, Any]] = {}
+    with manifest_path.open(encoding="utf-8-sig", newline="") as handle:
+        for row in csv.DictReader(handle):
+            display = str(row.get("display_path") or "").strip()
+            if not display:
+                continue
+            record = {
+                "uid": row.get("uid"),
+                "display_path": display.replace("\\", "/"),
+                "sha256": (
+                    row.get("sha256")
+                    or row.get("display_sha256_expected")
+                    or row.get("original_sha256")
+                ),
+                "label": row.get("label"),
+                "split": row.get("split"),
+            }
+            if record["uid"]:
+                by_uid[str(record["uid"])] = record
+            for sha in {
+                row.get("sha256"),
+                row.get("display_sha256_expected"),
+                row.get("original_sha256"),
+            }:
+                if sha:
+                    by_sha[str(sha)] = record
+    return {"manifest_path": manifest_rel, "by_uid": by_uid, "by_sha": by_sha}
+
+
+def _resolve_current_source_path(
+    entry: dict[str, Any],
+    source_index: dict[str, Any] | None,
+    *,
+    root: Path | None = None,
+) -> str | None:
+    if not source_index:
+        return None
+    base = (root or ROOT).resolve()
+    uid = entry.get("uid")
+    source_sha = entry.get("source_sha256")
+    record = None
+    if uid and str(uid) in (source_index.get("by_uid") or {}):
+        candidate = source_index["by_uid"][str(uid)]
+        if not source_sha or not candidate.get("sha256") or candidate["sha256"] == source_sha:
+            record = candidate
+    if record is None and source_sha:
+        record = (source_index.get("by_sha") or {}).get(str(source_sha))
+    if record is None:
+        return None
+    normalized = _normalize_display_path(record.get("display_path"), root=base)
+    if normalized is None or not is_new_stable_path(normalized, root=base):
+        return None
+    target = base / normalized
+    return normalized if target.is_file() else None
+
+
+def _sanitize_source_fields(
+    entry: dict[str, Any],
+    source_index: dict[str, Any] | None,
+    *,
+    legacy_reproduction: bool = False,
+    root: Path | None = None,
+) -> dict[str, Any]:
+    result = dict(entry)
+    historical = result.get("source_path")
+    result["source_path"] = _resolve_current_source_path(result, source_index, root=root)
+    if historical:
+        reference = _reproduction_path_if_present(historical, legacy_reproduction, root=root)
+        if reference is not None:
+            result["historical_source_path"] = reference
+    return result
+
+
+def _resolve_crop_build_record(
+    name: str,
+    crops_root: Path | None,
+    *,
+    root: Path | None = None,
+) -> Path:
+    base = (root or ROOT).resolve()
+    current = base / "results" / name / "crop_build_record.json"
+    if current.is_file():
+        return current
+    if crops_root is not None:
+        legacy_candidate = crops_root / name / "crop_build_record.json"
+        if legacy_candidate.is_file():
+            return legacy_candidate
+    raise FileNotFoundError(
+        f"Crop build record for {name} is missing from results/{name}/crop_build_record.json "
+        "and no historical crops root provides it"
+    )
+
+
+def _hard_negative_samples(crops_root: Path | None, *, root: Path | None = None) -> dict[str, int]:
+    base = (root or ROOT).resolve()
+    run_path = base / "results" / "course1000_e04_hard_negative" / "run.json"
+    if run_path.is_file():
+        hard_negative = ((load_json(run_path).get("crop_build") or {}).get("hard_negative") or {})
+        summary = hard_negative.get("summary") if isinstance(hard_negative, dict) else None
+        if isinstance(summary, dict) and summary:
+            return {
+                "false_positive": int(summary.get("false_positive_hard_negative", 0)),
+                "false_negative": int(summary.get("false_negative_hard_positive", 0)),
+                "low_margin": int(summary.get("low_margin_train_sample", 0)),
+                "extra_copies": int(hard_negative.get("created_extra_files", 0)),
+            }
+    if crops_root is not None:
+        manifest_path = crops_root / "course1000_e04_hard_negative/hard_negative_manifest.json"
+        if manifest_path.is_file():
+            manifest = load_json(manifest_path)
+            summary = manifest.get("summary", {})
+            return {
+                "false_positive": summary.get("false_positive_hard_negative", 0),
+                "false_negative": summary.get("false_negative_hard_positive", 0),
+                "low_margin": summary.get("low_margin_train_sample", 0),
+                "extra_copies": manifest.get("created_extra_files", 0),
+            }
+    raise FileNotFoundError(
+        "Hard-negative summary is missing from results/course1000_e04_hard_negative/run.json "
+        "and no historical crops root provides it"
+    )
+
+
+def _prepare_eval_meta(meta: dict[str, Any], *, root: Path | None = None) -> dict[str, Any]:
+    result = dict(meta)
+    if "weights_path" in result:
+        result["weights_path"] = _normalize_display_path(result["weights_path"], root=root)
+    return result
+
+
+def _prepare_crop_meta(
+    key: str,
+    meta: dict[str, Any],
+    *,
+    legacy_reproduction: bool = False,
+    root: Path | None = None,
+) -> dict[str, Any]:
+    result = copy.deepcopy(meta)
+    if "weights_path" in result:
+        result["weights_path"] = _normalize_display_path(result["weights_path"], root=root)
+    historical_manifest = result.pop("crop_manifest", None)
+    record = CROP_BUILD_RECORD_BY_EVAL.get(key)
+    if record and (root or ROOT).resolve().joinpath(record).is_file():
+        result["crop_build_record"] = record
+        result["crop_build_record_scope"] = "current results experiment crop build summary"
+    if historical_manifest:
+        reference = _reproduction_path_if_present(
+            historical_manifest, legacy_reproduction, root=root
+        )
+        if reference is not None:
+            result["historical_reproduction_crop_manifest"] = reference
+    return result
+
+
+_LEGACY_COMMAND_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])(?:"
+    r"dataset/(?:processed|interim|raw)/[^\s\"']+"
+    r"|dataset/path_map\.v1\.json"
+    r"|\.cache/[^\s\"']+"
+    r"|\.archive/[^\s\"']+"
+    r")"
+)
+
+
+def _sanitize_historical_command(command: str) -> tuple[str, bool]:
+    """Redact legacy old-tree path tokens from displayed historical command text."""
+    sanitized = _LEGACY_COMMAND_PATH_RE.sub("<historical-old-path>", command)
+    return sanitized, sanitized != command
+
+
+def _sanitize_sha_manifest(
+    manifest: Any,
+    layout: dict[str, str] | None,
+    *,
+    legacy_reproduction: bool = False,
+    root: Path | None = None,
+) -> Any:
+    if not isinstance(manifest, dict):
+        return manifest
+    result = copy.deepcopy(manifest)
+    for key, layout_key in (("frozen_manifest", "frozen_manifest"), ("derived_manifest", "derived_manifest")):
+        record = result.get(key)
+        if not isinstance(record, dict):
+            continue
+        historical_path = record.get("path")
+        sanitized = {name: value for name, value in record.items() if name != "path"}
+        if layout and layout.get(layout_key):
+            sanitized["path"] = layout[layout_key]
+            sanitized["path_scope"] = "current DS-REF-01 metadata path (content SHA verified)"
+        else:
+            sanitized["path_scope"] = "current DS-REF-01 metadata path unavailable"
+        if historical_path:
+            reference = _reproduction_path_if_present(historical_path, legacy_reproduction, root=root)
+            if reference is not None:
+                sanitized["historical_reproduction"] = reference
+        result[key] = sanitized
+    return result
 
 
 def _training_manifest_hashes() -> tuple[str, str]:
@@ -313,8 +774,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--crops-root",
         help=(
-            "Read-only historical eye-crops root. Default: resolve a new metadata mapping; "
-            "otherwise require explicit input (old interim default is disabled)."
+            "Optional read-only historical eye-crops root fallback. Default: resolve a new "
+            "metadata mapping if present; current results/<experiment>/crop_build_record.json "
+            "is preferred and no old interim default is used."
         ),
     )
     parser.add_argument(
@@ -335,6 +797,7 @@ def main(argv: list[str] | None = None) -> None:
         help="Explicitly allow historical path_map/direct old paths for default evidence/crops resolution only",
     )
     args = parser.parse_args(argv)
+    legacy_reproduction = args.legacy_reproduction
     DRY_RUN = args.dry_run or args.output_dir is None
     PLANNED_OUTPUTS = []
     OUT = None
@@ -349,7 +812,7 @@ def main(argv: list[str] | None = None) -> None:
     evidence_root = (
         project_path(args.evidence_dir)
         if args.evidence_dir
-        else _resolve_default_evidence_root(args.legacy_reproduction)
+        else _resolve_default_evidence_root(legacy_reproduction)
     )
     if evidence_root is None:
         raise SystemExit(
@@ -359,13 +822,21 @@ def main(argv: list[str] | None = None) -> None:
     crops_root = (
         project_path(args.crops_root)
         if args.crops_root
-        else _resolve_default_crops_root(args.legacy_reproduction)
+        else _resolve_default_crops_root(legacy_reproduction)
     )
-    if crops_root is None:
-        raise SystemExit(
-            "Historical eye-crops root is not configured: pass --crops-root "
-            "(or provide a new metadata mapping; old interim default disabled)"
-        )
+    sha_source, sha_derived = _training_manifest_hashes()
+    layout_paths: dict[str, str] | None = None
+    if new_layout_present(ROOT):
+        try:
+            layout_paths = _validate_current_layout(
+                ROOT,
+                expected_frozen_sha=sha_source,
+                expected_derived_sha=sha_derived,
+            )
+        except (DatasetLayoutError, OSError) as error:
+            raise SystemExit(f"Current dataset layout validation failed: {error}") from error
+    source_index = _load_current_goggles_index(ROOT, layout=layout_paths)
+    historical_block = _historical_reproduction_block(legacy_reproduction)
     provenance_meta_path = _resolve_evidence_file("provenance_remediation/clean_rerun_metadata.json", evidence_root)
     comparison_path = _resolve_evidence_file("provenance_remediation/old_vs_clean_comparison.json", evidence_root)
     regression_meta_path = _resolve_evidence_file("provenance_remediation/regression_metadata.json", evidence_root)
@@ -374,6 +845,10 @@ def main(argv: list[str] | None = None) -> None:
     old_vs_clean = load_json(comparison_path) if comparison_path.is_file() else None
     regression_meta = load_json(regression_meta_path) if regression_meta_path.is_file() else None
     corrigendum = load_json(corrigendum_path) if corrigendum_path.is_file() else None
+    remediation_refs = _provenance_remediation_refs(evidence_root)
+    start_manifest = load_json(_resolve_evidence_file("start_sha_manifest.json", evidence_root))
+    end_manifest = load_json(_resolve_evidence_file("end_sha_manifest.json", evidence_root))
+    manifest_audit = load_json(_resolve_evidence_file("manifest_audit.json", evidence_root))
 
     all_eval: dict[str, Any] = {}
     for key, rel in EVAL_SOURCES.items():
@@ -381,7 +856,7 @@ def main(argv: list[str] | None = None) -> None:
         meta, metrics = data["meta"], data["metrics"]
         all_eval[key] = {
             "source": rel,
-            "meta": {
+            "meta": _prepare_eval_meta({
                 "split": meta["split"],
                 "weights_path": meta["weights_path"],
                 "weights_sha256": meta["weights_sha256"],
@@ -395,22 +870,29 @@ def main(argv: list[str] | None = None) -> None:
                 "mean_elapsed_ms": meta["mean_elapsed_ms"],
                 "src_inference_combined_sha256": meta["src_inference_before"]["combined_sha256"],
                 "note": meta["note"],
-            },
+            }, root=ROOT),
             "metrics": compact(metrics),
         }
     crop_eval: dict[str, Any] = {}
     for key, rel in CROP_SOURCES.items():
         data = load_json(ROOT / rel)
-        crop_eval[key] = {"source": rel, "meta": data["meta"], "metrics": data["metrics"]}
+        crop_eval[key] = {
+            "source": rel,
+            "meta": _prepare_crop_meta(
+                key, data["meta"], legacy_reproduction=legacy_reproduction, root=ROOT
+            ),
+            "metrics": data["metrics"],
+        }
 
     preds = load_json(RES / "course1000_e06_seed123/eval_test/predictions.json")
     errors = [row for row in preds if not row["correct"]]
     error_groups = Counter((row["expected_label"], row["predicted_role"], row["reason"]) for row in errors)
-    error_rows = [
-        {
+    error_rows = []
+    for row in errors:
+        entry = {
             "index": row["index"],
             "uid": row["uid"],
-            "source_path": row["source_path"],
+            "source_sha256": row.get("source_sha256"),
             "expected_label": row["expected_label"],
             "predicted_label": row["predicted_label"],
             "predicted_role": row["predicted_role"],
@@ -418,9 +900,20 @@ def main(argv: list[str] | None = None) -> None:
             "probabilities": row.get("probabilities"),
             "face_box": row.get("face_box"),
         }
-        for row in errors
+        historical_source = row.get("source_path")
+        entry["source_path"] = historical_source
+        error_rows.append(
+            _sanitize_source_fields(
+                entry, source_index, legacy_reproduction=legacy_reproduction, root=ROOT
+            )
+        )
+    rejected = [
+        _sanitize_source_fields(
+            row, source_index, legacy_reproduction=legacy_reproduction, root=ROOT
+        )
+        for row in preds
+        if row["reason"] == "input_rejected"
     ]
-    rejected = [row for row in preds if row["reason"] == "input_rejected"]
     decoded_preds = [row for row in preds if row["reason"] != "input_rejected"]
     decoded_metrics = _decision_metrics(decoded_preds)
     confidence_wrong = sorted(
@@ -430,6 +923,12 @@ def main(argv: list[str] | None = None) -> None:
     )[:10]
     test_error_analysis = {
         "source": "results/course1000_e06_seed123/eval_test/predictions.json",
+        "source_path_scope": (
+            "source_path 为按 uid/source_sha256 从当前 DS-REF-01 dataset/goggles/manifest.csv "
+            "display_path 解析的现役路径；历史逐图路径仅在显式 --legacy-reproduction 且旧数据存在时"
+            "以 historical_source_path 标注。"
+        ),
+        "current_source_manifest": source_index.get("manifest_path"),
         "total": len(preds),
         "correct": len(preds) - len(errors),
         "errors": len(errors),
@@ -464,15 +963,18 @@ def main(argv: list[str] | None = None) -> None:
             "reasons": decoded_metrics["reasons"],
         },
     }
+    if historical_block is not None:
+        test_error_analysis["historical_reproduction"] = historical_block
     _emit_json("test_error_analysis.json", test_error_analysis)
 
     train_meta: dict[str, Any] = {}
     for name in TRAIN_NAMES:
         run = load_json(RES / name / "run.json")
-        crop = load_json(_resolve_crops_file(f"{name}/crop_build_record.json", crops_root))
+        crop_record_path = _resolve_crop_build_record(name, crops_root)
+        crop = load_json(crop_record_path)
         short = name.replace("course1000_", "")
-        train_meta[name] = {
-            "config_path": run.get("config_path"),
+        training_meta = {
+            "config_path": _normalize_display_path(run.get("config_path"), root=ROOT),
             "config_snapshot": f"results/{name}/config_snapshot.yaml",
             "seed": run.get("seed"),
             "epochs": run.get("epochs"),
@@ -496,11 +998,32 @@ def main(argv: list[str] | None = None) -> None:
             "formal_verified_json": run.get("stages", {}).get("formal", {}).get("verified_json"),
             "effective_counts": crop.get("effective_counts"),
             "base_counts": crop.get("base_counts"),
-            "training_log": f"dataset/interim/codebuddy1/round4/M4_train/logs/{short}_train.log",
+            "training_log": f"results/{name}/train.log",
             "results_train_log": f"results/{name}/train.log",
         }
+        for path_key in (
+            "config_snapshot",
+            "formal_best_weights",
+            "formal_results_csv",
+            "formal_args_yaml",
+            "formal_verified_json",
+            "training_log",
+            "results_train_log",
+        ):
+            if isinstance(training_meta.get(path_key), str):
+                training_meta[path_key] = _normalize_display_path(training_meta[path_key], root=ROOT)
+        crop_record_rel = _normalize_display_path(crop_record_path, root=ROOT)
+        if crop_record_rel:
+            training_meta["crop_build_record"] = crop_record_rel
+        historical_log = _reproduction_path_if_present(
+            f"{REPRO_EVIDENCE_LOGICAL}/logs/{short}_train.log",
+            legacy_reproduction,
+            root=ROOT,
+        )
+        if historical_log is not None:
+            training_meta["historical_reproduction_training_log"] = historical_log
+        train_meta[name] = training_meta
 
-    sha_source, sha_derived = _training_manifest_hashes()
     training_provenance: dict[str, Any] = {}
     for name in TRAIN_NAMES:
         run = load_json(RES / name / "run.json")
@@ -540,6 +1063,8 @@ def main(argv: list[str] | None = None) -> None:
         "source_manifest_sha256": sha_source,
         "derived_manifest_sha256": sha_derived,
         "src_inference_sha256": src_inference_hashes(),
+        "current_layout_paths": layout_paths or {},
+        "current_layout_validated": layout_paths is not None,
         "data_boundaries": DATA_BOUNDARIES,
         "evaluations": all_eval,
         "classifier_val_crops": crop_eval,
@@ -572,17 +1097,27 @@ def main(argv: list[str] | None = None) -> None:
             },
             "training_runs_src_inference": training_provenance,
             "remediation": {
-                "clean_rerun_metadata": "dataset/interim/codebuddy1/round4/M4_train/provenance_remediation/clean_rerun_metadata.json" if provenance_meta else None,
-                "old_vs_clean_comparison": "dataset/interim/codebuddy1/round4/M4_train/provenance_remediation/old_vs_clean_comparison.json" if old_vs_clean else None,
-                "corrigendum": "dataset/interim/codebuddy1/round4/M4_train/provenance_remediation/corrigendum.json" if corrigendum else None,
+                "historical_evidence_reference_base": HISTORICAL_EVIDENCE_BASE,
+                "clean_rerun_metadata": remediation_refs["clean_rerun_metadata"] if provenance_meta else None,
+                "old_vs_clean_comparison": remediation_refs["old_vs_clean_comparison"] if old_vs_clean else None,
+                "corrigendum": remediation_refs["corrigendum"] if corrigendum else None,
                 "clean_run_span_beijing": clean_run_span,
                 "old_superseded_pairs": clean_superseded_pairs,
                 "all_pairs_identical": clean_identical,
                 "comparison_summary": old_vs_clean["summary"] if old_vs_clean else None,
+                "clean_rerun_command_note": (
+                    "Historical command strings redact old-tree path tokens as "
+                    "<historical-old-path>; raw command text remains in the historical evidence input."
+                ),
                 "clean_rerun_runs": [
                     {
                         "step": run["step"],
-                        "command": run["command"],
+                        "command": _sanitize_historical_command(str(run["command"]))[0],
+                        **(
+                            {"command_paths_redacted": True}
+                            if _sanitize_historical_command(str(run["command"]))[1]
+                            else {}
+                        ),
                         "started_at_beijing": run["started_at_beijing"],
                         "ended_at_beijing": run["ended_at_beijing"],
                         "exit_code": run["exit_code"],
@@ -605,6 +1140,8 @@ def main(argv: list[str] | None = None) -> None:
             },
         },
     }
+    if historical_block is not None:
+        comparison["historical_reproduction"] = historical_block
     _emit_json("experiment_comparison.json", comparison)
 
     lines: list[str] = []
@@ -613,6 +1150,12 @@ def main(argv: list[str] | None = None) -> None:
     lines.append(
         f"生成时间：{beijing_now()}。数据版本：course1000_v1_20261219"
         f"（冻结 manifest SHA-256 `{sha_source}`；派生清单 SHA-256 `{sha_derived}`）。"
+        + (
+            f"当前新布局冻结 manifest：`{layout_paths['frozen_manifest']}`；"
+            f"派生元数据目录：`{layout_paths['derived_metadata_dir']}`。"
+            if layout_paths else
+            "当前新布局 metadata 未检测到（历史复现模式）。"
+        )
     )
     lines.append("")
     lines.append("## 1. Val 端到端对比（统一 create_inference_pipeline，生产 eye_region_patch，反向排除 ON，CPU；分母均为 150）")
@@ -943,14 +1486,7 @@ def main(argv: list[str] | None = None) -> None:
     m_e03_tight = all_eval["E03_tight_geometry_adapter"]["metrics"]
     m_e04_old = all_eval["E04"]["metrics"]
     m_e04_clean = all_eval["E04_clean_code"]["metrics"]
-    hn_manifest = load_json(_resolve_crops_file("course1000_e04_hard_negative/hard_negative_manifest.json", crops_root))
-    hn_summary = hn_manifest.get("summary", {})
-    hn_samples = {
-        "false_positive": hn_summary.get("false_positive_hard_negative", 0),
-        "false_negative": hn_summary.get("false_negative_hard_positive", 0),
-        "low_margin": hn_summary.get("low_margin_train_sample", 0),
-        "extra_copies": hn_manifest.get("created_extra_files", 0),
-    }
+    hn_samples = _hard_negative_samples(crops_root)
     e05_e04_changed_progress = changed_rows(
         ROOT / Path(EVAL_SOURCES["E05_reverse_on_E04_clean_code"]).parent / "predictions.json",
         ROOT / Path(EVAL_SOURCES["E05_reverse_off_E04_clean_code"]).parent / "predictions.json",
@@ -1000,7 +1536,7 @@ def main(argv: list[str] | None = None) -> None:
     regression_entry: dict[str, Any] = {
         "command": ".venv\\Scripts\\python.exe -X utf8 tests/run_regression.py",
         "original_run": {
-            "log": "dataset/interim/codebuddy1/round4/M4_train/logs/run_regression.log",
+            "log": _historical_evidence_ref("logs/run_regression.log", evidence_root),
             "decoded_content": "Ran 142 tests in 2.913s; OK",
             "file_mtime_beijing": corrigendum["run_regression_original_log"]["file_mtime_beijing"] if corrigendum else "2026-12-19T09:55:51+08:00",
             "commands_log_claimed_window": "2026-12-19T09:49:10+08:00 -> 2026-12-19T09:49:25+08:00",
@@ -1011,7 +1547,9 @@ def main(argv: list[str] | None = None) -> None:
         regression_entry.update({
             "result": f"Ran {regression_meta.get('tests_run')} tests in {regression_meta.get('internal_elapsed_seconds', regression_meta.get('elapsed_seconds'))}s; OK",
             "exit_code": regression_meta.get("exit_code"),
-            "log": regression_meta.get("log"),
+            "log": _historical_evidence_ref(
+                "provenance_remediation/run_regression.log", evidence_root
+            ),
             "clean_code_rerun_started_at_beijing": regression_meta.get("started_at_beijing"),
             "clean_code_rerun_ended_at_beijing": regression_meta.get("ended_at_beijing"),
             "clean_code_rerun_log_sha256": regression_meta.get("log_sha256"),
@@ -1030,16 +1568,13 @@ def main(argv: list[str] | None = None) -> None:
         "milestone": "M4 training and model selection",
         "authorization": "Manager confirmed user explicitly authorized formal training including local --start",
         "environment": environment_info(),
-        "started_at_beijing": load_json(_resolve_evidence_file("start_sha_manifest.json", evidence_root))["created_at_beijing"],
+        "current_layout_paths": layout_paths or {},
+        "historical_evidence_reference_base": HISTORICAL_EVIDENCE_BASE,
+        "started_at_beijing": start_manifest["created_at_beijing"],
         "completed_at_beijing": beijing_now(),
         "provenance_remediation": {
-            "report": "dataset/interim/codebuddy1/round4/M4_train/provenance_remediation/REPORT.md",
-            "clean_rerun_metadata": "dataset/interim/codebuddy1/round4/M4_train/provenance_remediation/clean_rerun_metadata.json",
-            "old_vs_clean_comparison": "dataset/interim/codebuddy1/round4/M4_train/provenance_remediation/old_vs_clean_comparison.json",
-            "commands_clean_rerun_log": "dataset/interim/codebuddy1/round4/M4_train/provenance_remediation/commands_clean_rerun.log",
-            "corrigendum": "dataset/interim/codebuddy1/round4/M4_train/provenance_remediation/corrigendum.json",
-            "regression_log": "dataset/interim/codebuddy1/round4/M4_train/provenance_remediation/run_regression.log",
-            "superseded_original_files": "dataset/interim/codebuddy1/round4/M4_train/provenance_remediation/superseded_original_files/",
+            "historical_evidence_reference_base": HISTORICAL_EVIDENCE_BASE,
+            **remediation_refs,
             "clean_run_span_beijing": clean_run_span,
             "old_superseded_pairs": clean_superseded_pairs,
             "all_old_vs_clean_pairs_identical": clean_identical,
@@ -1063,8 +1598,9 @@ def main(argv: list[str] | None = None) -> None:
         "data": {
             "frozen": SOURCE_FROZEN,
             "derived": DATA,
-            "audit": "dataset/interim/codebuddy1/round4/M4_train/manifest_audit.json",
-            "audit_ok": load_json(_resolve_evidence_file("manifest_audit.json", evidence_root))["ok"],
+            "current_layout_paths": layout_paths or {},
+            "audit": _historical_evidence_ref("manifest_audit.json", evidence_root),
+            "audit_ok": manifest_audit["ok"],
             "frozen_manifest_sha256": sha_source,
             "derived_manifest_sha256": sha_derived,
             "data_boundaries": DATA_BOUNDARIES,
@@ -1155,7 +1691,7 @@ def main(argv: list[str] | None = None) -> None:
             },
             "E06": {
                 "status": "completed", "config": "E04 hard-negative recipe", "seeds": [42, 123, 777],
-                "summary": "dataset/interim/codebuddy1/round4/M4_train/e06_multiseed_summary.json",
+                "summary": _historical_evidence_ref("e06_multiseed_summary.json", evidence_root),
                 "selected_seed": selected_seed,
                 "selected_weight": train_meta[selected_run]["formal_best_weights"],
                 "selected_weight_sha256": train_meta[selected_run]["formal_best_sha256"],
@@ -1175,7 +1711,7 @@ def main(argv: list[str] | None = None) -> None:
         },
         "final_test": {
             "evaluated_once": True,
-            "precommit_file": "dataset/interim/codebuddy1/round4/M4_train/final_selection_precommit.json",
+            "precommit_file": _historical_evidence_ref("final_selection_precommit.json", evidence_root),
             "experiment": "course1000_e06_seed123",
             "weights_path": "results/course1000_e06_seed123/formal/weights/best.pt",
             "weights_sha256": train_meta["course1000_e06_seed123"]["formal_best_sha256"],
@@ -1209,15 +1745,16 @@ def main(argv: list[str] | None = None) -> None:
             ),
         },
         "regression": regression_entry,
-        "sha_verification": "dataset/interim/codebuddy1/round4/M4_train/end_sha_manifest.json",
+        "sha_verification": _historical_evidence_ref("end_sha_manifest.json", evidence_root),
         "reports": {
-            "report": "dataset/interim/codebuddy1/round4/M4_train/REPORT.md",
-            "comparison_json": "dataset/interim/codebuddy1/round4/M4_train/experiment_comparison.json",
-            "comparison_md": "dataset/interim/codebuddy1/round4/M4_train/experiment_comparison.md",
-            "best_candidate": "dataset/interim/codebuddy1/round4/M4_train/best_candidate.json",
-            "independent_review_checklist": "dataset/interim/codebuddy1/round4/M4_train/INDEPENDENT_REVIEW_CHECKLIST.md",
-            "commands": "dataset/interim/codebuddy1/round4/M4_train/commands.log",
-            "progress_md": "dataset/interim/codebuddy1/round4/M4_train/PROGRESS.md",
+            "path_base": REPORT_OUTPUT_BASE,
+            "report": "REPORT.md",
+            "comparison_json": "experiment_comparison.json",
+            "comparison_md": "experiment_comparison.md",
+            "best_candidate": "best_candidate.json",
+            "independent_review_checklist": "INDEPENDENT_REVIEW_CHECKLIST.md",
+            "commands": _historical_evidence_ref("commands.log", evidence_root),
+            "progress_md": _historical_evidence_ref("PROGRESS.md", evidence_root),
         },
         "device_policy": {
             "original_m4_evaluations": "cpu (all 15 eval_* and 8 classifier_val_crops* record device=cpu)",
@@ -1247,6 +1784,8 @@ def main(argv: list[str] | None = None) -> None:
             "M2 dev/holdout not used; course300 val/test not used for M4 tuning; M4's own course1000 test evaluation occurred once after precommit (see cross-group M3 test access limitation above).",
         ],
     }
+    if historical_block is not None:
+        progress["historical_reproduction"] = historical_block
     _emit_json("progress.json", progress)
 
     best = {
@@ -1255,6 +1794,8 @@ def main(argv: list[str] | None = None) -> None:
         "data_version": "course1000_v1_20261219",
         "source_manifest_sha256": sha_source,
         "derived_manifest_sha256": sha_derived,
+        "current_layout_paths": layout_paths or {},
+        "historical_evidence_reference_base": HISTORICAL_EVIDENCE_BASE,
         "selection_rule": SELECTION_RULE,
         "selected_experiment": "course1000_e06_seed123",
         "selected_config_snapshot": "results/course1000_e06_seed123/config_snapshot.yaml",
@@ -1314,7 +1855,8 @@ def main(argv: list[str] | None = None) -> None:
             "source": "results/course1000_e06_seed123/eval_test/metrics.json",
             "predictions": "results/course1000_e06_seed123/eval_test/predictions.json",
             "errors": "results/course1000_e06_seed123/eval_test/errors.json",
-            "error_analysis": "dataset/interim/codebuddy1/round4/M4_train/test_error_analysis.json",
+            "error_analysis": "test_error_analysis.json",
+            "error_analysis_path_base": REPORT_OUTPUT_BASE,
             "src_inference_combined_sha256": SRC_FINAL_NET,
             "split": "test", "evaluated_once": True, "total": test_metrics["total"],
             "correct": test_metrics["correct"], "errors": test_metrics["errors"],
@@ -1379,20 +1921,28 @@ def main(argv: list[str] | None = None) -> None:
             "copy of best_candidate.json is left unchanged as historical artifact outside remediation write scope."
         ),
     }
+    if historical_block is not None:
+        best["historical_reproduction"] = historical_block
     _emit_json("best_candidate.json", best)
     # NOTE: results/course1000_e06_seed123/best_candidate.json is an original historical copy and is not
-    # rewritten here (remediation write scope is M4_train metadata/reports + new clean rerun dirs only).
+    # rewritten here (remediation write scope is historical M4 evidence metadata + new clean rerun dirs only).
 
-    audit_report = load_json(_resolve_evidence_file("manifest_audit.json", evidence_root))
+    audit_report = manifest_audit
+    layout_frozen_display = (
+        layout_paths["frozen_manifest"] if layout_paths else "本次未检测到新布局冻结 manifest"
+    )
+    layout_derived_display = (
+        layout_paths["derived_metadata_dir"] if layout_paths else "本次未检测到新布局派生元数据目录"
+    )
     report_lines = [
         "# Round4 M4 训练与模型选择报告（course1000_v1_20261219）",
         "",
-        f"完成/更正时间：{beijing_now()}。执行范围：本机 Windows、`F:\\ML_ppe_detectation`、`.venv` Python 3.14.0、torch 2.11.0+cu128、Ultralytics 8.4.174、OpenCV 5.0.0、NVIDIA RTX 3060 Laptop 6GB。所有正式训练均为前台 `--start` 真实 CUDA 训练，逐实验完整日志见 `logs/` 与各 `results/<实验名>/train.log`；未修改 `weights/`、`docs/`、`src/inference/`、`src/video/`、`web/`、`server/`、`configs/local.yaml` 与冻结源数据。**更正说明**：本报告已按独立审计发现更正 provenance 声明并纳入最终净代码 db7a 下 val-only 干净补跑结果；原始报告/元数据归档于 `provenance_remediation/superseded_original_files/`，逐项整改见 `provenance_remediation/REPORT.md` 与 §8。",
+        f"完成/更正时间：{beijing_now()}。执行范围：本机 Windows、项目工作树、`.venv` Python 3.14.0、torch 2.11.0+cu128、Ultralytics 8.4.174、OpenCV 5.0.0、NVIDIA RTX 3060 Laptop 6GB。所有正式训练均为前台 `--start` 真实 CUDA 训练，逐实验完整日志见各 `results/<实验名>/train.log` 与历史只读证据输入中的 `logs/`；未修改 `weights/`、`docs/`、`src/inference/`、`src/video/`、`web/`、`server/`、`configs/local.yaml` 与冻结源数据。本报告中提及的历史只读证据相对路径（如 `provenance_remediation/`、`logs/`）均以显式 `--evidence-dir` 历史输入为基准，不是现役 dataset 路径。**更正说明**：本报告已按独立审计发现更正 provenance 声明并纳入最终净代码 db7a 下 val-only 干净补跑结果；原始报告/元数据归档于 `provenance_remediation/superseded_original_files/`，逐项整改见 `provenance_remediation/REPORT.md` 与 §8。",
         "",
         "## 1. 交付摘要",
         "",
         f"- 冻结数据独立核对：{audit_report['passed']}/{audit_report['passed'] + audit_report['failed']} 项 PASS；1000 张 = 佩戴 450 / 未佩戴 550；train 700（323/377）/ val 150（61/89）/ test 150（66/84）；922 组、跨区 0；路径存在 1000/1000、SHA 匹配 1000/1000、无重复；manifest SHA-256 `{sha_source}`。",
-        "- 派生训练视图：`dataset/processed/course1000_v1_20261219_yolo/`（997 硬链接、3 张冻结 TIF 仅在该派生目录转 PNG；文件名全局唯一；保留 split/group/class/source SHA/审核字段与完整 `source_record`；冻结源未改）。",
+        f"- 现役数据布局（DS-REF-01）：`dataset/originals/`（1,201 张原图/来源/许可证据）与 `dataset/goggles/`（course1000 1000 条，450 佩戴/550 未佩戴，700/150/150，922 组、跨区 0，冻结源字节未改）构成正式业务目录；派生 YOLO 视图元数据保存在 `{layout_derived_display}/`（含 `manifest.json`、`conversion_record.json`、`quality_review.json` 等，3 张冻结 TIF→PNG 映射与 source_sha256 保留；派生视图按需在缓存重建，不在正式 dataset 内保留旧代理树）。",
         "- 完成 E00–E06 全部正式实验与评估；E01–E04/E06 真实训练 7 次（E01–E04 各 1 次 + E06 3 种子）；E00/E05 不训练。",
         f"- **最终候选配置**：E04 训练集内困难样本过采样配方 + seed 123（`course1000_e06_seed123`）。最终权重 `results/course1000_e06_seed123/formal/weights/best.pt`，SHA-256 `{train_meta['course1000_e06_seed123']['formal_best_sha256']}`；**未复制到 `weights/`，生产发布权重与回滚权重 SHA 均与开始时一致**。",
         "- Val 最终模型：136/150（90.67%，错 14），覆盖 148/150（98.67%），佩戴 P 51/55（92.73%）、R 51/61（83.61%）、F1 0.8793；未佩戴误报 4/89（4.49%）；反向排除 ON。",
@@ -1403,7 +1953,7 @@ def main(argv: list[str] | None = None) -> None:
         "",
         "## 2. 数据版本、边界与隔离",
         "",
-        "- 数据版本：`course1000_v1_20261219`；冻结清单 SHA-256 `fc0593b75bf6f26d5b42e60e2c49bb7f7ed4d68e9ccc1eca63d163307e30779a`（准确值见 `end_sha_manifest.json`）；派生清单 SHA-256 `" + sha_derived + "`。",
+        f"- 数据版本：`course1000_v1_20261219`；当前新布局冻结 manifest `{layout_frozen_display}` SHA-256 `{sha_source}`（与保存 run.json 一致）；派生元数据目录 `{layout_derived_display}` 的 manifest SHA-256 `{sha_derived}`（与保存 run.json 一致）；历史核对记录见历史只读证据输入中的 `end_sha_manifest.json`。",
         "- 边界：course300 val/test 曾用于 Round3 基线；course1000 val 为开发验证集（选模/阈值）；M2 dev 已用于挑战集规则探索；M2 holdout 为独立验收集；本次未使用 M2 与 course300 val/test 调参/选模。**course1000 test 边界如实说明**：M4 自身仅一次评估，在唯一不可变预登记 JSON 09:44:53 落盘后（eval_test 目录创建 09:47:37、metrics 写入 09:49:00），未用于 M4 选模/调参；但 M3 并发组于 09:04:18–09:05:47 用发布分类器 `23f84b...` + M3 learned realness head（非 M4 候选权重）评估了 course1000 test（`M3_validity/predictions_course1000_test.json`），且 M3 回退决策部分依赖该结果，早于 M4 precommit。M4 未引用该产物；但 Round4 层面“course1000 test 在最终验收前全局封存未用”不成立。",
         "- 仅使用 course1000 train 训练；E02 离线增强只作用于 train 裁片（val 148 张不变）；E04 困难样本仅从 course1000 train 内挖掘并复制，val/test/M2 未进入训练或规则。",
         "- 冻结源与派生视图保持只读；原图、标注、许可与审核记录完整保留在派生 manifest 的 `source_record` 中。",
@@ -1421,7 +1971,7 @@ def main(argv: list[str] | None = None) -> None:
         f"- 普通眼镜反向排除 `weights/goggles-reverse-type.pt`: `{REVERSE_SHA}`",
         "- 回滚分类 `weights/goggles-yolo11n-cls-reverse-v1.pt`: `2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645`",
         "- 训练初始权重 `results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt`: `c62d41bf9625777760018bf914d2e6cd472420ccd01706d97a61cb6c82502bd7`",
-        "- 权重文件未被改写；详见 `start_sha_manifest.json`、`end_sha_manifest.json`、`environment_weights_sha.json`（随后生成合并清单）。",
+        "- 权重文件未被改写；详见历史只读证据输入中的 `start_sha_manifest.json`、`end_sha_manifest.json` 与本报告输出的 `environment_weights_sha.json`。",
         "",
         "### 3.3 `src/inference` 时点与并发漂移更正",
         "",
@@ -1506,15 +2056,15 @@ def main(argv: list[str] | None = None) -> None:
         "",
         "## 7. 证据与文件索引",
         "",
-        "- 本目录 `dataset/interim/codebuddy1/round4/M4_train/`：`REPORT.md`、`experiment_comparison.md`、`experiment_comparison.json`、`progress.json`、`PROGRESS.md`、`best_candidate.json`、`e06_multiseed_summary.json`、`final_selection_precommit.json`（历史文件未改写，时间字段说明见 `provenance_remediation/corrigendum.json`）、`test_error_analysis.json`、`manifest_audit.json`、`manifest_sha256.txt`、`start_sha_manifest.json`、`end_sha_manifest.json`、`environment_weights_sha.json`、`commands.log`（追加更正与干净补跑账本）、`logs/`、`INDEPENDENT_REVIEW_CHECKLIST.md`。",
-        "- `provenance_remediation/`（本任务唯一证据目录）：`REPORT.md`（审计问题逐项处置与干净补跑报告）、`clean_rerun_metadata.json`（起止 SHA/命令/时间/设备/SHA 校验）、`old_vs_clean_comparison.json`（旧 vs 干净逐图/逐指标/ON-OFF 对比）、`commands_clean_rerun.log`、`run_regression.log`（本次前台 142 tests OK）、`regression_metadata.json`、`corrigendum.json`、`logs/`（6 次补跑日志）、`gpu_status.txt`、`superseded_original_files/`（更正前报告/元数据归档及 SHA 清单）、辅助脚本 `run_clean_reruns.py`、`compare_old_vs_clean.py`。",
-        "- 实验输出（干净补跑新增，旧目录保留）：`results/course1000_e04_hard_negative/eval_val_clean_code/`、`classifier_val_crops_clean_code.json`；`results/course1000_e05_reverse_ablation/clean_code/eval_val_e04_reverse_on/`、`eval_val_e04_reverse_off/`、`eval_val_seed123_reverse_on/`、`eval_val_seed123_reverse_off/`。旧 superseded 证据：`results/course1000_e04_hard_negative/eval_val/`、`classifier_val_crops.json`；`results/course1000_e05_reverse_ablation/eval_val_reverse_on/`、`eval_val_reverse_off/`。原 M4 其他输出：`results/course1000_e00_baseline/`（eval_val_initial、eval_val_final_code、classifier_val_crops_production_crops.json）；`results/course1000_e01_baseline/`、`course1000_e02_augment/`、`course1000_e03_tight_crop/`（eval_val + eval_val_tight_geometry）、`course1000_e04_hard_negative/`、`course1000_e05_reverse_ablation/`（另含 eval_val_seed123_reverse_off）、`course1000_e06_seed{42,123,777}/`（含 run.json/formal/verified.json/results.csv/args.yaml/config_snapshot.yaml/train.log/环境/逐图评估；seed123 另含 eval_test）。注：`results/course1000_e06_seed123/best_candidate.json` 为 09:55 原始副本，本次整改写入范围仅 M4_train 与新增干净补跑目录，未覆盖该副本；权威更新见 `M4_train/best_candidate.json`。",
-        "- 裁片：`dataset/interim/eye_crops/course1000_e0*/`（各实验独立；含 crop_manifest/crop_counts/crop_build_record 及 E02 augmentation_manifest、E03 crop_geometry、E04 hard_negative_manifest）。",
+        "- 历史 M4 证据输入（显式 `--evidence-dir` 只读，非现役 dataset 路径）：`REPORT.md`、`experiment_comparison.md`、`experiment_comparison.json`、`progress.json`、`PROGRESS.md`、`best_candidate.json`、`e06_multiseed_summary.json`、`final_selection_precommit.json`（历史文件未改写，时间字段说明见 `provenance_remediation/corrigendum.json`）、`test_error_analysis.json`、`manifest_audit.json`、`manifest_sha256.txt`、`start_sha_manifest.json`、`end_sha_manifest.json`、`environment_weights_sha.json`、`commands.log`（追加更正与干净补跑账本）、`logs/`、`INDEPENDENT_REVIEW_CHECKLIST.md`；本次现役报告输出写入 `--output-dir`（`REPORT.md`、`experiment_comparison.md/json`、`progress.json`、`best_candidate.json`、`test_error_analysis.json`、`environment_weights_sha.json`、`INDEPENDENT_REVIEW_CHECKLIST.md`）。",
+        "- 历史只读证据输入中的 `provenance_remediation/`：`REPORT.md`（审计问题逐项处置与干净补跑报告）、`clean_rerun_metadata.json`（起止 SHA/命令/时间/设备/SHA 校验）、`old_vs_clean_comparison.json`（旧 vs 干净逐图/逐指标/ON-OFF 对比）、`commands_clean_rerun.log`、`run_regression.log`（本次前台 142 tests OK）、`regression_metadata.json`、`corrigendum.json`、`logs/`（6 次补跑日志）、`gpu_status.txt`、`superseded_original_files/`（更正前报告/元数据归档及 SHA 清单）、辅助脚本 `run_clean_reruns.py`、`compare_old_vs_clean.py`。",
+        "- 实验输出（干净补跑新增，旧目录保留）：`results/course1000_e04_hard_negative/eval_val_clean_code/`、`classifier_val_crops_clean_code.json`；`results/course1000_e05_reverse_ablation/clean_code/eval_val_e04_reverse_on/`、`eval_val_e04_reverse_off/`、`eval_val_seed123_reverse_on/`、`eval_val_seed123_reverse_off/`。旧 superseded 证据：`results/course1000_e04_hard_negative/eval_val/`、`classifier_val_crops.json`；`results/course1000_e05_reverse_ablation/eval_val_reverse_on/`、`eval_val_reverse_off/`。原 M4 其他输出：`results/course1000_e00_baseline/`（eval_val_initial、eval_val_final_code、classifier_val_crops_production_crops.json）；`results/course1000_e01_baseline/`、`course1000_e02_augment/`、`course1000_e03_tight_crop/`（eval_val + eval_val_tight_geometry）、`course1000_e04_hard_negative/`、`course1000_e05_reverse_ablation/`（另含 eval_val_seed123_reverse_off）、`course1000_e06_seed{42,123,777}/`（含 run.json/formal/verified.json/results.csv/args.yaml/config_snapshot.yaml/train.log/环境/逐图评估；seed123 另含 eval_test）。注：`results/course1000_e06_seed123/best_candidate.json` 为 09:55 原始副本，历史整改写入范围仅历史 M4 证据输入与新增干净补跑目录，未覆盖该副本；权威更新见本报告输出目录 `best_candidate.json`。",
+        "- 裁片：历史 M4 裁片 manifest 由显式历史证据输入（如有）只读参考；当前各实验裁片构建摘要保存在 `results/<实验名>/crop_build_record.json`（含 crop_manifest_sha256/effective_counts 等，E02/E03/E04 的增强/几何/困难样本参数在对应 `run.json` 中记录）；新布局不在正式 dataset 中保存旧裁片树，本次不重建旧裁片。",
         "- 代码：`scripts/convert_course1000.py`、`scripts/course1000_experiments.py`、`scripts/course1000_report.py`（已移除硬编码无漂移文字与 progress 硬编码数字，改为从证据派生并披露 provenance）、`scripts/goggles_training.py`（可选 workers/cache 参数向后兼容）、`tests/test_course1000_convert.py`、`tests/test_course1000_experiments.py`、`configs/experiments/course1000/*.yaml`。",
         "",
         "## 8. 独立审计发现处置与剩余项",
         "",
-        "- **已处置 FAIL（provenance）**：旧 E04 val/E05 E04 ON-OFF/E04 classifier 的 be158 记录与报告错误声明已更正；6 次 db7a val/裁片补跑与旧证据逐图/逐指标完全一致（0 差异、概率最大差 0.0）；E05 E04 ON/OFF 0 行、seed123 ON/OFF 3 行逐行一致，选模 E04 与最终 seed123 结论不变。旧证据目录保留 superseded 审计链，原始 M4_train 文件归档于 `provenance_remediation/superseded_original_files/`。",
+        "- **已处置 FAIL（provenance）**：旧 E04 val/E05 E04 ON-OFF/E04 classifier 的 be158 记录与报告错误声明已更正；6 次 db7a val/裁片补跑与旧证据逐图/逐指标完全一致（0 差异、概率最大差 0.0）；E05 E04 ON/OFF 0 行、seed123 ON/OFF 3 行逐行一致，选模 E04 与最终 seed123 结论不变。旧证据目录保留 superseded 审计链，原始 M4 证据文件归档于历史只读证据输入中的 `provenance_remediation/superseded_original_files/`。",
         "- **已处置跨组边界与记录差异**：跨组 M3 test 访问（09:04:18–09:05:47，早于 M4 precommit）已在 §2/§5/§6、progress.json、experiment_comparison.json、corrigendum.json 披露；M4 自身未引用该产物且仅一次预登记后 test 评估。commands.log 缺失/重复/时间不一致、E00/seed123 复评时间差异、precommit 字段时间标签（09:44:53 写入时间 vs 实际 test 开始 09:47:36–37）、147 解码分母、`classification_after_reverse_on_localized` 命名说明、预登记证据强度（配置 mtime 09:07:02 vs 唯一不可变 precommit 09:44:53，流程保障非代码锁）均已写入 `corrigendum.json`、`commands.log` 追加段、progress.json limitations 与本节。",
         "- **已记录但未改代码的审计 WARN**：阈值未写入 YAML（C04，源码常量 0.70/0.50 已记录）；E02–E06 workers=4 vs E01=0（C12）；hard-negative `source_model` 子串校验（F-CODE-1，实际路径/SHA 正确）；test one-shot 无代码锁（F-TEST-1，流程/磁盘证据 + 本次更正披露）；E01 run.json 缺省 defaults（args.yaml 可证）；E04 in-sample 7 样本局限、E03 紧裁切不匹配、E05 权衡等既有局限保留。这些不阻断当前指标真值，但建议后续工程补强（precommit/test one-shot 代码守卫、YAML 阈值字段、精确路径校验、报告生成器进一步去硬编码）。",
         "- **独立复核（verify_M4_results）确认项**：独立重算核心指标 0 差异；7 次训练真实；选模 E04/seed123 与 precommit 早于 M4 唯一 eval_test；独立新推理在净代码 db7a 下对 seed123 val/test、E00 val、E04 val 150+150 行全字段一致；回归 142 OK。",
@@ -1523,11 +2073,18 @@ def main(argv: list[str] | None = None) -> None:
     _emit_text("REPORT.md", "\n".join(report_lines) + "\n")
 
     # environment + weights merged manifest requested by task
-    _emit_json("environment_weights_sha.json", {
+    environment_weights_payload: dict[str, Any] = {
         "generated_at_beijing": beijing_now(),
         "environment": environment_info(),
-        "start_sha_manifest": load_json(_resolve_evidence_file("start_sha_manifest.json", evidence_root)),
-        "end_sha_manifest": load_json(_resolve_evidence_file("end_sha_manifest.json", evidence_root)),
+        "current_layout_paths": layout_paths or {},
+        "historical_evidence_reference_base": HISTORICAL_EVIDENCE_BASE,
+        "start_sha_manifest": start_manifest,
+        "end_sha_manifest": _sanitize_sha_manifest(
+            end_manifest,
+            layout_paths,
+            legacy_reproduction=legacy_reproduction,
+            root=ROOT,
+        ),
         "src_inference_current": src_inference_hashes(),
         "final_candidate_weights": {
             "path": "results/course1000_e06_seed123/formal/weights/best.pt",
@@ -1535,18 +2092,23 @@ def main(argv: list[str] | None = None) -> None:
         },
         "provenance_remediation": {
             "note": "start/end manifests match db7a, but intermediate M3 candidate be158 was active ~08:57-09:16; old E04/E05/E04-classifier evidence superseded by clean db7a reruns with identical metrics/rows.",
-            "clean_rerun_metadata": "dataset/interim/codebuddy1/round4/M4_train/provenance_remediation/clean_rerun_metadata.json",
-            "old_vs_clean_comparison": "dataset/interim/codebuddy1/round4/M4_train/provenance_remediation/old_vs_clean_comparison.json",
+            "clean_rerun_metadata": remediation_refs["clean_rerun_metadata"],
+            "old_vs_clean_comparison": remediation_refs["old_vs_clean_comparison"],
             "all_old_vs_clean_pairs_identical": clean_identical,
         },
-    })
+    }
+    if historical_block is not None:
+        environment_weights_payload["historical_reproduction"] = historical_block
+    _emit_json("environment_weights_sha.json", environment_weights_payload)
 
     checklist = [
         "# M4 独立复核清单（供经理另一线程复核；本线程未自行宣称独立复核通过）",
         "",
+        "说明：本清单中历史只读证据相对路径（如 `provenance_remediation/`、`logs/`）以显式 `--evidence-dir` 历史输入为基准，非现役 dataset 路径；现役路径以 DS-REF-01 新布局为准。",
+        "",
         "## 数据与隔离",
-        "- [ ] 复算 `dataset/processed/course1000_v1_20261219/manifest.json` SHA-256 = `fc0593b75bf6f26d5b42e60e2c49bb7f7ed4d68e9ccc1eca63d163307e30779a`；核对 1000/450/550、train700-val150-test150、922 组跨区 0、路径存在且磁盘 SHA 1000/1000。",
-        "- [ ] 核对 `dataset/processed/course1000_v1_20261219_yolo/` 源未改：997 硬链接/复制 + 3 TIF 转 PNG（保留 source_sha256/converted_from_tif/source_record）；数据检查器与 quality_review 指纹通过。",
+        f"- [ ] 复算 `{layout_frozen_display}` SHA-256 = `fc0593b75bf6f26d5b42e60e2c49bb7f7ed4d68e9ccc1eca63d163307e30779a`；核对 1000/450/550、train700-val150-test150、922 组跨区 0、`dataset/goggles/manifest.csv` 行完整、稳定 display_path 存在且磁盘 SHA 1000/1000。",
+        f"- [ ] 核对现役 `dataset/goggles/`（1000 个图像文件，含 3 张 TIF 保持原格式，冻结源未改）与派生元数据 `{layout_derived_display}/`（`conversion_record.json`、`quality_review.json`、`manifest.json` 等；3 张 TIF→PNG 映射与 source_sha256 记录保留；派生视图按需重建）；数据检查器与 quality_review 指纹通过。",
         "- [ ] 检查 E02 `augmentation_manifest.json` / E04 `hard_negative_manifest.json` 所有来源 split 仅为 train；crop_manifest 仅 train/val；未读取 M2 或 course1000 test 训练。",
         "- [ ] 核对 `final_selection_precommit.json` 在 test 评估前生成（内部 created_at 09:44:26，mtime 09:44:53；test 目录创建 09:47:37），最终选定为 E06 seed123；其历史 `test_evaluation_started_at_beijing=09:44:53` 为写入时间标签（真实 test 开始 09:47:36–37），说明见 `provenance_remediation/corrigendum.json`；M4 自身 test 未用于选择/阈值。",
         "- [ ] 核对跨组 test 边界：M3 并发组 09:04:18–09:05:47 曾评估 course1000 test（发布分类器 23f84b... + M3 learned gate，`M3_validity/predictions_course1000_test.json`，早于 M4 precommit）；M4 未引用该产物，但 Round4 全局封存表述不成立，已在报告/progress 披露。",
