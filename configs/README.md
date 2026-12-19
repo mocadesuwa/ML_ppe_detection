@@ -2,20 +2,20 @@
 
 在仓库根目录使用项目 Python 环境运行。训练参数集中在 [goggles_yolo.yaml](goggles_yolo.yaml)，其中的路径相对于仓库根目录。
 
-## 单一演示配置（course300-20261216）
+## 单一演示配置（演示选择：course1000-e06-seed123-demo）
 
-网页、单图/批量预测与开发集验证共用 `src/inference/goggles_yolo.py` 的 `create_inference_pipeline()` 和同一套常驻单管线（单 worker 只加载一套固定模型，不提供模型选择/切换 UI，不启用多模型或 S2/ensemble）。活跃配置只使用 `weights/` 下三条标准权重：
+网页、单图/批量预测与开发集验证共用 `src/inference/goggles_yolo.py` 的 `create_inference_pipeline()` 和同一套常驻单管线（单 worker 只加载一套固定模型，不提供模型选择/切换 UI，不启用多模型或 S2/ensemble）。当前演示默认佩戴分类器为 course1000 训练的最佳单模型 E06 seed123（`course1000-e06-seed123-demo`，训练集 `course1000_v1_20261219`，**仅演示选择、非生产门槛达标**；正式生产记录仍为 `docs/releases/production-2026-12-16.md` 的 `course300-20261216`）。活跃配置只使用 `weights/` 下三条标准权重：
 
 | 角色 | 标准路径 | 文档别名（旧名，仅历史兼容） | SHA-256 | 字节 |
 | --- | --- | --- | --- | ---: |
 | 人脸定位 | `weights/face.onnx` | `weights/yolov8n-face.onnx` | `fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046` | 12139175 |
-| 佩戴分类 | `weights/goggles.pt` | `weights/goggles-yolo11n-cls-course300.pt` | `23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3` | 3189378 |
+| 演示佩戴分类（E06 seed123） | `weights/goggles.pt` | 无（旧 course300 别名不再映射） | `d863fb2574ab3ebdc289196de4d6259e243afe058b1c02d7ac53b653ef593bff` | 3189378 |
 | 反向排除 | `weights/reverse.pt` | `weights/goggles-reverse-type.pt` | `18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626` | 3202337 |
 
-- `weights/manifest.json` 为简化后的 schema v1 单一演示清单：`release` + 三条 `weights` 生产条目（标准路径/SHA/字节/文档别名 `legacy_paths`）+ `offline_evidence`（回滚与历史证据 SHA/说明，不加载不校验为活跃权重）+ `compatibility`；不再包含顶层 `candidates`、`initialization`、`rollback` 等活跃登记字段。
-- `weights/` 仅保留上述三条标准权重、`manifest.json`、`README.md`（可留 `.gitkeep`）。旧名别名副本、回滚分类权重（`goggles-yolo11n-cls-reverse-v1.pt`，SHA-256 `2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645`，3,199,713 字节）与无引用基础权重（`yolo11n.pt`、`yolo26n.pt`）已离线归档到 `.archive/weights/offline/`，校验/恢复清单为 `.archive/weights/offline/CHECKSUMS.json`（记录原/新相对路径、字节、SHA-256、原因、恢复方法）。默认入口不自动加载回滚或候选权重；历史候选与 S2 证据仅保留在 `results/`，不自动升级。
-- 旧别名参数（`weights/yolov8n-face.onnx`、`weights/goggles-yolo11n-cls-course300.pt`、`weights/goggles-reverse-type.pt`）会被 `create_inference_pipeline()` / `classify_weight_path()` 解析到标准名并做发布 SHA 校验，旧文件离线后仍可用；冻结 `configs/experiments/**` 保持原样且可复现。
-- 校验归档与标准权重：`.venv\Scripts\python.exe -B -X utf8 -m scripts.verify_r5_assets --root .`。恢复旧名副本仅在显式历史复现时从 `.archive/weights/offline/` 复制回 `weights/` 并核对 SHA-256/字节；回滚需先停止本机服务/worker、显式授权后从归档复制回分类权重并核对 SHA、按 `docs/releases/production-2026-12-09.md` 切换并回归，不自动触发。
+- `weights/manifest.json` 为单一演示 schema v1 清单：`release`（`course1000-e06-seed123-demo`，状态 `demo_selection_not_production`）+ 三条 `weights`（`role: "demo"`）+ `offline_evidence`（2026-12-09 回滚、上一默认/正式生产 course300 离线回滚、face/reverse 同字节别名、历史候选与 E06 来源/指标/历史 test 披露）+ `compatibility`；不含顶层 `candidates`、`initialization`、`rollback` 活跃字段。
+- `weights/` 仅保留三条标准权重、`manifest.json`、`README.md`（可留 `.gitkeep`）。上一默认/正式生产 course300 分类权重（`goggles-yolo11n-cls-course300.pt`，SHA-256 `23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3`，3,189,378 字节）、2026-12-09 回滚分类权重（`goggles-yolo11n-cls-reverse-v1.pt`，`2488feb3…645`，3,199,713 字节）、face/reverse 旧名别名副本与无引用基础权重已离线归档到 `.archive/weights/offline/`（`CHECKSUMS.json`）。默认入口不自动加载回滚或候选权重；旧 classifier 别名不再映射到新 E06，避免静默替换/回退；历史候选与 S2 证据仅保留在 `results/`。
+- 旧 face/reverse 别名（`weights/yolov8n-face.onnx`、`weights/goggles-reverse-type.pt`）仍由 `create_inference_pipeline()` / `classify_weight_path()` 解析到标准名并校验 SHA；旧 `weights/goggles-yolo11n-cls-course300.pt` 不再作为别名映射，复现历史 E00 等配置需显式从 `.archive/weights/offline/` 恢复该文件或传显式路径。冻结 `configs/experiments/**` 保持原样。
+- 默认入口固定校验 E06 SHA，缺失/漂移 fail-closed，不静默回退 course300。校验命令 `.venv\Scripts\python.exe -B -X utf8 -m scripts.verify_r5_assets --root .`；回滚/恢复步骤见 `weights/README.md` 与 `docs/releases/demo-2026-12-19-course1000-e06-seed123.md`，需停止服务/worker、显式操作并核对 SHA；正式生产记录不改写。
 - 推理加载线程默认 OpenCV `8`（环境变量 `GOGGLES_CV_THREADS` 覆盖）、PyTorch `2`（`GOGGLES_TORCH_THREADS` 覆盖），覆盖值为整数并按 `1..64` clamp；阈值、有效性门控、反向排除和输出字段保持现役不变。完整权重/归档说明见 [weights/README.md](../weights/README.md)。
 
 预检、训练和验证均需固定实验名：第二阶段用 `--name <实验名>` 或 `train.name`，第一阶段用 `--stage face --name <实验名>` 或 `face_train.name`/`face_val.name`；留空或写 `auto` 会在预检时报错（自动编号已禁用）。

@@ -119,7 +119,11 @@ NEW_STRUCTURE_REQUIRED_FIELDS = (
     "metadata_versions_sha256",
     "structure_sha256",
 )
-PRODUCTION_CLASSIFIER = "weights/goggles.pt"
+# Historical course1000 baseline (E00) reference: the 2026-12-16 production
+# course300 classifier, archived offline after the Round 8 demo-classifier
+# switch.  This is NOT the current demo default (E06 seed123); scripts/report
+# keep it only for historical E00 metadata/reporting, never for default loading.
+PRODUCTION_CLASSIFIER = ".archive/weights/offline/goggles-yolo11n-cls-course300.pt"
 PRODUCTION_CLASSIFIER_SHA = "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3"
 FACE_WEIGHTS = "weights/face.onnx"
 FACE_SHA = "fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046"

@@ -31,14 +31,14 @@
 | 文件名 | 用途 | SHA-256 |
 | --- | --- | --- |
 | [`weights/face.onnx`](weights/README.md) | 人脸定位（下载后按此名称保存） | `fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046` |
-| [`weights/goggles.pt`](weights/README.md) | 护目镜佩戴分类 | `23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3` |
+| [`weights/goggles.pt`](weights/README.md) | 护目镜佩戴分类（演示选择 course1000 E06 seed123） | `d863fb2574ab3ebdc289196de4d6259e243afe058b1c02d7ac53b653ef593bff` |
 | [`weights/reverse.pt`](weights/README.md) | 普通眼镜反向排除 | `18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626` |
 
 `weights/face.onnx` 可从 [deepghs/yolo-face 的 model.onnx](https://huggingface.co/deepghs/yolo-face/resolve/f021c3c2ca45fff1a575b5925c3a9d3ef1eb4a43/yolov8n-face/model.onnx) 下载后按标准名保存。两份本项目分类权重尚未公开发布，请联系维护者获取可分发的版本，不要使用旧 Release 的权重替代。
 
-现役单一演示模型为 `course300-20261216`（`course300_20261216`，默认 CPU），三份权重的 SHA-256、字节数、线程配置、离线归档与回滚步骤见 [weights/README.md](weights/README.md) 与 [weights/manifest.json](weights/manifest.json)。
+当前**单一演示模型**为 `course1000-e06-seed123-demo`（训练集 `course1000_v1_20261219`，默认 CPU）：按用户要求将演示默认佩戴分类器切换为 course1000 训练的最佳单模型 E06 seed123，属于**演示选择、非生产门槛达标**；正式生产记录仍为 [production-2026-12-16.md](docs/releases/production-2026-12-16.md)（`course300-20261216`）。该模型 val 136/150=90.67%、佩戴精确率 92.73%、召回 83.61%（未达 P≥95%/R≥90% 生产门槛），历史 test 已访问且仅 117/150=78.00%（非新盲测）；详见 [演示切换记录](docs/releases/demo-2026-12-19-course1000-e06-seed123.md)、[weights/README.md](weights/README.md) 与 [weights/manifest.json](weights/manifest.json)。
 
-**演示 `weights/` 目录只保留上述三个标准权重、`manifest.json` 和 `README.md`（可含 `.gitkeep`）。** 旧文件名别名副本（`yolov8n-face.onnx`、`goggles-yolo11n-cls-course300.pt`、`goggles-reverse-type.pt`）、回滚分类权重（`goggles-yolo11n-cls-reverse-v1.pt`）及未用基础权重（`yolo11n.pt`、`yolo26n.pt`）已离线归档到 `.archive/weights/offline/`（含 `CHECKSUMS.json` 与恢复/回滚方法），默认入口不加载；旧名参数仍会映射到标准名并校验 SHA，冻结 `configs/experiments/**`、历史复现与[生产发布记录](docs/releases/production-2026-12-16.md)中的原文件名可按归档说明显式恢复，不破坏可复现性。未选模型候选/历史实验（如 E06、S2 集成）只保留在 `results/` 离线证据中，不进入 `weights/`、不自动升级。演示与 100 人并发/容量边界、风险与运行指南见 [docs/round7-demo-guide.md](docs/round7-demo-guide.md) 和 [Round 7 交付报告](docs/reports/round7-delivery.md)。
+**演示 `weights/` 目录只保留上述三个标准权重、`manifest.json` 和 `README.md`（可含 `.gitkeep`）。** 旧 face/reverse 别名副本（`yolov8n-face.onnx`、`goggles-reverse-type.pt`）、上一默认/正式生产 course300 分类权重（原 `goggles-yolo11n-cls-course300.pt`，SHA `23f84b58…`）、2026-12-09 回滚分类权重（`goggles-yolo11n-cls-reverse-v1.pt`）及未用基础权重（`yolo11n.pt`、`yolo26n.pt`）已离线归档到 `.archive/weights/offline/`（含 `CHECKSUMS.json` 与恢复/回滚方法），默认入口不加载。**默认入口对 E06 固定 SHA 校验，缺失或漂移立即失败，不静默回退 course300；旧 classifier 别名 `weights/goggles-yolo11n-cls-course300.pt` 不再映射到新 E06**，历史 E00 等配置复现时需按归档说明显式恢复旧文件；face/reverse 旧名仍映射标准名。未选候选/历史实验（如 E07、S2 集成）只保留在 `results/` 离线证据中，不进入 `weights/`、不自动升级。演示与并发/容量边界、风险与运行指南见 [docs/round7-demo-guide.md](docs/round7-demo-guide.md) 和 [Round 8 交付报告](docs/reports/round8-demo-switch-delivery.md)。
 
 ```powershell
 Get-FileHash .\weights\face.onnx, .\weights\goggles.pt, .\weights\reverse.pt -Algorithm SHA256

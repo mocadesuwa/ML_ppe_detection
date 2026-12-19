@@ -214,11 +214,11 @@ class WorkerProtocolTests(unittest.TestCase):
                     "device": "cpu", "status": "standby",
                 },
                 {
-                    "model_version": "course300-20261216", "training_dataset": "course300_20261216",
+                    "model_version": "course1000-e06-seed123-demo", "training_dataset": "course1000_v1_20261219",
                     "device": "cuda:0", "status": "loaded",
                 },
                 {
-                    "model_version": "course300-20261216", "training_dataset": "course300_20261216",
+                    "model_version": "course1000-e06-seed123-demo", "training_dataset": "course1000_v1_20261219",
                     "device": "cuda:0", "status": "error",
                 },
             )
@@ -250,9 +250,9 @@ class WorkerProtocolTests(unittest.TestCase):
         ]
         self.assertEqual([model["status"] for model in models], ["standby", "loaded", "error"])
         self.assertEqual([model["version"] for model in models],
-                         ["unregistered", "course300-20261216", "course300-20261216"])
+                         ["unregistered", "course1000-e06-seed123-demo", "course1000-e06-seed123-demo"])
         self.assertEqual([model["training_dataset"] for model in models],
-                         ["unregistered", "course300_20261216", "course300_20261216"])
+                         ["unregistered", "course1000_v1_20261219", "course1000_v1_20261219"])
         self.assertEqual([model["device"] for model in models], ["cpu", "cuda:0", "cuda:0"])
 
     def test_metadata_request_with_invalid_id_fails_closed(self):

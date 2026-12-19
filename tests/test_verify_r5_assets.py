@@ -75,24 +75,32 @@ class VerifyR5AssetsTests(unittest.TestCase):
     def _release_weights_fixture(self) -> tuple[list[dict], dict]:
         payloads = {
             "weights/face.onnx": b"face-bytes",
-            "weights/goggles.pt": b"cls-bytes",
+            "weights/goggles.pt": b"demo-cls-bytes",
             "weights/reverse.pt": b"rev",
             "weights/goggles-yolo11n-cls-reverse-v1.pt": b"rollback-bytes",
             "weights/yolov8n-face.onnx": b"face-bytes",
-            "weights/goggles-yolo11n-cls-course300.pt": b"cls-bytes",
+            "weights/goggles-yolo11n-cls-course300.pt": b"course300-cls-bytes",
             "weights/goggles-reverse-type.pt": b"rev",
             "weights/yolo11n.pt": b"yolo11n-bytes",
             "weights/yolo26n.pt": b"yolo26n-bytes",
         }
         legacy_sources = {
             "weights/face.onnx": "weights/yolov8n-face.onnx",
-            "weights/goggles.pt": "weights/goggles-yolo11n-cls-course300.pt",
             "weights/reverse.pt": "weights/goggles-reverse-type.pt",
         }
         rollback_sha = _sha(payloads["weights/goggles-yolo11n-cls-reverse-v1.pt"])
-        patcher = patch.object(v, "OFFLINE_ROLLBACK_SHA", rollback_sha)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        previous_default_sha = _sha(payloads["weights/goggles-yolo11n-cls-course300.pt"])
+        face_sha = _sha(payloads["weights/face.onnx"])
+        reverse_sha = _sha(payloads["weights/reverse.pt"])
+        for name, value in (
+            ("OFFLINE_ROLLBACK_SHA", rollback_sha),
+            ("PREVIOUS_DEFAULT_CLASSIFIER_SHA", previous_default_sha),
+            ("FIXED_FACE_SHA", face_sha),
+            ("FIXED_REVERSE_SHA", reverse_sha),
+        ):
+            patcher = patch.object(v, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
         for canonical in ("weights/face.onnx", "weights/goggles.pt", "weights/reverse.pt"):
             self.write(canonical, payloads[canonical])
@@ -103,7 +111,6 @@ class VerifyR5AssetsTests(unittest.TestCase):
             name = Path(legacy).name
             archived = f"{v.OFFLINE_ARCHIVE_REL}/{name}"
             self.write(legacy, payloads[legacy])
-            # Move offline source bytes into the archive tree; weights/ holds only standard names.
             self.write(archived, payloads[legacy])
             (self.root / legacy).unlink()
             archive_files.append(
@@ -116,6 +123,20 @@ class VerifyR5AssetsTests(unittest.TestCase):
                     "restore_method": "Copy-Item ...",
                 }
             )
+        # Previous demo default / formal course300 classifier stays offline (not an E06 alias).
+        previous_legacy = "weights/goggles-yolo11n-cls-course300.pt"
+        previous_archived = f"{v.OFFLINE_ARCHIVE_REL}/goggles-yolo11n-cls-course300.pt"
+        self.write(previous_archived, payloads[previous_legacy])
+        archive_files.append(
+            {
+                "original_path": previous_legacy,
+                "archived_path": previous_archived,
+                "bytes": len(payloads[previous_legacy]),
+                "sha256": previous_default_sha,
+                "reason": "previous default / production course300 classifier",
+                "restore_method": "Copy-Item ...",
+            }
+        )
         for name in (
             "goggles-yolo11n-cls-reverse-v1.pt",
             "yolo11n.pt",
@@ -141,26 +162,26 @@ class VerifyR5AssetsTests(unittest.TestCase):
         manifest = {
             "schema_version": 1,
             "release": {
-                "id": "course300-20261216",
-                "label": "course300-20261216",
-                "status": "production",
-                "published": "2026-12-16",
+                "id": "course1000-e06-seed123-demo",
+                "label": "course1000-e06-seed123-demo",
+                "status": "demo_selection_not_production",
+                "published": "2026-12-19",
                 "model_name": "fixture",
                 "architecture": "fixture",
-                "training_dataset": {"id": "course300_20261216", "label": "course300_20261216"},
-                "notes": "fixture",
+                "training_dataset": {"id": "course1000_v1_20261219", "label": "course1000_v1_20261219"},
+                "notes": "fixture demo selection",
             },
             "weights": [
                 {
-                    "role": "production",
+                    "role": "demo",
                     "component": component,
                     "id": component,
                     "path": canonical,
-                    "legacy_paths": [legacy_sources[canonical]],
+                    "legacy_paths": [legacy_sources[canonical]] if canonical in legacy_sources else [],
                     "sha256": _sha(payloads[canonical]),
                     "bytes": len(payloads[canonical]),
-                    "version": "course300-20261216",
-                    "training_dataset": "course300_20261216",
+                    "version": "course1000-e06-seed123-demo" if canonical == "weights/goggles.pt" else "course300-20261216",
+                    "training_dataset": "course1000_v1_20261219" if canonical == "weights/goggles.pt" else "course300_20261216",
                 }
                 for component, canonical in (
                     ("face_detection", "weights/face.onnx"),
@@ -183,22 +204,50 @@ class VerifyR5AssetsTests(unittest.TestCase):
                     "version": "f067beb27e23-reverse-v1",
                     "training_dataset": "unknown",
                 },
+                "previous_default_classifier": {
+                    "role": "previous_default_rollback",
+                    "component": "classifier",
+                    "id": "goggles-course300-20261216",
+                    "original_path": previous_legacy,
+                    "archived_path": previous_archived,
+                    "sha256": previous_default_sha,
+                    "bytes": len(payloads[previous_legacy]),
+                    "version": "course300-20261216",
+                    "training_dataset": "course300_20261216",
+                    "auto_load": False,
+                },
                 "notes": "fixture offline evidence",
             },
             "compatibility": {"single_demo_pipeline": True},
         }
         self.write("weights/manifest.json", json.dumps(manifest))
-        specs = [
-            {
-                "role": f"production_{Path(canonical).stem}",
-                "path": canonical,
-                "sha256": _sha(payloads[canonical]),
-                "release_record": "docs/releases/production-2026-12-16.md",
-            }
-            for canonical in ("weights/face.onnx", "weights/goggles.pt", "weights/reverse.pt")
-        ]
-        production_doc = " ".join(spec["sha256"] for spec in specs)
-        self.write("docs/releases/production-2026-12-16.md", production_doc)
+        specs = []
+        for entry in manifest["weights"]:
+            canonical = entry["path"]
+            specs.append(
+                {
+                    "role": f"active_{Path(canonical).stem}",
+                    "path": canonical,
+                    "sha256": _sha(payloads[canonical]),
+                    "release_record": (
+                        v.DEMO_RELEASE_RECORD_REL
+                        if canonical == "weights/goggles.pt"
+                        else v.PRODUCTION_RECORD_REL
+                    ),
+                }
+            )
+        production_doc = " ".join(
+            [
+                _sha(payloads["weights/face.onnx"]),
+                _sha(payloads["weights/reverse.pt"]),
+                previous_default_sha,
+            ]
+        )
+        self.write(v.PRODUCTION_RECORD_REL, production_doc)
+        self.write(
+            v.DEMO_RELEASE_RECORD_REL,
+            f"demo selection {_sha(payloads['weights/goggles.pt'])} {previous_default_sha}",
+        )
         self.write("docs/releases/production-2026-12-09.md", rollback_sha)
         return specs, manifest
 
@@ -212,7 +261,7 @@ class VerifyR5AssetsTests(unittest.TestCase):
         self.assertTrue(manifest_report["ok"], manifest_report["issues"])
         self.assertEqual(manifest_report["schema_version"], 1)
         self.assertEqual(len(manifest_report["production"]), 3)
-        self.assertEqual(len(manifest_report["legacy"]), 3)
+        self.assertEqual(len(manifest_report["legacy"]), 2)
         self.assertTrue(all(item["matches_expected"] for item in manifest_report["production"]))
         self.assertTrue(all(item["documented_in_manifest"] for item in manifest_report["legacy"]))
         self.assertTrue(all(not item["exists_in_weights"] for item in manifest_report["legacy"]))
@@ -234,7 +283,7 @@ class VerifyR5AssetsTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertTrue(any("weight_sha_mismatch" in issue for issue in result["issues"]))
         self.assertTrue(any("manifest_standard_weight_sha_mismatch" in issue for issue in result["issues"]))
-        self.write("weights/goggles.pt", b"cls-bytes")
+        self.write("weights/goggles.pt", b"demo-cls-bytes")
 
         # Offline legacy alias/rollback files must not reappear in weights/.
         self.write("weights/yolov8n-face.onnx", b"face-bytes")
@@ -310,7 +359,11 @@ class VerifyR5AssetsTests(unittest.TestCase):
         self.assertTrue(any("release_record_missing_sha" in issue for issue in result["issues"]))
         self.write(
             "docs/releases/production-2026-12-16.md",
-            " ".join(spec["sha256"] for spec in specs),
+            " ".join(
+                spec["sha256"] for spec in specs if spec["release_record"] == v.PRODUCTION_RECORD_REL
+            )
+            + " "
+            + _sha(b"course300-cls-bytes"),
         )
         (self.root / "weights/reverse.pt").unlink()
         result = v.check_release_weights(self.root, expected=specs)
@@ -860,23 +913,35 @@ class VerifyR5AssetsTests(unittest.TestCase):
             v.resolve_logical_path(self.root, {"entries": [], "prefix_maps": []}, "../outside.jpg")
         _ = stable
 
-    # -- 4. M4 candidate ---------------------------------------------------
+    # -- 4. E06 seed123 demo-selected candidate -----------------------------
 
-    def test_m4_candidate_absent_from_weights(self) -> None:
+    def test_m4_candidate_selected_as_active_demo_weight(self) -> None:
         payload = b"candidate-weight-bytes"
         self.write("results/course1000_e06_seed123/formal/weights/best.pt", payload)
+        self.write("weights/goggles.pt", payload)
         self.write("weights/.gitkeep", b"")
         candidate_sha = _sha(payload)
         result = v.check_m4_candidate(self.root, candidate_sha=candidate_sha)
         self.assertTrue(result["ok"], result["issues"])
-        self.assertEqual(result["details"]["weights_files_scanned"], 1)
-        self.assertEqual(result["details"]["candidate_sha_found_in_weights"], [])
+        self.assertEqual(result["details"]["weights_files_scanned"], 2)
+        self.assertEqual(
+            result["details"]["candidate_sha_found_in_weights"],
+            [{"path": "weights/goggles.pt", "sha256": candidate_sha}],
+        )
+        self.assertTrue(result["details"]["active_match"])
 
-        # Copying the candidate into weights/ is detected.
+        # Missing / stale active classifier fails closed (no silent fallback to course300).
+        self.write("weights/goggles.pt", b"stale-course300-bytes")
+        result = v.check_m4_candidate(self.root, candidate_sha=candidate_sha)
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("m4_candidate_not_active_demo_weight" in issue for issue in result["issues"]))
+        self.write("weights/goggles.pt", payload)
+
+        # A duplicate candidate copy in weights/ is rejected (single demo asset only).
         self.write("weights/copied-best.pt", payload)
         result = v.check_m4_candidate(self.root, candidate_sha=candidate_sha)
         self.assertFalse(result["ok"])
-        self.assertTrue(any("m4_candidate_sha_found_in_weights" in issue for issue in result["issues"]))
+        self.assertTrue(any("m4_candidate_duplicate_in_weights" in issue for issue in result["issues"]))
         (self.root / "weights/copied-best.pt").unlink()
 
         # Wrong candidate SHA and missing result directory are detected.

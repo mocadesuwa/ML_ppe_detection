@@ -373,8 +373,8 @@ test("GET /api/models exposes optional model metadata fields without local paths
           name: "双阶段 YOLO",
           run_name: "fixture",
           note: "fixture",
-          version: "course300-20261216",
-          training_dataset: "course300_20261216",
+          version: "course1000-e06-seed123-demo",
+          training_dataset: "course1000_v1_20261219",
           device: "cpu",
           status: "loaded",
         }],
@@ -392,8 +392,8 @@ test("GET /api/models exposes optional model metadata fields without local paths
       name: "双阶段 YOLO",
       run_name: "fixture",
       note: "fixture",
-      version: "course300-20261216",
-      training_dataset: "course300_20261216",
+      version: "course1000-e06-seed123-demo",
+      training_dataset: "course1000_v1_20261219",
       device: "cpu",
       status: "loaded",
     }]);
@@ -436,7 +436,7 @@ test("GET /api/models prefers queryMetadata and refreshes dynamic values", async
           run_name: "fixture",
           note: `query-${queryCalls}`,
           version: `v${queryCalls}`,
-          training_dataset: "course300_20261216",
+          training_dataset: "course1000_v1_20261219",
           device: queryCalls === 1 ? "cpu" : "cuda:0",
           status: queryCalls === 1 ? "standby" : "loaded",
         }],
@@ -450,7 +450,7 @@ test("GET /api/models prefers queryMetadata and refreshes dynamic values", async
     const firstModel = (first.models as Array<Record<string, unknown>>)[0];
     assert.equal(firstModel.note, "query-1");
     assert.equal(firstModel.version, "v1");
-    assert.equal(firstModel.training_dataset, "course300_20261216");
+    assert.equal(firstModel.training_dataset, "course1000_v1_20261219");
     assert.equal(firstModel.device, "cpu");
     assert.equal(firstModel.status, "standby");
     assert.equal(first.max_upload_bytes, MAX_UPLOAD_BYTES + 1);

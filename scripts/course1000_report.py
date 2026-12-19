@@ -1967,7 +1967,7 @@ def main(argv: list[str] | None = None) -> None:
         "### 3.2 发布/回滚/训练初始权重（开始与结束一致）",
         "",
         f"- 人脸定位 `weights/yolov8n-face.onnx`: `{FACE_SHA}`",
-        f"- 发布佩戴分类 `weights/goggles-yolo11n-cls-course300.pt`: `{PRODUCTION_CLASSIFIER_SHA}`",
+        f"- 历史发布佩戴分类（2026-12-16 course300-20261216，现离线保留 `.archive/weights/offline/goggles-yolo11n-cls-course300.pt`；非当前演示默认）: `{PRODUCTION_CLASSIFIER_SHA}`",
         f"- 普通眼镜反向排除 `weights/goggles-reverse-type.pt`: `{REVERSE_SHA}`",
         "- 回滚分类 `weights/goggles-yolo11n-cls-reverse-v1.pt`: `2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645`",
         "- 训练初始权重 `results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt`: `c62d41bf9625777760018bf914d2e6cd472420ccd01706d97a61cb6c82502bd7`",

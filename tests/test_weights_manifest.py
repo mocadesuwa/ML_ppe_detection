@@ -40,18 +40,18 @@ class WeightsManifestTests(unittest.TestCase):
         self.manifest = {
             "schema_version": 1,
             "release": {
-                "id": "course300-20261216",
-                "label": "course300-20261216",
-                "status": "production",
-                "published": "2026-12-16",
+                "id": "course1000-e06-seed123-demo",
+                "label": "course1000-e06-seed123-demo",
+                "status": "demo_selection_not_production",
+                "published": "2026-12-19",
                 "model_name": "fixture-model",
                 "architecture": "fixture-architecture",
-                "training_dataset": {"id": "course300_20261216", "label": "course300_20261216"},
+                "training_dataset": {"id": "course1000_v1_20261219", "label": "course1000_v1_20261219"},
                 "notes": "fixture notes",
             },
             "weights": [
                 {
-                    "role": "production",
+                    "role": "demo",
                     "component": "face_detection",
                     "id": "face",
                     "path": "weights/face.onnx",
@@ -64,20 +64,20 @@ class WeightsManifestTests(unittest.TestCase):
                     "training_dataset": "course300_20261216",
                 },
                 {
-                    "role": "production",
+                    "role": "demo",
                     "component": "classifier",
                     "id": "goggles",
                     "path": "weights/goggles.pt",
-                    "legacy_paths": ["weights/goggles-yolo11n-cls-course300.pt"],
+                    "legacy_paths": [],
                     "sha256": _sha(self.payloads["weights/goggles.pt"]),
                     "bytes": len(self.payloads["weights/goggles.pt"]),
                     "format": "pt",
-                    "release": "course300-20261216",
-                    "version": "course300-20261216",
-                    "training_dataset": "course300_20261216",
+                    "release": "course1000-e06-seed123-demo",
+                    "version": "course1000-e06-seed123-demo",
+                    "training_dataset": "course1000_v1_20261219",
                 },
                 {
-                    "role": "production",
+                    "role": "demo",
                     "component": "reverse_exclusion",
                     "id": "reverse",
                     "path": "weights/reverse.pt",
@@ -135,7 +135,7 @@ class WeightsManifestTests(unittest.TestCase):
     def test_real_manifest_loads_and_lookup_is_safe(self) -> None:
         manifest = wm.load_manifest()
         self.assertEqual(manifest["schema_version"], 1)
-        self.assertEqual(manifest["release"]["id"], "course300-20261216")
+        self.assertEqual(manifest["release"]["id"], "course1000-e06-seed123-demo")
         self.assertEqual(
             set(manifest),
             {"schema_version", "release", "weights", "offline_evidence", "compatibility"},
@@ -149,7 +149,7 @@ class WeightsManifestTests(unittest.TestCase):
         )
         self.assertEqual(
             {entry["role"] for entry in manifest["weights"]},
-            {"production"},
+            {"demo"},
         )
         components = {
             "weights/face.onnx": "face",
@@ -168,10 +168,10 @@ class WeightsManifestTests(unittest.TestCase):
         classifier = wm.lookup_by_digest(wm.CLASSIFIER_SHA)
         self.assertIsNotNone(classifier)
         assert classifier is not None
-        self.assertEqual(classifier["role"], "production")
+        self.assertEqual(classifier["role"], "demo")
         self.assertEqual(classifier["component"], "classifier")
-        self.assertEqual(classifier["version"], "course300-20261216")
-        self.assertEqual(classifier["training_dataset"], "course300_20261216")
+        self.assertEqual(classifier["version"], "course1000-e06-seed123-demo")
+        self.assertEqual(classifier["training_dataset"], "course1000_v1_20261219")
         for forbidden in ("path", "legacy_paths", "local_path"):
             self.assertNotIn(forbidden, classifier)
         serialized = json.dumps(classifier, ensure_ascii=False)
@@ -182,6 +182,7 @@ class WeightsManifestTests(unittest.TestCase):
 
         # Offline/rollback digests are never loaded or exposed as production metadata.
         self.assertIsNone(wm.lookup_by_digest(ROLLBACK_SHA))
+        self.assertIsNone(wm.lookup_by_digest(wm.PREVIOUS_DEFAULT_CLASSIFIER_SHA))
         self.assertEqual(
             wm.classifier_metadata(ROLLBACK_SHA),
             {"model_version": "unregistered", "training_dataset": "unregistered"},
@@ -195,7 +196,7 @@ class WeightsManifestTests(unittest.TestCase):
         )
         self.assertEqual(
             wm.classifier_metadata(wm.CLASSIFIER_SHA),
-            {"model_version": "course300-20261216", "training_dataset": "course300_20261216"},
+            {"model_version": "course1000-e06-seed123-demo", "training_dataset": "course1000_v1_20261219"},
         )
 
     def test_missing_manifest_and_invalid_json_fail_closed(self) -> None:
@@ -264,15 +265,15 @@ class WeightsManifestTests(unittest.TestCase):
             add("schema", lambda p: p.update(schema_version=2), "Unsupported weights manifest schema_version")
             add("release", lambda p: p["release"].pop("id"), "release.id")
             add("release-dataset", lambda p: p["release"].update(training_dataset="x"), "release.training_dataset")
-            add("weights-count", lambda p: p["weights"].pop(), "exactly three production entries")
-            add("role", lambda p: p["weights"][0].update(role="candidate"), "role must be 'production'")
+            add("weights-count", lambda p: p["weights"].pop(), "exactly three demo entries")
+            add("role", lambda p: p["weights"][0].update(role="production"), "role must be 'demo'")
             add("component", lambda p: p["weights"][0].pop("component"), "component")
             add("duplicate-component", lambda p: p["weights"][1].update(component="face_detection"), "Duplicate weights manifest component")
             add("missing-path-key", lambda p: p["weights"][0].pop("path"), "path must be one of")
             add("absolute-path", lambda p: p["weights"][0].update(path="C:/weights/face.onnx"), "path must be one of")
             add("escape-path", lambda p: p["weights"][0].update(path="../weights/face.onnx"), "path must be one of")
             add("wrong-canonical-path", lambda p: p["weights"][0].update(path="weights/other.onnx"), "path must be one of")
-            add("duplicate-path", lambda p: p["weights"][1].update(path="weights/face.onnx"), "Duplicate weights manifest production path")
+            add("duplicate-path", lambda p: p["weights"][1].update(path="weights/face.onnx"), "Duplicate weights manifest active path")
             add("bad-sha", lambda p: p["weights"][0].update(sha256="z" * 64), "Invalid weights manifest sha256")
             add("short-sha", lambda p: p["weights"][0].update(sha256="abc"), "Invalid weights manifest sha256")
             add("undoctor-bytes", lambda p: p["weights"][0].update(bytes=-1), "Invalid weights manifest bytes")
@@ -324,6 +325,7 @@ class WeightsManifestTests(unittest.TestCase):
                 self.assertIsNone(wm.classify_weight_path(legacy, other, root=self.root))
         self.assertEqual(wm.classify_weight_path("weights/face.onnx", "face", root=self.root), "weights/face.onnx")
         self.assertIsNone(wm.classify_weight_path("weights/goggles-yolo11n-cls-reverse-v1.pt", "classifier", root=self.root))
+        self.assertIsNone(wm.classify_weight_path("weights/goggles-yolo11n-cls-course300.pt", "classifier", root=self.root))
         self.assertIsNone(wm.classify_weight_path("results/candidate.pt", "classifier", root=self.root))
         self.assertIsNone(
             wm.classify_weight_path(self.root / "results/candidate.pt", "classifier", root=self.root)
@@ -466,8 +468,8 @@ class RuntimeInfoTests(unittest.TestCase):
         self.assertEqual(
             info,
             {
-                "model_version": "course300-20261216",
-                "training_dataset": "course300_20261216",
+                "model_version": "course1000-e06-seed123-demo",
+                "training_dataset": "course1000_v1_20261219",
                 "device": "cpu",
                 "status": "standby",
             },
@@ -478,7 +480,7 @@ class RuntimeInfoTests(unittest.TestCase):
         )
         self.assertEqual(
             model.classifier_digest,
-            "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3",
+            "d863fb2574ab3ebdc289196de4d6259e243afe058b1c02d7ac53b653ef593bff",
         )
         self.assertEqual(Path(model.face_weights).name, "face.onnx")
         self.assertEqual(Path(model.classifier_weights).name, "goggles.pt")

@@ -91,8 +91,8 @@ class RecordingPipeline:
         with self._tracking_lock:
             self.runtime_info_calls += 1
         return {
-            "model_version": "course300-20261216",
-            "training_dataset": "course300_20261216",
+            "model_version": "course1000-e06-seed123-demo",
+            "training_dataset": "course1000_v1_20261219",
             "device": "cpu",
             "status": self.status,
         }
@@ -218,7 +218,7 @@ class SharedPipelineConstructionTests(unittest.TestCase):
             self.assertEqual(result["include_face_box"], include_face_box)
         # Attribute access stays bound to the one wrapped pipeline object.
         self.assertEqual(serialized.device, "cpu")
-        self.assertEqual(serialized.runtime_info()["model_version"], "course300-20261216")
+        self.assertEqual(serialized.runtime_info()["model_version"], "course1000-e06-seed123-demo")
 
     def test_serialized_pipeline_releases_lock_after_error_and_isolates_next_call(self) -> None:
         pipeline = RecordingPipeline(fail_on=b"boom")
@@ -257,8 +257,8 @@ class SharedPipelineConstructionTests(unittest.TestCase):
         self.assertIsInstance(application.yolo, SerializedPipeline)
         self.assertIs(application.yolo, video_application.pipeline)
         self.assertEqual(application.yolo.runtime_info(), {
-            "model_version": "course300-20261216",
-            "training_dataset": "course300_20261216",
+            "model_version": "course1000-e06-seed123-demo",
+            "training_dataset": "course1000_v1_20261219",
             "device": "cpu",
             "status": "standby",
         })
@@ -289,7 +289,7 @@ class WorkerServeRuntimeTests(unittest.TestCase):
             "img-2": b"beta-image",
             "img-3": b"gamma-image",
         }
-        expected_runtime = ("course300-20261216", "course300_20261216", "cpu")
+        expected_runtime = ("course1000-e06-seed123-demo", "course1000_v1_20261219", "cpu")
         metadata_requests = 2
 
         def after_video_starts() -> bytes:

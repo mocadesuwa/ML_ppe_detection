@@ -1,6 +1,6 @@
 # 本机识别服务（Node.js + TypeScript）
 
-Node 提供 HTTP、静态文件和进程管理，常驻 Python 子进程复用双阶段 YOLO 管线、Pillow、OpenCV 和 Ultralytics 完成模型推理。网页不再提供 Windows 桌面启动器或应用启动 CMD；部署方式、反向代理与资源占用见 [网页服务部署](../deploy/README.md)。Round 7 本机演示固定单一模型 `course300-20261216`（CPU、单 worker、单常驻管线，无模型选择）；操作步骤见 [Round 7 演示操作指南](../docs/round7-demo-guide.md)。
+Node 提供 HTTP、静态文件和进程管理，常驻 Python 子进程复用双阶段 YOLO 管线、Pillow、OpenCV 和 Ultralytics 完成模型推理。网页不再提供 Windows 桌面启动器或应用启动 CMD；部署方式、反向代理与资源占用见 [网页服务部署](../deploy/README.md)。本机演示固定单一模型 `course1000-e06-seed123-demo`（course1000 训练 E06 seed123，训练集 `course1000_v1_20261219`，仅演示选择、非生产门槛达标；CPU、单 worker、单常驻管线，无模型选择；正式生产记录仍为 course300-20261216）。操作步骤见 [演示操作指南](../docs/round7-demo-guide.md)，演示切换记录见 [demo-2026-12-19-course1000-e06-seed123.md](../docs/releases/demo-2026-12-19-course1000-e06-seed123.md)。
 
 ## 环境与构建
 
@@ -47,7 +47,7 @@ Python 环境缺失、权重缺失或与 `weights/manifest.json` 校验不一致
 ## 行为约定
 
 - 静态资源映射 `web/dist` 下十个路径：`/`（`index.html`）、`/favicon.svg`、`/theme.js`、`/model-status.js`、`/wenkai-ui.woff2`、`/video-logic.js`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`；未登记路径返回 404。
-- `GET /api/models` 返回模型清单、8 MiB 上限、`server_preview` 与视频能力 `video`。每次请求优先通过 worker 的 `metadata` op 取最新运行时元数据并刷新缓存，无此能力时回退握手元数据。`models[0]` 在既有 `id`、`name`、`run_name`、`note` 外新增字符串字段 `version`、`training_dataset`、`device` 和 `status`（来自 `weights/manifest.json` 与实际加载状态，不包含本机路径）：生产版本为 `course300-20261216`、训练集为 `course300_20261216`，未登记自定义权重为 `unregistered`；`device` 为分类器实际运行设备（`cpu` 或 `cuda:N`，人脸定位与反向排除仍为 CPU）；`status` 为 `standby`（权重已校验、模型待懒加载）、`loaded`（加载成功）或 `error`（加载失败）。固定演示配置只返回 `yolo_two_stage`，不提供模型选择界面。
+- `GET /api/models` 返回模型清单、8 MiB 上限、`server_preview` 与视频能力 `video`。每次请求优先通过 worker 的 `metadata` op 取最新运行时元数据并刷新缓存，无此能力时回退握手元数据。`models[0]` 在既有 `id`、`name`、`run_name`、`note` 外新增字符串字段 `version`、`training_dataset`、`device` 和 `status`（来自 `weights/manifest.json` 与实际加载状态，不包含本机路径）：当前演示默认版本为 `course1000-e06-seed123-demo`、训练集为 `course1000_v1_20261219`（仅演示选择、非生产门槛达标；正式生产记录仍为 `course300-20261216`、`course300_20261216`），未登记自定义权重为 `unregistered`；`device` 为分类器实际运行设备（`cpu` 或 `cuda:N`，人脸定位与反向排除仍为 CPU）；`status` 为 `standby`（权重已校验、模型待懒加载）、`loaded`（加载成功）或 `error`（加载失败）。固定演示配置只返回 `yolo_two_stage`，不提供模型选择界面；默认入口对演示分类权重固定校验 SHA `d863fb25…`，缺失/漂移 fail-closed，不静默回退 course300，旧 classifier 别名不映射新 E06。
 - `POST /api/predict` 接受原始图片字节，`X-Model-Id` 缺省为 `yolo_two_stage`，其他模型 ID 返回 422；上传只在内存中传输，不写入训练数据或临时图片。
 - Host 必须是 `127.0.0.1:<端口>` 或 `localhost:<端口>`；跨源 Origin、未知路径、超限/空正文、分块传输、损坏图片和未知模型沿用原状态码与中文错误。
 - 每个服务进程最多同时准入 100 个图片请求（含上传中、排队中与推理中），按图片接收完成顺序逐张推理；已准入请求声明的图片字节合计不超过 128 MiB，超出时在读取正文前直接返回 HTTP 503。队列满返回「识别队列已满，请稍后重新识别。」，字节背压满返回「当前排队图片过多，请稍后重新识别。」；上传完成后排队等待超过 60 秒返回「排队已超过 60 秒，请稍后重新识别。」。等待期间断开连接即移出队列并释放名额与字节额度。

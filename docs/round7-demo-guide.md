@@ -1,23 +1,23 @@
-# Round 7 单人护目镜识别演示操作指南
+# 单人护目镜识别演示操作指南（Round 7 起，Round 8 演示默认更新为 course1000 E06 seed123）
 
-本指南面向 Round 7 本机课程演示，只覆盖**单模型固定配置、本机回环访问、单人静态图片与单人短视频**。本轮不做远程部署、不更换模型、不启用多模型或多实例扩容。
+本指南面向本机课程演示，只覆盖**单模型固定配置、本机回环访问、单人静态图片与单人短视频**。当前演示默认模型已按用户要求切换为 `course1000-e06-seed123-demo`（course1000 训练 E06 seed123；**演示选择、非生产门槛达标**，详见[演示切换记录](releases/demo-2026-12-19-course1000-e06-seed123.md)）。本轮不做远程部署、不启用多模型或多实例扩容、不自动切换/回退权重。
 
-相关入口：[网页服务部署](../deploy/README.md)、[本机识别服务](../server/README.md)、[本机识别前端](../web/README.md)、[权重说明](../weights/README.md)、[权重清单](../weights/manifest.json)、[配置与命令](../configs/README.md)、[Round 6 交付报告](reports/round6-delivery.md)、[生产发布记录](releases/production-2026-12-16.md)。
+相关入口：[网页服务部署](../deploy/README.md)、[本机识别服务](../server/README.md)、[本机识别前端](../web/README.md)、[权重说明](../weights/README.md)、[权重清单](../weights/manifest.json)、[配置与命令](../configs/README.md)、[演示切换记录](releases/demo-2026-12-19-course1000-e06-seed123.md)、[Round 6 交付报告](reports/round6-delivery.md)、[正式生产发布记录](releases/production-2026-12-16.md)。
 
 ## 1. 固定模型与运行契约
 
-全服务只保留一个固定演示模型 `course300-20261216`（训练数据集 `course300_20261216`），运行设备固定为 `cpu`。一个 Node 服务 + 一个常驻 Python 推理 worker + 一套常驻管线，按需加载一次后常驻复用；图片与视频共用该管线。不提供模型选择界面，不加载 S2 集成、候选或回滚权重，也不提供每请求重载模型的分支。
+全服务只保留一个固定演示模型 `course1000-e06-seed123-demo`（训练数据集 `course1000_v1_20261219`，**演示选择、非生产门槛达标**；正式生产记录仍为 `course300-20261216`），运行设备固定为 `cpu`。一个 Node 服务 + 一个常驻 Python 推理 worker + 一套常驻管线，按需加载一次后常驻复用；图片与视频共用该管线。不提供模型选择界面，不加载 S2 集成、候选或回滚权重，也不提供每请求重载模型的分支。
 
 | 角色 | 标准路径 | SHA-256 |
 | --- | --- | --- |
 | 人脸定位 | `weights/face.onnx` | `fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046` |
-| 护目镜佩戴主分类 | `weights/goggles.pt` | `23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3` |
+| 护目镜佩戴主分类（演示 E06 seed123） | `weights/goggles.pt` | `d863fb2574ab3ebdc289196de4d6259e243afe058b1c02d7ac53b653ef593bff` |
 | 普通眼镜反向排除 | `weights/reverse.pt` | `18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626` |
 
-- 演示权重目录只保留上述三份标准名权重、`weights/manifest.json` 与 `weights/README.md` 说明；旧文件名别名、回滚权重与未用基础权重已离线归档保留（仅供历史复现），不参与运行加载（详见 [weights/README.md](../weights/README.md)）。
-- `/api/models` 与页面首屏“运行信息”应显示：模型版本 `course300-20261216`、训练集 `course300_20261216`、运行设备 `CPU`、状态在权重校验后为“待加载”（`standby`），首次识别加载成功后为“已加载”（`loaded`）。接口不返回本机路径。
+- 演示权重目录只保留上述三份标准名权重、`weights/manifest.json` 与 `weights/README.md` 说明；旧 face/reverse 别名、上一默认/正式生产 course300 分类权重（`.archive/weights/offline/goggles-yolo11n-cls-course300.pt`，SHA `23f84b58…`）、2026-12-09 回滚权重（`2488feb3…`）与未用基础权重已离线归档保留（仅供历史复现/显式回滚），不参与运行加载；**默认入口对 E06 固定 SHA 校验，缺失/漂移 fail-closed，不静默回退 course300，旧 classifier 别名不再映射到新 E06**（详见 [weights/README.md](../weights/README.md)）。
+- `/api/models` 与页面首屏“运行信息”应显示：模型版本 `course1000-e06-seed123-demo`、训练集 `course1000_v1_20261219`、运行设备 `CPU`、状态在权重校验后为“待加载”（`standby`），首次识别加载成功后为“已加载”（`loaded`）。接口不返回本机路径。
 - 判定语义与阈值保持现役不变：仅明确覆盖双眼的防护镜计为佩戴；普通眼镜、太阳镜、推到额头的护目镜计为未佩戴；多人、背脸、无可靠人脸或证据不足返回“无法判断”。
-- 证据边界：现有同口径指标来自历史已访问的 course1000 val 150 选型集（`course300-20261216` 端到端 127/150=84.67%，覆盖 144/150=96.00%，详见 [Round 6 交付报告](reports/round6-delivery.md)），不是新盲测；非真人 holdout、透明/深色护目镜、推额头等仍是已记录局限。演示时如实展示“无法判断”，不要用选例或口头承诺替代真实输出。
+- 证据边界：E06 seed123 既有 val 150 选型集（历史已访问，非新盲测，CPU/原图/reverse ON）正确率 136/150=90.67%、覆盖 148/150=98.67%、佩戴精确率 51/55=92.73%、佩戴召回 51/61=83.61%、未佩戴误报 4/89=4.49%；**不满足正式生产门槛**（P<95%、R<90%、非真人拒识未达 95%、无新独立盲测）。历史已访问 test 150 仅 117/150=78.00%（覆盖 133/150、P 46/55=83.64%、R 46/66=69.70%、未佩戴 FP 9/84=10.71%，3 张 >8MiB input_rejected 仍计分母），仅披露，不是新盲测。非真人（玩偶/插画等）、透明/浅色/深色护目镜、推额、遮挡/侧脸与视频场景仍是已知局限；演示时如实展示“无法判断”，不要用选例或口头承诺替代真实输出，不宣称生产达标。
 
 ## 2. 启动与停止（仅本机）
 
@@ -48,7 +48,7 @@ node server/dist/src/main.js --device cpu --port 8765
 curl.exe http://127.0.0.1:8765/api/models
 ```
 
-`models[0]` 应包含 `id: "yolo_two_stage"`、`version: "course300-20261216"`、`training_dataset: "course300_20261216"`、`device: "cpu"`、`status: "standby"` 或 `"loaded"`，以及 `video` 能力和 `max_upload_bytes`（8 MiB）；响应中不应出现本机路径或凭据。
+`models[0]` 应包含 `id: "yolo_two_stage"`、`version: "course1000-e06-seed123-demo"`、`training_dataset: "course1000_v1_20261219"`、`device: "cpu"`、`status: "standby"` 或 `"loaded"`，以及 `video` 能力和 `max_upload_bytes`（8 MiB）；响应中不应出现本机路径或凭据。
 
 ### 停止
 
@@ -73,7 +73,7 @@ Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue
 
 - [ ] 服务只启动一套（一个 Node + 一个 Python worker），未同时开多个终端实例，没有其他重负载程序争用 CPU。
 - [ ] 服务窗口保持可见；已记录启动命令、端口与开始时间；窗口日志确认设备 `cpu` 且三条权重均指向标准名。
-- [ ] 页面在 `http://127.0.0.1:8765` 或 `http://localhost:8765` 打开，顶栏显示“本机服务已连接”，首屏四项运行信息为 `course300-20261216 / course300_20261216 / CPU / 待加载或已加载`。
+- [ ] 页面在 `http://127.0.0.1:8765` 或 `http://localhost:8765` 打开，顶栏显示“本机服务已连接”，首屏四项运行信息为 `course1000-e06-seed123-demo / course1000_v1_20261219 / CPU / 待加载或已加载`。
 - [ ] 已用一张已批准的本机单人测试图完成预热并看到结果；确认结果、耗时与“运行信息”状态正常（预热图与原图不要写入仓库或文档）。
 - [ ] 已准备 2–3 张正对镜头、双眼清晰、单人的演示图（佩戴 / 未佩戴 / 预期“无法判断”各一即可），以及可选的一段 5–60 秒、不超过 100 MB 的 MP4 单人短视频；文件只放在本机演示目录，不提交 Git。
 - [ ] 大屏/投影只用一个演示浏览器；现场观众只观看大屏，不各自打开页面提交（对应情景一）。
@@ -89,15 +89,16 @@ Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue
 | --- | --- | --- | --- |
 | 一、100 人现场观看 | 仅 1 个演示浏览器/大屏，服务负载≈1 个会话：首屏静态资源 + 每次图片/视频结果刷新 `/api/models`，提交由演示者控制 | **推荐主方案** | 取决于演示者一次只提交一张；现场观众不要自行扫码/打开页面提交 |
 | 二、100 个浏览会话访问 | 100 个浏览器各打开页面看状态；无提交或仅少量提交。每个会话加载 10 个静态资源并请求一次 `/api/models`，无周期轮询 | 可承受但需实测确认 | `/api/models` 每次都会向单个 Python worker 查询元数据；同时有图片/视频推理时元数据响应可能变慢；静态资源由 Node 提供，不触发模型推理 |
-| 三、100 人近同时提交图片 | 100 个并发 `POST /api/predict`（真实本地图片）；单 CPU 单 worker 串行推理，有界队列满后立即 503，等待超时返回 503，上传超过 15 秒断开 | **可承受受控的 100 张图片并发，但不等同于实时**；现场仍建议集中代提交/分批并明确提示 | 本机实测 100 张真实 val 图全部成功（排空约 9.7s、P95 约 8.8s）；但混合长视频时图片延迟会升到 P50 约 5.9s/P95 约 10.1s，且超过 100 个准入或 128 MiB 字节预算会被明确 503，不能承诺任意图片都实时完成 |
+| 三、100 人近同时提交图片 | 100 个并发 `POST /api/predict`（真实本地图片）；单 CPU 单 worker 串行推理，有界队列满后立即 503，等待超时返回 503，上传超过 15 秒断开 | **可承受受控的 100 张图片并发，但不等同于实时**；现场仍建议集中代提交/分批并明确提示 | Round 8 使用当前 E06 默认分类器复测 100 张不同真实 val 图：100/100 成功、0 503/超时/错误，排空 11.88s、端到端 P50 5.98s/P95 11.33s、推理 elapsed P50 98.2ms/P95 129.3ms、RSS 峰值 935.3MB、结果隔离 0 错配；Round 7 course300 历史基线排空约 9.7s/P95 约 8.8s；混合长视频时图片延迟会升至 P50 约 5.9–6.0s/P95 约 10–11s，超过 100 准入或 128 MiB 字节预算会明确 503，不能承诺任意图片实时完成 |
 
 ### 情景一：100 人现场观看（仅 1 个演示浏览器/大屏）
 
 - 服务负载≈1 个会话：演示者用大屏浏览器打开页面，逐张选择本机图片或依次播放短视频；观众观看，不打开额外页面，不集中提交。
 - 页面没有周期轮询：仅在首次连接、图片识别完成、视频完成或失败后静默刷新 `/api/models`；排队中的图片每 750 ms 查询一次仅限本人的 `/api/queue`，活动视频每 650 ms 查询一次仅限本人的任务状态。
-- 实测数据（E09，真实模型 CPU，cv8/torch2，证据 \.cache/dataset_work/temporary/r7_coord/engineering/E09/REPORT.md\）：单会话页面加载（含 9 个静态资源与 \/api/models\）约 105–146 ms；首次真实图片含冷加载约 3.0–6.0 s（三次实测，共享机/后台负载波动；首次后推理通常约 0.07–0.1 s）；真实 10 s 视频分析耗时随片段内容变化：\clip01\ 53 帧约 19.1 s（E06 最终真实 Chrome），\clip05\ 50 帧约 39–51 s（E09 三次）；Node+worker 内存峰值约 1.24–1.27 GB。首次加载后四项运行信息由 \standby\ 变 \loaded\ 并保持。
+- 实测数据（Round 7 E09 历史基线在 course300 权重下测得，真实模型 CPU，cv8/torch2，证据 `.cache/dataset_work/temporary/r7_coord/engineering/E09/REPORT.md`；Round 8 切换到 E06 seed123 后的 100 图/真实入口复验见 [Round 8 交付报告](reports/round8-demo-switch-delivery.md)）：单会话页面加载（含 9 个静态资源与 \/api/models\）约 105–146 ms；首次真实图片含冷加载约 3.0–6.0 s（三次实测，共享机/后台负载波动；首次后推理通常约 0.07–0.1 s）；真实 10 s 视频分析耗时随片段内容变化：\clip01\ 53 帧约 19.1 s（E06 最终真实 Chrome），\clip05\ 50 帧约 39–51 s（E09 三次）；Node+worker 内存峰值约 1.24–1.27 GB。首次加载后四项运行信息由 \standby\ 变 \loaded\ 并保持。
+- **Round 8 切换 E06 后真实视频风险披露**：真实 clip05（9.88s/50 帧）仍为 `wearing_throughout`（约 43.1s，5.0s 冷图约 5.26s）；但 clip01（10.43s/53 帧）在 E06 下返回 `unable_to_determine / long_unable_segment`（有效覆盖 73.16%、有效时段佩戴率 100%、最长 unable 2.8s、总有效时间 7.633s），而 Round 7 course300 曾为 `wearing_throughout`。真实 Chrome 复验 121 项中 119 项 PASS，2 项差异即 clip01 预期 `wearing_throughout` vs 实际 `unable_to_determine`；Web UI 与 API 一致显示“无法判断”。演示前必须用实际视频片段预热试跑，优先选择已实测通过的片段，并如实说明 E06 在视频上可能更保守/出现无法判断。
 - 现场执行：提前预热模型；每张图片等待结果和“识别中”状态结束再提交下一张；不要同时点击图片识别与视频分析。
-- 真实 Chrome 端到端验收（E06，端口 8797，可见窗口）：**121/121 检查全部 PASS**，包括真实图片（`input/01.jpg`）结论/分数/耗时/设备与 API 一致、真实视频（`clip01`）预览/进度/结果/时间线与 API 一致、视频取消后 UI 恢复且服务端任务 cancelled/临时目录清理、运行信息四项随 `standby→loaded` 与 `/api/models` 一致、无模型选择 UI/S2 文案、无本机路径泄露、console/network/HTTP 错误 0、空闲窗口 `/api/models` 与 `/api/video` 无轮询放大（仅页面/图片/视频/取消各 1 次或按本人任务轮询）、停止后端口 8797/9224 关闭且自有 node/worker/chrome/临时目录零残留。E06 为遵守工作者 CPU 2 线程限设置了 `GOGGLES_CV_THREADS=2`/`GOGGLES_TORCH_THREADS=2`，其视频计时 19.1s 与 E09 默认 cv8/torch2 的计时不可直接混比；证据 `.cache/dataset_work/temporary/r7_coord/engineering/E06/REPORT.md`。
+- 真实 Chrome 端到端验收（Round 7 course300 基线，端口 8797，可见窗口）：**121/121 检查全部 PASS**，包括真实图片（`input/01.jpg`）结论/分数/耗时/设备与 API 一致、真实视频（`clip01`）预览/进度/结果/时间线与 API 一致、视频取消后 UI 恢复且服务端任务 cancelled/临时目录清理、运行信息四项随 `standby→loaded` 与 `/api/models` 一致、无模型选择 UI/S2 文案、无本机路径泄露、console/network/HTTP 错误 0、空闲窗口 `/api/models` 与 `/api/video` 无轮询放大（仅页面/图片/视频/取消各 1 次或按本人任务轮询）、停止后端口 8797/9224 关闭且自有 node/worker/chrome/临时目录零残留。Round 8 E06 复验见上方风险披露及 [Round 8 交付报告](reports/round8-demo-switch-delivery.md)（119/121，2 项为 clip01 模型输出从 wearing_throughout 变为 unable_to_determine，UI/API 一致）。E06 为遵守工作者 CPU 2 线程限设置了 `GOGGLES_CV_THREADS=2`/`GOGGLES_TORCH_THREADS=2`，其视频计时 19.1s 与 E09 默认 cv8/torch2 的计时不可直接混比；证据 `.cache/dataset_work/temporary/r7_coord/engineering/E06/REPORT.md`。
 
 ### 情景二：100 个浏览会话访问（打开页面看状态，无提交/少量提交）
 

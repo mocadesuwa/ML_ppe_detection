@@ -1,14 +1,18 @@
 """Strict loader and safe lookup helpers for the single-demo weights manifest.
 
 The manifest (``weights/manifest.json``, schema v1) describes the single
-resident demo pipeline: three production weights (face detection, goggles
-classifier and reverse-eyewear exclusion) under their standard paths, plus
-documentation-only offline evidence.  Validation is fail-closed for the three
-production weights: malformed JSON, schema drift, unsafe paths, missing active
-files, published-SHA drift or mismatched SHA-256/size values all raise
-``ValueError``.  Offline evidence (legacy alias copies, rollback classifier,
-unused base weights and historical candidate notes) is never loaded or
-validated as an active weight.
+resident demo pipeline: three active demo weights (face detection, goggles
+classifier E06 seed123 trained on course1000 and reverse-eyewear exclusion)
+under their standard paths, plus documentation-only offline evidence.
+Validation is fail-closed for the three active demo weights: malformed JSON,
+schema drift, unsafe paths, missing active files, fixed-SHA drift or mismatched
+SHA-256/size values all raise ``ValueError``.  The default demo never silently
+falls back to the previous course300 classifier: if ``weights/goggles.pt`` is
+missing or does not match the E06 seed123 SHA, loading fails closed.
+
+Offline evidence (legacy alias copies, previous course300 default / production
+rollback, 2026-12-09 rollback classifier, unused base weights and historical
+candidate notes) is never loaded or validated as an active weight.
 
 Lookup helpers only expose safe metadata fields (version/training dataset/role),
 never local filesystem paths.
@@ -25,11 +29,20 @@ from src.common import ROOT, sha256
 MANIFEST_REL = "weights/manifest.json"
 MANIFEST_SCHEMA_VERSION = 1
 
-# Fixed published release hashes (docs/releases/production-2026-12-16.md).  The
-# manifest must never drift from these values.
+# Fixed active demo-selection hashes.  Face/reverse are unchanged from the
+# 2026-12-16 production release; the classifier is the user-selected demo
+# default E06 seed123 trained on course1000 (docs/releases/
+# demo-2026-12-19-course1000-e06-seed123.md).  The manifest must never drift
+# from these values, and the loader fails closed (no silent course300 fallback).
 FACE_SHA = "fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046"
-CLASSIFIER_SHA = "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3"
+CLASSIFIER_SHA = "d863fb2574ab3ebdc289196de4d6259e243afe058b1c02d7ac53b653ef593bff"
 REVERSE_SHA = "18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626"
+# Previous demo default / formal 2026-12-16 production classifier (offline
+# rollback only; never loaded by the default entry point).
+PREVIOUS_DEFAULT_CLASSIFIER_SHA = "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3"
+DEMO_RELEASE_ID = "course1000-e06-seed123-demo"
+DEMO_TRAINING_DATASET = "course1000_v1_20261219"
+ACTIVE_WEIGHT_ROLE = "demo"
 
 PRODUCTION_PATHS: dict[str, str] = {
     "face": "weights/face.onnx",
@@ -44,12 +57,15 @@ FIXED_PRODUCTION_SHA256: dict[str, str] = {
 COMPONENT_BY_PRODUCTION_PATH: dict[str, str] = {
     path: component for component, path in PRODUCTION_PATHS.items()
 }
-# Documentation-only compatibility aliases.  Legacy files were archived to
-# .archive/weights/offline/; path resolution maps these strings to the canonical
-# standard paths without requiring the old files to exist.
+# Documentation-only compatibility aliases for byte-identical face/reverse
+# weights.  Legacy files were archived to .archive/weights/offline/; path
+# resolution maps these strings to the canonical standard paths without
+# requiring the old files to exist.  The old course300 classifier alias
+# (weights/goggles-yolo11n-cls-course300.pt) is intentionally NOT mapped: it
+# belongs to the offline course300 rollback, not to the active E06 demo
+# classifier, so old paths cannot silently switch implementations.
 LEGACY_WEIGHT_ALIASES: dict[str, str] = {
     "weights/yolov8n-face.onnx": "weights/face.onnx",
-    "weights/goggles-yolo11n-cls-course300.pt": "weights/goggles.pt",
     "weights/goggles-reverse-type.pt": "weights/reverse.pt",
 }
 LEGACY_ALIASES_BY_COMPONENT: dict[str, tuple[str, ...]] = {
@@ -176,15 +192,15 @@ def _validate_production_weights(
     weights: object, root: Path, *, verify_files: bool
 ) -> None:
     if not isinstance(weights, list) or len(weights) != 3:
-        raise ValueError("Weights manifest weights must contain exactly three production entries")
+        raise ValueError("Weights manifest weights must contain exactly three demo entries")
     seen_paths: set[str] = set()
     seen_components: set[str] = set()
     for index, entry in enumerate(weights):
         label = f"weights[{index}]"
         if not isinstance(entry, dict):
             raise ValueError(f"Weights manifest {label} must be an object")
-        if entry.get("role") != "production":
-            raise ValueError(f"Weights manifest {label}.role must be 'production'")
+        if entry.get("role") != ACTIVE_WEIGHT_ROLE:
+            raise ValueError(f"Weights manifest {label}.role must be '{ACTIVE_WEIGHT_ROLE}'")
         component = _require_nonempty_str(entry.get("component"), f"{label}.component")
         if component in seen_components:
             raise ValueError(f"Duplicate weights manifest component: {component}")
@@ -196,7 +212,7 @@ def _validate_production_weights(
             )
         _safe_weight_rel(path, f"{label}.path")
         if path in seen_paths:
-            raise ValueError(f"Duplicate weights manifest production path: {path}")
+            raise ValueError(f"Duplicate weights manifest active path: {path}")
         seen_paths.add(path)
         digest = entry.get("sha256")
         if not _is_sha256(digest):
@@ -209,8 +225,21 @@ def _validate_production_weights(
         bytes_value = entry.get("bytes")
         if not isinstance(bytes_value, int) or isinstance(bytes_value, bool) or bytes_value < 0:
             raise ValueError(f"Invalid weights manifest bytes for {label}: {bytes_value!r}")
-        _require_nonempty_str(entry.get("version"), f"{label}.version")
-        _training_dataset_id(entry.get("training_dataset"), f"{label}.training_dataset")
+        version = _require_nonempty_str(entry.get("version"), f"{label}.version")
+        training_dataset = _training_dataset_id(entry.get("training_dataset"), f"{label}.training_dataset")
+        if component == "classifier":
+            # The active demo classifier metadata must never drift from the
+            # user-selected E06 seed123 / course1000 identity.
+            if version != DEMO_RELEASE_ID:
+                raise ValueError(
+                    f"Invalid weights manifest classifier version for {label}: {version!r} "
+                    f"expected {DEMO_RELEASE_ID!r}"
+                )
+            if training_dataset != DEMO_TRAINING_DATASET:
+                raise ValueError(
+                    f"Invalid weights manifest classifier training_dataset for {label}: "
+                    f"{training_dataset!r} expected {DEMO_TRAINING_DATASET!r}"
+                )
         if "release" in entry:
             _release_id(entry.get("release"), f"{label}.release")
         legacy = entry.get("legacy_paths")
@@ -242,7 +271,7 @@ def _validate_production_weights(
         )
     if seen_paths != set(COMPONENT_BY_PRODUCTION_PATH):
         missing = sorted(set(COMPONENT_BY_PRODUCTION_PATH) - seen_paths)
-        raise ValueError(f"Weights manifest is missing production paths: {missing}")
+        raise ValueError(f"Weights manifest is missing active demo paths: {missing}")
 
 
 def _validate_offline_evidence(offline_evidence: object) -> None:
@@ -363,7 +392,7 @@ def lookup_by_digest(
         manifest = load_manifest(path, root=root, verify_files=False)
     for entry in manifest.get("weights", []):
         if isinstance(entry, dict) and entry.get("sha256") == digest:
-            return _safe_entry_info(entry, "production")
+            return _safe_entry_info(entry, ACTIVE_WEIGHT_ROLE)
     return None
 
 

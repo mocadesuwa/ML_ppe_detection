@@ -85,8 +85,8 @@ class DemoApplicationTests(unittest.TestCase):
         class RuntimeYolo:
             def runtime_info(self):
                 return {
-                    "model_version": "course300-20261216",
-                    "training_dataset": "course300_20261216",
+                    "model_version": "course1000-e06-seed123-demo",
+                    "training_dataset": "course1000_v1_20261219",
                     "device": "cuda:0",
                     "status": "standby",
                 }
@@ -98,8 +98,8 @@ class DemoApplicationTests(unittest.TestCase):
             "name": "双阶段 YOLO",
             "run_name": "YOLOv8n-face + YOLO11n-cls",
             "note": "使用眼部清晰的单人原图。没有唯一人脸或分类分数不足时，返回无法判断。",
-            "version": "course300-20261216",
-            "training_dataset": "course300_20261216",
+            "version": "course1000-e06-seed123-demo",
+            "training_dataset": "course1000_v1_20261219",
             "device": "cuda:0",
             "status": "standby",
         }])
@@ -118,14 +118,14 @@ class DemoApplicationTests(unittest.TestCase):
                         "status": "standby",
                     },
                     {
-                        "model_version": "course300-20261216",
-                        "training_dataset": "course300_20261216",
+                        "model_version": "course1000-e06-seed123-demo",
+                        "training_dataset": "course1000_v1_20261219",
                         "device": "cuda:1",
                         "status": "loaded",
                     },
                     {
-                        "model_version": "course300-20261216",
-                        "training_dataset": "course300_20261216",
+                        "model_version": "course1000-e06-seed123-demo",
+                        "training_dataset": "course1000_v1_20261219",
                         "device": "cuda:1",
                         "status": "error",
                     },
@@ -138,8 +138,8 @@ class DemoApplicationTests(unittest.TestCase):
         app = DemoApplication(yolo)
         expected = [
             ("unregistered", "unregistered", "cpu", "standby"),
-            ("course300-20261216", "course300_20261216", "cuda:1", "loaded"),
-            ("course300-20261216", "course300_20261216", "cuda:1", "error"),
+            ("course1000-e06-seed123-demo", "course1000_v1_20261219", "cuda:1", "loaded"),
+            ("course1000-e06-seed123-demo", "course1000_v1_20261219", "cuda:1", "error"),
         ]
         for values in expected:
             with self.subTest(values=values):

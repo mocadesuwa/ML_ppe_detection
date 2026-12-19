@@ -176,24 +176,32 @@ FROZEN_SNAPSHOT_EXPECTED: tuple[dict[str, str], ...] = (
     },
 )
 
+PRODUCTION_RECORD_REL = "docs/releases/production-2026-12-16.md"
+DEMO_RELEASE_RECORD_REL = "docs/releases/demo-2026-12-19-course1000-e06-seed123.md"
+PREVIOUS_DEFAULT_CLASSIFIER_SHA = "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3"
+OFFLINE_PREVIOUS_DEFAULT_REL = ".archive/weights/offline/goggles-yolo11n-cls-course300.pt"
+DEMO_CLASSIFIER_SHA = "d863fb2574ab3ebdc289196de4d6259e243afe058b1c02d7ac53b653ef593bff"
+FIXED_FACE_SHA = "fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046"
+FIXED_REVERSE_SHA = "18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626"
+
 RELEASED_WEIGHTS: tuple[dict[str, str], ...] = (
     {
         "role": "production_face_localization",
         "path": "weights/face.onnx",
         "sha256": "fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046",
-        "release_record": "docs/releases/production-2026-12-16.md",
+        "release_record": PRODUCTION_RECORD_REL,
     },
     {
-        "role": "production_classifier_course300",
+        "role": "demo_classifier_course1000_e06_seed123",
         "path": "weights/goggles.pt",
-        "sha256": "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3",
-        "release_record": "docs/releases/production-2026-12-16.md",
+        "sha256": DEMO_CLASSIFIER_SHA,
+        "release_record": DEMO_RELEASE_RECORD_REL,
     },
     {
         "role": "production_reverse_type",
         "path": "weights/reverse.pt",
         "sha256": "18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626",
-        "release_record": "docs/releases/production-2026-12-16.md",
+        "release_record": PRODUCTION_RECORD_REL,
     },
 )
 
@@ -204,9 +212,11 @@ MANIFEST_CANONICAL_WEIGHTS = (
     "weights/goggles.pt",
     "weights/reverse.pt",
 )
+# Only byte-identical face/reverse aliases remain.  The old course300 classifier
+# path is an offline rollback, not an alias of the active E06 demo classifier;
+# mapping it would silently switch/falsely claim release weight resolution.
 MANIFEST_LEGACY_ALIASES = {
     "weights/yolov8n-face.onnx": "weights/face.onnx",
-    "weights/goggles-yolo11n-cls-course300.pt": "weights/goggles.pt",
     "weights/goggles-reverse-type.pt": "weights/reverse.pt",
 }
 MANIFEST_LEGACY_BY_CANONICAL = {
@@ -216,7 +226,6 @@ MANIFEST_REQUIRED_FIELDS = ("release", "weights", "offline_evidence", "compatibi
 MANIFEST_REMOVED_ACTIVE_FIELDS = ("candidates", "initialization", "rollback")
 MANIFEST_LEGACY_EXPECTED_SHAS = {
     "weights/face.onnx": "fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046",
-    "weights/goggles.pt": "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3",
     "weights/reverse.pt": "18df0912d5d5037dec57cbb7f0d3f299c2b4741dc6f268f36928be3064e52626",
 }
 OFFLINE_ARCHIVE_REL = ".archive/weights/offline"
@@ -629,7 +638,7 @@ def _check_weights_manifest(
                 continue
             entries_by_path[path] = entry
             role = entry.get("role")
-            if role != "production":
+            if role != "demo":
                 manifest_issues.append(f"weights_manifest_production_invalid[{path}]: role={role!r}")
             component = entry.get("component")
             if not isinstance(component, str) or not component.strip():
@@ -736,9 +745,9 @@ def _check_weights_manifest(
             manifest_issues.append(
                 f"weights_manifest_sha_mismatch[{canonical}]: manifest={manifest_sha} expected={expected_sha}"
             )
-        legacy_expected = MANIFEST_LEGACY_BY_CANONICAL[canonical]
+        legacy_expected = MANIFEST_LEGACY_BY_CANONICAL.get(canonical)
         registered_legacy = legacy_paths_by_canonical.get(canonical, [])
-        if entry is not None and legacy_expected not in registered_legacy:
+        if legacy_expected is not None and entry is not None and legacy_expected not in registered_legacy:
             manifest_issues.append(
                 f"weights_manifest_legacy_missing[{canonical}]: {legacy_expected}"
             )
@@ -778,22 +787,23 @@ def _check_weights_manifest(
                 "bytes": standard_bytes,
             }
         )
-        legacy_path = root / legacy_expected
-        legacy_exists = legacy_path.is_file()
-        legacy_actual = sha256_file(legacy_path) if legacy_exists else None
-        legacy_expected_sha = MANIFEST_LEGACY_EXPECTED_SHAS[canonical]
-        legacy_report = {
-            "path": legacy_expected,
-            "canonical": canonical,
-            "expected_sha256": legacy_expected_sha,
-            "actual_sha256": legacy_actual,
-            "exists_in_weights": legacy_exists,
-            "archived_path": f"{OFFLINE_ARCHIVE_REL}/{Path(legacy_expected).name}",
-            "documented_in_manifest": legacy_expected in registered_legacy,
-            "matches_expected": bool(legacy_expected in registered_legacy and not legacy_exists),
-            "matches_standard": standard_matches,
-        }
-        report["legacy"].append(legacy_report)
+        if legacy_expected is not None:
+            legacy_path = root / legacy_expected
+            legacy_exists = legacy_path.is_file()
+            legacy_actual = sha256_file(legacy_path) if legacy_exists else None
+            legacy_expected_sha = MANIFEST_LEGACY_EXPECTED_SHAS[canonical]
+            legacy_report = {
+                "path": legacy_expected,
+                "canonical": canonical,
+                "expected_sha256": legacy_expected_sha,
+                "actual_sha256": legacy_actual,
+                "exists_in_weights": legacy_exists,
+                "archived_path": f"{OFFLINE_ARCHIVE_REL}/{Path(legacy_expected).name}",
+                "documented_in_manifest": legacy_expected in registered_legacy,
+                "matches_expected": bool(legacy_expected in registered_legacy and not legacy_exists),
+                "matches_standard": standard_matches,
+            }
+            report["legacy"].append(legacy_report)
 
     report["ok"] = not manifest_issues
     return manifest_issues, report
@@ -850,6 +860,57 @@ def check_release_weights(
     offline_archive_result = check_offline_archive(root)
     issues.extend(offline_archive_result["issues"])
     warnings.extend(offline_archive_result["warnings"])
+
+    # The formal 2026-12-16 production record (course300-20261216) must remain
+    # intact and document face/reverse/previous-default classifier hashes even
+    # though the demo default classifier is E06 seed123 (demo-only selection).
+    production_record_path = root / PRODUCTION_RECORD_REL
+    production_record_report: dict[str, Any] = {
+        "path": PRODUCTION_RECORD_REL,
+        "exists": production_record_path.is_file(),
+        "sha256": sha256_file(production_record_path) if production_record_path.is_file() else None,
+        "required_hashes": {},
+        "missing_hashes": [],
+    }
+    if not production_record_path.is_file():
+        issues.append(f"production_record_missing: {PRODUCTION_RECORD_REL}")
+    else:
+        text = production_record_path.read_text(encoding="utf-8", errors="replace").lower()
+        required = {
+            "face": FIXED_FACE_SHA,
+            "reverse": FIXED_REVERSE_SHA,
+            "previous_default_classifier": PREVIOUS_DEFAULT_CLASSIFIER_SHA,
+        }
+        for label, digest in required.items():
+            present = digest.lower() in text
+            production_record_report["required_hashes"][label] = {"sha256": digest, "present": present}
+            if not present:
+                production_record_report["missing_hashes"].append(digest)
+                issues.append(
+                    f"production_record_missing_sha[{label}]: {PRODUCTION_RECORD_REL} does not contain {digest}"
+                )
+    offline_previous_default_report: dict[str, Any] = {
+        "path": OFFLINE_PREVIOUS_DEFAULT_REL,
+        "expected_sha256": PREVIOUS_DEFAULT_CLASSIFIER_SHA,
+        "exists": (root / OFFLINE_PREVIOUS_DEFAULT_REL).is_file(),
+        "actual_sha256": None,
+        "matches_expected": False,
+    }
+    archive_present = (root / OFFLINE_ARCHIVE_REL).is_dir() or (root / OFFLINE_CHECKSUMS_REL).is_file()
+    if archive_present:
+        previous_path = root / OFFLINE_PREVIOUS_DEFAULT_REL
+        if not previous_path.is_file():
+            issues.append(f"offline_previous_default_missing: {OFFLINE_PREVIOUS_DEFAULT_REL}")
+        else:
+            previous_sha = sha256_file(previous_path)
+            offline_previous_default_report["actual_sha256"] = previous_sha
+            if previous_sha != PREVIOUS_DEFAULT_CLASSIFIER_SHA:
+                issues.append(
+                    f"offline_previous_default_sha_mismatch: {OFFLINE_PREVIOUS_DEFAULT_REL} "
+                    f"actual={previous_sha} expected={PREVIOUS_DEFAULT_CLASSIFIER_SHA}"
+                )
+            else:
+                offline_previous_default_report["matches_expected"] = True
     documents: list[dict[str, Any]] = []
     if check_release_docs:
         doc_specs: list[dict[str, str]] = list(expected)
@@ -902,6 +963,8 @@ def check_release_weights(
             "manifest": manifest_report,
             "weights_dir": weights_dir_report,
             "offline_archive": offline_archive_result,
+            "production_record_2026_12_16": production_record_report,
+            "offline_previous_default_classifier": offline_previous_default_report,
         },
     )
 
@@ -2449,7 +2512,15 @@ def check_m4_candidate(
     candidate_rel: str = M4_CANDIDATE["path"],
     candidate_sha: str = M4_CANDIDATE["sha256"],
     weights_rel: str = "weights",
+    active_classifier_rel: str = "weights/goggles.pt",
 ) -> dict[str, Any]:
+    """Verify the E06 seed123 demo-selected classifier is the active standard weight.
+
+    The candidate source in ``results/`` must exist with the expected SHA, and
+    ``weights/goggles.pt`` must be the single byte-identical active copy.  Extra
+    copies elsewhere under ``weights/`` fail closed so the demo directory stays
+    single-model and the manifest/loader cannot silently pick another weight.
+    """
     root = Path(root)
     issues: list[str] = []
     warnings: list[str] = []
@@ -2470,6 +2541,7 @@ def check_m4_candidate(
         )
     weights_files: list[dict[str, Any]] = []
     matches_in_weights: list[dict[str, str]] = []
+    active_match = False
     if weights_dir.is_dir():
         for path in sorted(p for p in weights_dir.rglob("*") if p.is_file()):
             try:
@@ -2481,7 +2553,16 @@ def check_m4_candidate(
             weights_files.append({"path": relative, "sha256": digest, "bytes": path.stat().st_size})
             if digest == candidate_sha:
                 matches_in_weights.append({"path": relative, "sha256": digest})
-                issues.append(f"m4_candidate_sha_found_in_weights: {relative} sha256={digest}")
+                if relative == active_classifier_rel:
+                    active_match = True
+                else:
+                    issues.append(
+                        f"m4_candidate_duplicate_in_weights: {relative} sha256={digest} (expected only {active_classifier_rel})"
+                    )
+        if not active_match:
+            issues.append(
+                f"m4_candidate_not_active_demo_weight: {active_classifier_rel} does not match {candidate_sha}"
+            )
     else:
         issues.append(f"weights_dir_missing: {weights_rel}")
     details = {
@@ -2496,6 +2577,8 @@ def check_m4_candidate(
         "weights_files_scanned": len(weights_files),
         "weights_files": weights_files,
         "candidate_sha_found_in_weights": matches_in_weights,
+        "active_classifier_rel": active_classifier_rel,
+        "active_match": active_match,
     }
     return _result(issues, warnings, details)
 
@@ -3274,15 +3357,18 @@ def render_markdown_report(manifest: dict[str, Any]) -> str:
     lines.append("- 新布局 manifest 路径仅允许项目相对 `dataset/...`（或 dataset 内相对路径），直接解析并校验 SHA-256/大小；拒绝 processed/raw/interim、归档、缓存和旧 path_map 回退。")
 
     candidate = inventory.get("m4_candidate", {})
+    found_paths = [item.get("path") for item in (candidate.get("candidate_sha_found_in_weights") or [])]
     lines += [
         "",
-        "## 5. M4 候选权重",
+        "## 5. 演示默认分类器来源与唯一活跃副本（course1000 E06 seed123）",
         "",
-        f"- 结果目录：`{candidate.get('result_dir')}`（存在：{candidate.get('result_dir_exists')}）",
-        f"- 候选权重：`{candidate.get('candidate_path')}`",
+        f"- 来源结果目录：`{candidate.get('result_dir')}`（存在：{candidate.get('result_dir_exists')}）",
+        f"- 来源权重：`{candidate.get('candidate_path')}`",
         f"- 期望 SHA-256：`{candidate.get('candidate_expected_sha256')}`",
         f"- 实际 SHA-256：`{candidate.get('candidate_actual_sha256')}`",
-        f"- 是否误入 `weights/`：{bool(candidate.get('candidate_sha_found_in_weights'))}（已扫描 {candidate.get('weights_files_scanned')} 个文件）",
+        f"- 唯一活跃标准副本：`{candidate.get('active_classifier_rel', 'weights/goggles.pt')}`（匹配：{candidate.get('active_match')}）",
+        f"- SHA 在 `weights/` 中出现位置：{found_paths}（只允许活跃标准路径；已扫描 {candidate.get('weights_files_scanned')} 个文件）",
+        "- 说明：该来源为演示选择（非生产门槛达标）；正式生产记录与 course300 离线回滚保留，默认入口不静默回退。",
         "",
         "## 6. 配置与实验命名",
         "",

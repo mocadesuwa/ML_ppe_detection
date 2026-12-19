@@ -518,7 +518,7 @@ send({
   metadata: {
     models: [{
       id: "yolo_two_stage", name: "fixture", run_name: "fixture", note: "fixture",
-      version: "course300-20261216", training_dataset: "course300_20261216",
+      version: "course1000-e06-seed123-demo", training_dataset: "course1000_v1_20261219",
       device: "cpu", status: "standby"
     }],
     max_upload_bytes: 8388608
@@ -531,7 +531,7 @@ function metadataResult(count) {
       id: "yolo_two_stage", name: "fixture", run_name: "fixture",
       note: "metadata-" + count,
       version: "v" + count,
-      training_dataset: "course300_20261216",
+      training_dataset: "course1000_v1_20261219",
       device: "cpu",
       status: "loaded"
     }],
@@ -607,8 +607,8 @@ test("validates optional model metadata fields while keeping legacy fixtures val
   const extended: ModelsMetadata = {
     models: [{
       ...legacy.models[0],
-      version: "course300-20261216",
-      training_dataset: "course300_20261216",
+      version: "course1000-e06-seed123-demo",
+      training_dataset: "course1000_v1_20261219",
       device: "cpu",
       status: "loaded",
     }],
@@ -632,7 +632,7 @@ test("queries worker metadata, refreshes cached values and keeps request framing
   const { worker, logs, directory } = createWorker({ script: fakeMetadataWorker("ok") });
   try {
     const ready = await worker.ready();
-    assert.equal(ready.models[0].version, "course300-20261216");
+    assert.equal(ready.models[0].version, "course1000-e06-seed123-demo");
     assert.equal(worker.metadata().models[0].status, "standby");
     const first = await worker.queryMetadata();
     assert.equal(first.models[0].note, "metadata-1");

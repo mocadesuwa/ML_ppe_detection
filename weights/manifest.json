@@ -1,22 +1,25 @@
 {
   "schema_version": 1,
   "release": {
-    "id": "course300-20261216",
-    "label": "course300-20261216",
-    "status": "production",
-    "published": "2026-12-16",
+    "id": "course1000-e06-seed123-demo",
+    "label": "course1000-e06-seed123-demo",
+    "status": "demo_selection_not_production",
+    "published": "2026-12-19",
     "model_name": "双阶段 YOLO",
     "architecture": "YOLOv8n-face + YOLO11n-cls",
+    "selection_type": "demo_only",
+    "production_release_record": "docs/releases/production-2026-12-16.md",
+    "demo_release_record": "docs/releases/demo-2026-12-19-course1000-e06-seed123.md",
     "training_dataset": {
-      "id": "course300_20261216",
-      "label": "course300_20261216",
-      "notes": "冻结 course300 数据 300 张（佩戴 150 / 未佩戴 150），按人物分组划分 train 210（佩戴 105 / 未佩戴 105）、val 45（佩戴 22 / 未佩戴 23）、test 45（佩戴 23 / 未佩戴 22），共 272 组且无跨区交集。分类器训练使用 train 派生眼周裁片（200 张训练裁片、43 张验证裁片），val 用于开发验证与选模，封存 test 仅用于最终评估。"
+      "id": "course1000_v1_20261219",
+      "label": "course1000_v1_20261219",
+      "notes": "冻结 course1000 数据 1000 张（佩戴 450 / 未佩戴 550，train 700 / val 150 / test 150，922 组无跨区）。演示分类权重为 course1000 训练的最佳单模型 E06 seed123：results/course1000_e06_seed123/formal/weights/best.pt，SHA-256 d863fb2574ab3ebdc289196de4d6259e243afe058b1c02d7ac53b653ef593bff，3189378 字节；base configs/experiments/course1000/e04_hard_negative.yaml + configs/experiments/course1000/e06_seed123.yaml，seed 123，50 epochs，production 裁片几何，train-only hard-negative 过采样，无增强；val 用于选模，历史 test 已访问（非新盲测）。"
     },
-    "notes": "单一演示配置：2026-12-16 生产发布 course300-20261216，人脸定位 yolov8n-face（标准名 weights/face.onnx）、佩戴分类 YOLO11n-cls（标准名 weights/goggles.pt，主权重取自 results/debug_007/formal/weights/best.pt，SHA-256 与生产分类权重一致）、普通眼镜反向排除（标准名 weights/reverse.pt）。活跃 weights/ 仅保留三条标准权重与说明清单；旧名别名副本、2026-12-09 回滚分类权重及未用基础权重已同盘离线归档到 .archive/weights/offline/ 并在 offline_evidence 说明，不删除、不加载为活跃权重、不自动替换或回滚。"
+    "notes": "2026-12-19 演示选择（非生产门槛达标）：按用户最新要求将本机演示默认佩戴分类器切换为 course1000 训练的最佳单模型 E06 seed123；仅用于本机单人图片/短视频演示。该模型未达正式生产门槛（course1000 val 佩戴精确率 92.73%<95%、佩戴召回 83.61%<90%；历史 test 已访问且仅 117/150=78.00%、非新盲测；非真人拒识未达 95%），因此不修改正式生产记录 docs/releases/production-2026-12-16.md（course300-20261216 仍为正式发布版本，仅离线回滚保留）。face 定位与 reverse 反向排除保持现役 SHA 不变；默认入口对 E06 分类权重做固定 SHA 校验，缺失或漂移立即失败，不静默回退 course300；旧 classifier 别名不再映射到新 E06。"
   },
   "weights": [
     {
-      "role": "production",
+      "role": "demo",
       "component": "face_detection",
       "id": "face",
       "path": "weights/face.onnx",
@@ -28,25 +31,27 @@
       "format": "onnx",
       "release": "course300-20261216",
       "version": "course300-20261216",
-      "training_dataset": "course300_20261216"
+      "training_dataset": "course300_20261216",
+      "notes": "人脸定位权重沿用现役，未变；来自 2026-12-16 生产发布记录。"
     },
     {
-      "role": "production",
+      "role": "demo",
       "component": "classifier",
-      "id": "goggles",
+      "id": "goggles-e06-seed123-demo",
       "path": "weights/goggles.pt",
-      "legacy_paths": [
-        "weights/goggles-yolo11n-cls-course300.pt"
-      ],
-      "sha256": "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3",
+      "legacy_paths": [],
+      "sha256": "d863fb2574ab3ebdc289196de4d6259e243afe058b1c02d7ac53b653ef593bff",
       "bytes": 3189378,
       "format": "pt",
-      "release": "course300-20261216",
-      "version": "course300-20261216",
-      "training_dataset": "course300_20261216"
+      "release": "course1000-e06-seed123-demo",
+      "version": "course1000-e06-seed123-demo",
+      "training_dataset": "course1000_v1_20261219",
+      "source_experiment": "course1000_e06_seed123",
+      "source_weights_path": "results/course1000_e06_seed123/formal/weights/best.pt",
+      "notes": "演示默认佩戴分类器：course1000 E06 seed123 best.pt 同字节副本（SHA-256 一致）；不满足生产门槛，仅演示选择；旧别名 weights/goggles-yolo11n-cls-course300.pt 属于离线 course300 回滚，不再作为本文件的别名映射。"
     },
     {
-      "role": "production",
+      "role": "demo",
       "component": "reverse_exclusion",
       "id": "reverse",
       "path": "weights/reverse.pt",
@@ -58,7 +63,8 @@
       "format": "pt",
       "release": "course300-20261216",
       "version": "course300-20261216",
-      "training_dataset": "course300_20261216"
+      "training_dataset": "course300_20261216",
+      "notes": "普通眼镜反向排除权重沿用现役，未变；来自 2026-12-16 生产发布记录。"
     }
   ],
   "offline_evidence": {
@@ -67,8 +73,9 @@
     "loaded_as_active_weights": false,
     "notes": [
       "以下条目仅记录离线回滚/历史证据的路径、SHA-256、字节与说明；weights_manifest 加载与默认推理不校验、不加载这些文件为活跃权重。",
-      "离线归档由 weights/** 同盘移动得到，保留原文件名，移动前后 SHA-256 与字节一致；恢复需显式操作并核对 CHECKSUMS.json。",
-      "results/** 下的历史训练产物、候选权重与既有报告保持原位，不复制进 weights/，不注册为候选或可自动升级权重。"
+      "离线归档由 weights/** 同盘移动或显式保留得到，保留原文件名，移动前后 SHA-256 与字节一致；恢复需显式操作并核对 CHECKSUMS.json。",
+      "results/** 下的历史训练产物、候选权重与既有报告保持原位，不复制进 weights/，不注册为候选或可自动升级权重。",
+      "禁止静默回退：演示默认分类器固定为 E06 seed123（d863fb25…）；若 weights/goggles.pt 缺失或被替换，默认入口立即 fail-closed，不会自动改用 course300 或 2026-12-09 回滚权重。"
     ],
     "rollback": {
       "role": "rollback",
@@ -83,7 +90,23 @@
       "version": "f067beb27e23-reverse-v1",
       "training_dataset": "unknown",
       "auto_load": false,
-      "notes": "2026-12-09 生产发布记录中的佩戴分类权重，仅作为 course300-20261216 的回滚目标离线保留；不自动触发回滚，默认入口不加载。发布记录未明确写出训练数据集，training_dataset 按未核实记为 unknown（未猜测）。"
+      "notes": "2026-12-09 生产发布记录中的佩戴分类权重（f067beb27e23-reverse-v1），作为历史回滚目标离线保留；不自动触发回滚，默认入口不加载。发布记录未明确写出训练数据集，training_dataset 按未核实记为 unknown（未猜测）。"
+    },
+    "previous_default_classifier": {
+      "role": "previous_default_rollback",
+      "component": "classifier",
+      "id": "goggles-course300-20261216",
+      "original_path": "weights/goggles-yolo11n-cls-course300.pt",
+      "archived_path": ".archive/weights/offline/goggles-yolo11n-cls-course300.pt",
+      "sha256": "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3",
+      "bytes": 3189378,
+      "format": "pt",
+      "release": "course300-20261216",
+      "version": "course300-20261216",
+      "training_dataset": "course300_20261216",
+      "production_record": "docs/releases/production-2026-12-16.md",
+      "auto_load": false,
+      "notes": "Round 7 演示默认与 2026-12-16 正式生产发布（course300-20261216）分类权重，原 weights/goggles.pt 同字节；切换为 E06 后离线保留，作为演示回滚目标。不映射到新 E06 路径、不自动加载、不静默回退；正式生产记录 docs/releases/production-2026-12-16.md 未改写。"
     },
     "legacy_alias_copies": [
       {
@@ -95,16 +118,6 @@
         "sha256": "fd27189bfe5750a017648445700473459a6d02e7c3b0a3bfd8a54af77dd3b046",
         "bytes": 12139175,
         "notes": "旧名与标准名 weights/face.onnx 字节一致的兼容别名副本；离线归档后，推理入口将旧名参数映射到标准名。"
-      },
-      {
-        "role": "legacy_alias_copy",
-        "component": "classifier",
-        "canonical_path": "weights/goggles.pt",
-        "original_path": "weights/goggles-yolo11n-cls-course300.pt",
-        "archived_path": ".archive/weights/offline/goggles-yolo11n-cls-course300.pt",
-        "sha256": "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3",
-        "bytes": 3189378,
-        "notes": "旧名与标准名 weights/goggles.pt 字节一致的兼容别名副本；离线归档后，推理入口将旧名参数映射到标准名。"
       },
       {
         "role": "legacy_alias_copy",
@@ -141,16 +154,8 @@
       "registered_as_active": false,
       "candidates_removed_from_manifest": true,
       "ensemble_s2_cancelled": true,
-      "notes": "历史候选与 R6 S2 三模型集成仅为既有报告/结果证据，不注册为候选、不实现集成分支、不自动升级或加载；results/** 原样保留不迁移。",
+      "notes": "除当前演示选择的 E06 seed123 外，历史候选与 R6 S2 三模型集成仅为既有报告/结果证据，不注册为候选、不实现集成分支、不自动升级或加载；results/** 原样保留不迁移。",
       "evidence": [
-        {
-          "id": "course1000-e06-seed123",
-          "path": "results/course1000_e06_seed123/formal/weights/best.pt",
-          "sha256": "d863fb2574ab3ebdc289196de4d6259e243afe058b1c02d7ac53b653ef593bff",
-          "bytes": 3189378,
-          "status": "not_released",
-          "notes": "M4/E06 seed123 最终候选，val 136/150=90.67%、封存 test 117/150=78.00% 未达发布目标；未复制进 weights/。"
-        },
         {
           "id": "course1000-r5-e07-augment-v1-s42",
           "path": "results/course1000_r5_e07_augment_v1_s42/formal/weights/best.pt",
@@ -171,25 +176,116 @@
           "notes": "R6 S2 三模型概率平均集成已按单一演示/单常驻管线要求取消，不注册候选、不提供切换/加载分支。"
         }
       ]
+    },
+    "demo_selection_provenance": {
+      "selected_experiment": "course1000_e06_seed123",
+      "selection_type": "demo_only_not_production_threshold_met",
+      "source_weights_path": "results/course1000_e06_seed123/formal/weights/best.pt",
+      "source_weights_sha256": "d863fb2574ab3ebdc289196de4d6259e243afe058b1c02d7ac53b653ef593bff",
+      "source_bytes": 3189378,
+      "training_dataset": "course1000_v1_20261219",
+      "frozen_manifest_sha256": "fc0593b75bf6f26d5b42e60e2c49bb7f7ed4d68e9ccc1eca63d163307e30779a",
+      "config_snapshot": "results/course1000_e06_seed123/config_snapshot.yaml",
+      "training_config": "configs/experiments/course1000/e06_seed123.yaml",
+      "base_config": "configs/experiments/course1000/e04_hard_negative.yaml",
+      "seed": 123,
+      "epochs": 50,
+      "crop_geometry": "production",
+      "augment_mode": "none",
+      "hard_negative_mode": "e01_train_misclassification_oversample_v1",
+      "hard_negative_allowed_split": "train_only",
+      "initial_weights": "results/ppe-yolo-two-stage-20261208/yolo11n-cls.pt",
+      "initial_weights_sha256": "c62d41bf9625777760018bf914d2e6cd472420ccd01706d97a61cb6c82502bd7",
+      "formal_verified": "results/course1000_e06_seed123/formal/verified.json",
+      "val_metrics_final_code": {
+        "correct": 136,
+        "total": 150,
+        "accuracy": 0.906667,
+        "coverage": "148/150",
+        "coverage_rate": 0.986667,
+        "wearing_precision": "51/55=0.927273",
+        "wearing_recall": "51/61=0.836066",
+        "wearing_f1": 0.87931,
+        "not_wearing_fp": "4/89=0.044944",
+        "reasons": {
+          "ordinary_eyewear_veto": 3,
+          "yolo_classified": 145,
+          "yolo_low_confidence": 2
+        },
+        "device": "cpu",
+        "reverse_enabled": true,
+        "input_profile": "original_upload",
+        "source": "results/course1000_e06_seed123/eval_val_final_code/metrics.json"
+      },
+      "historical_test_metrics_disclosure": {
+        "correct": 117,
+        "total": 150,
+        "accuracy": 0.78,
+        "coverage": "133/150",
+        "coverage_rate": 0.886667,
+        "wearing_precision": "46/55=0.836364",
+        "wearing_recall": "46/66=0.69697",
+        "not_wearing_fp": "9/84=0.107143",
+        "input_rejected": 3,
+        "note": "历史已访问 test 集合，非新盲测，未用于本轮调参/选模/重训；3 张 >8MiB input_rejected 仍计入 150 分母。"
+      },
+      "production_threshold_status": {
+        "qualified": false,
+        "targets": {
+          "precision_min": 0.95,
+          "recall_min": 0.9,
+          "real_accuracy_min": 0.9,
+          "not_wearing_fp_max": 0.05,
+          "coverage_min": 0.95,
+          "non_real_rejection_min": 0.95,
+          "real_video_no_regression": true
+        },
+        "failed_items": [
+          "wearing_precision 92.73% < 95%",
+          "wearing_recall 83.61% < 90%",
+          "非真人拒识未达 95%（E06 无新增独立验收；沿用现役有效性/挑战集局限）",
+          "无新独立盲测/历史 test 已访问（117/150=78.00%）",
+          "真实视频/演示回归需本轮真实入口复验（见 Round 8 交付记录）"
+        ],
+        "passed_items": [
+          "wearing_accuracy 136/150=90.67% (>=90% 仅此项 val 分类正确率达标，但精确率/召回/盲测/非真人门槛未达)",
+          "not_wearing_fp 4/89=4.49% <=5%",
+          "coverage 148/150=98.67% >=95% (val 选型集口径)"
+        ],
+        "decision": "用户明确要求演示默认使用 course1000 E06 seed123；记录为演示选择，不升级正式生产发布、不改写 production-2026-12-16.md；未调参/未重训/未新采集。"
+      }
     }
   },
   "compatibility": {
     "single_demo_pipeline": true,
+    "demo_selection": "course1000-e06-seed123-demo",
+    "production_release_record_preserved": "docs/releases/production-2026-12-16.md",
+    "demo_release_record": "docs/releases/demo-2026-12-19-course1000-e06-seed123.md",
     "legacy_names_archived_offline": true,
     "legacy_alias_resolution": true,
-    "legacy_standard_byte_identical": true,
+    "legacy_standard_byte_identical": false,
+    "legacy_byte_identical_components": [
+      "face_detection",
+      "reverse_exclusion"
+    ],
+    "legacy_classifier_alias_resolves_to_demo": false,
     "frozen_experiments_unchanged": true,
     "candidate_auto_upgrade": false,
+    "silent_fallback_to_course300": false,
     "rollback_auto_load": false,
+    "previous_default_rollback_sha256": "23f84b58eb3cd3c6a9891d3d1984ccce5386f0c2bef9301c09a919a4581bdac3",
+    "previous_default_rollback_original_path": "weights/goggles-yolo11n-cls-course300.pt",
+    "previous_default_rollback_archived_path": ".archive/weights/offline/goggles-yolo11n-cls-course300.pt",
     "rollback_version": "f067beb27e23-reverse-v1",
     "rollback_sha256": "2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645",
     "rollback_original_path": "weights/goggles-yolo11n-cls-reverse-v1.pt",
     "rollback_archived_path": ".archive/weights/offline/goggles-yolo11n-cls-reverse-v1.pt",
     "notes": [
-      "活跃 weights/ 仅保留 weights/face.onnx、weights/goggles.pt、weights/reverse.pt、weights/manifest.json、weights/README.md（可留 .gitkeep）；旧名别名副本、回滚权重与无引用基础权重均在 .archive/weights/offline/ 离线保留，不删除、不加载。",
-      "旧名 weights/yolov8n-face.onnx、weights/goggles-yolo11n-cls-course300.pt、weights/goggles-reverse-type.pt 作为文档别名登记在各自 production 条目 legacy_paths，并在 create_inference_pipeline/classify_weight_path 中映射到标准名后执行 SHA 校验；旧文件不在 weights/ 也可使用。",
-      "冻结 configs/experiments/** 不改名、不改权重、不改预登记；旧名引用经标准名映射保持可复现。",
-      "回滚分类权重仅离线说明（version f067beb27e23-reverse-v1，SHA-256 2488feb304b0188dd86dff4216cb8c91b796bd2aff7353e8328df4fcb9843645），回滚需显式授权，不自动触发、不加载；候选权重仅在 results/ 保留为历史证据，不自动升级为默认或生产权重。",
+      "活跃 weights/ 仅保留 weights/face.onnx、weights/goggles.pt（演示选择 E06 seed123）、weights/reverse.pt、weights/manifest.json、weights/README.md（可留 .gitkeep）；旧别名、上一默认/course300 回滚、2026-12-09 回滚与无引用基础权重均在 .archive/weights/offline/ 离线保留，不删除、不加载。",
+      "旧名 weights/yolov8n-face.onnx 与 weights/goggles-reverse-type.pt 与标准名同字节，继续作为文档别名映射 weights/face.onnx / weights/reverse.pt。旧名 weights/goggles-yolo11n-cls-course300.pt 为 course300 分类权重（SHA 23f84b58…），切换后不再映射到新 E06 weights/goggles.pt，避免静默替换/回退；复现历史 E00 等配置时需显式从离线归档恢复该文件或传入显式路径。",
+      "演示默认入口对 weights/goggles.pt 固定校验 E06 SHA d863fb25…；缺失/漂移 fail-closed，不静默回退 course300。",
+      "正式生产发布记录 docs/releases/production-2026-12-16.md 保持原样（正式版本仍为 course300-20261216）；演示选择记录见 docs/releases/demo-2026-12-19-course1000-e06-seed123.md，明确区分演示选择与生产门槛，未调参、未重训、未新采集。",
+      "冻结 configs/experiments/** 不改名、不改权重、不改预登记；face/reverse 旧名引用经标准名映射仍可复现；course300 分类旧名需显式离线恢复/显式路径，不自动映射 E06。",
       "manifest 内所有路径均相对仓库根目录，不含盘符、绝对路径或本机用户名。"
     ]
   }

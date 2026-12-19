@@ -7,8 +7,8 @@ const status = require("../dist/model-status.js");
 const UNSAFE_INPUTS = [
   "",
   " ",
-  " course300_20261216",
-  "course300_20261216 ",
+  " course1000_v1_20261219",
+  "course1000_v1_20261219 ",
   "C:\\Users\\hao11\\weights\\goggles.pt",
   "C:/Users/hao11/weights/goggles.pt",
   "/home/user/weights/goggles.pt",
@@ -33,7 +33,7 @@ test("exposes the browser global and CommonJS export", () => {
 });
 
 test("maps model_version to whitelisted versions or explicit fallbacks", () => {
-  assert.equal(status.modelVersionLabel("course300-20261216"), "course300-20261216");
+  assert.equal(status.modelVersionLabel("course1000-e06-seed123-demo"), "course1000-e06-seed123-demo");
   assert.equal(status.modelVersionLabel("f067beb27e23-reverse-v1"), "f067beb27e23-reverse-v1");
   assert.equal(status.modelVersionLabel("A.b_c-9"), "A.b_c-9");
   assert.equal(status.modelVersionLabel("a".repeat(64)), "a".repeat(64));
@@ -55,11 +55,11 @@ test("never echoes non-whitelisted model_version paths or non-strings", () => {
 });
 
 test("maps training_dataset to whitelisted values or explicit fallbacks", () => {
-  assert.equal(status.trainingDatasetLabel("course300_20261216"), "course300_20261216");
+  assert.equal(status.trainingDatasetLabel("course1000_v1_20261219"), "course1000_v1_20261219");
   assert.equal(status.trainingDatasetLabel("a".repeat(64)), "a".repeat(64));
   assert.equal(status.trainingDatasetLabel("unregistered"), "未登记/未提供");
   assert.equal(status.trainingDatasetLabel("a".repeat(65)), "未提供");
-  assert.equal(status.trainingDatasetLabel("course300_20261216 "), "未提供");
+  assert.equal(status.trainingDatasetLabel("course1000_v1_20261219 "), "未提供");
 });
 
 test("never echoes non-whitelisted training_dataset paths or non-strings", () => {

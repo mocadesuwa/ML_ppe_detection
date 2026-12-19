@@ -78,26 +78,24 @@ class GogglesYoloTests(unittest.TestCase):
         self.assertEqual(
             model.runtime_info(),
             {
-                "model_version": "course300-20261216",
-                "training_dataset": "course300_20261216",
+                "model_version": "course1000-e06-seed123-demo",
+                "training_dataset": "course1000_v1_20261219",
                 "device": "cpu",
                 "status": "standby",
             },
         )
         self.assertNotIn(str(Path.cwd()), json.dumps(model.runtime_info()))
 
-    def test_legacy_aliases_resolve_to_canonical_standard_weights_without_old_files(self):
+    def test_face_and_reverse_legacy_aliases_resolve_without_old_files(self):
         legacy_paths = (
             Path("weights/yolov8n-face.onnx"),
-            Path("weights/goggles-yolo11n-cls-course300.pt"),
             Path("weights/goggles-reverse-type.pt"),
         )
         self.assertFalse(any(path.exists() for path in legacy_paths))
         model = yolo.create_inference_pipeline(
             "cpu",
             face_weights=legacy_paths[0],
-            classifier_weights=legacy_paths[1],
-            reverse_weights=legacy_paths[2],
+            reverse_weights=legacy_paths[1],
         )
         self.assertEqual(model.face_weights, Path(yolo.FACE_WEIGHTS).resolve())
         self.assertEqual(model.classifier_weights, Path(yolo.CLASSIFIER_WEIGHTS).resolve())
@@ -107,8 +105,28 @@ class GogglesYoloTests(unittest.TestCase):
         self.assertEqual(model.reverse_weights.name, "reverse.pt")
         self.assertEqual(model.face_digest, yolo.FACE_SHA)
         self.assertEqual(model.classifier_digest, yolo.CLASSIFIER_SHA)
-        self.assertEqual(model.runtime_info()["model_version"], "course300-20261216")
-        self.assertEqual(model.runtime_info()["training_dataset"], "course300_20261216")
+        self.assertEqual(model.runtime_info()["model_version"], "course1000-e06-seed123-demo")
+        self.assertEqual(model.runtime_info()["training_dataset"], "course1000_v1_20261219")
+
+    def test_old_course300_classifier_alias_is_not_silently_mapped_to_e06_demo(self):
+        from src.inference import weights_manifest
+
+        old_alias = Path("weights/goggles-yolo11n-cls-course300.pt")
+        self.assertFalse(old_alias.exists())
+        self.assertIsNone(weights_manifest.classify_weight_path(old_alias, "classifier"))
+        self.assertNotEqual(yolo.CLASSIFIER_SHA, weights_manifest.PREVIOUS_DEFAULT_CLASSIFIER_SHA)
+        # The archived course300 classifier must not be accepted as the active demo default.
+        with self.assertRaisesRegex(ValueError, "Expected an existing local YOLO weight file"):
+            yolo.create_inference_pipeline("cpu", classifier_weights=old_alias)
+        # Default entry loads the fixed E06 demo digest; the offline course300 digest is
+        # unknown to metadata on the default path and cannot be silently selected.
+        model = yolo.create_inference_pipeline("cpu")
+        self.assertEqual(model.classifier_digest, yolo.CLASSIFIER_SHA)
+        self.assertEqual(model.runtime_info()["model_version"], "course1000-e06-seed123-demo")
+        self.assertEqual(
+            weights_manifest.classifier_metadata(weights_manifest.PREVIOUS_DEFAULT_CLASSIFIER_SHA),
+            {"model_version": "unregistered", "training_dataset": "unregistered"},
+        )
 
     def test_runtime_thread_configuration_defaults_and_env_override(self):
         import os

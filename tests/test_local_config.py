@@ -92,7 +92,7 @@ class LocalConfigTests(unittest.TestCase):
             },
             {
                 "face": "weights/yolov8n-face.onnx",
-                "classifier": "weights/goggles-yolo11n-cls-course300.pt",
+                "classifier": "weights/goggles.pt",
                 "reverse": "weights/goggles-reverse-type.pt",
             },
         )
@@ -102,6 +102,15 @@ class LocalConfigTests(unittest.TestCase):
                 factory.assert_called_once_with(
                     "cpu", face_weights=None, classifier_weights=None, reverse_weights=None
                 )
+        # The old course300 classifier alias is no longer silently treated as the E06 demo default.
+        with patch.object(local_config, "create_inference_pipeline") as factory:
+            local_config.inference_pipeline(
+                {"model": {"classifier": "weights/goggles-yolo11n-cls-course300.pt"}}, None, None
+            )
+            self.assertEqual(
+                factory.call_args.kwargs["classifier_weights"],
+                project_path("weights/goggles-yolo11n-cls-course300.pt"),
+            )
         with patch.object(local_config, "create_inference_pipeline") as factory:
             local_config.inference_pipeline({}, None, "weights/goggles.pt")
             factory.assert_called_once_with(
@@ -128,26 +137,28 @@ class LocalConfigTests(unittest.TestCase):
         serialized = json.dumps(info)
         self.assertNotIn(str(custom_dir), serialized)
         self.assertNotIn(".pt", serialized)
-        # Legacy local.yaml paths also load through the release manifest validation.
+        # Legacy face/reverse aliases still load through manifest validation and resolve to the
+        # active E06 demo classifier at the standard classifier path.
         legacy = local_config.inference_pipeline(
             {
                 "device": "cpu",
                 "model": {
                     "face": "weights/yolov8n-face.onnx",
-                    "classifier": "weights/goggles-yolo11n-cls-course300.pt",
+                    "classifier": "weights/goggles.pt",
                     "reverse": "weights/goggles-reverse-type.pt",
                 },
             },
             None,
             None,
         )
-        self.assertEqual(legacy.runtime_info()["model_version"], "course300-20261216")
-        self.assertEqual(legacy.runtime_info()["training_dataset"], "course300_20261216")
+        self.assertEqual(legacy.runtime_info()["model_version"], "course1000-e06-seed123-demo")
+        self.assertEqual(legacy.runtime_info()["training_dataset"], "course1000_v1_20261219")
 
     def test_server_require_release_rejects_experiment_and_custom_weights(self) -> None:
         for local in (
             {"experiment": "run_2"},
             {"device": "cpu", "model": {"classifier": "custom.pt"}},
+            {"device": "cpu", "model": {"classifier": "weights/goggles-yolo11n-cls-course300.pt"}},
             {"device": "cpu", "model": {"face": "results/x/formal/weights/best.pt"}},
             {"device": "cpu", "model": {"reverse": "results/x/reverse.pt"}},
         ):

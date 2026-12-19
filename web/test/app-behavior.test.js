@@ -20,8 +20,8 @@ const BASE_METADATA = {
     name: "双阶段 YOLO",
     run_name: "fixture",
     note: "fixture",
-    version: "course300-20261216",
-    training_dataset: "course300_20261216",
+    version: "course1000-e06-seed123-demo",
+    training_dataset: "course1000_v1_20261219",
     device: "cpu",
     status: "standby",
   }],
@@ -522,8 +522,8 @@ test("loads runtime info from /api/models once, whitelists values and never leak
   const harness = createHarness();
   await harness.flush();
   assert.equal(harness.element("connection").textContent, "本机服务已连接");
-  assert.equal(harness.element("runtime-version").textContent, "course300-20261216");
-  assert.equal(harness.element("runtime-training").textContent, "course300_20261216");
+  assert.equal(harness.element("runtime-version").textContent, "course1000-e06-seed123-demo");
+  assert.equal(harness.element("runtime-training").textContent, "course1000_v1_20261219");
   assert.equal(harness.element("runtime-device").textContent, "CPU");
   assert.equal(harness.element("runtime-status").textContent, "待加载");
   assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/models").length, 1);

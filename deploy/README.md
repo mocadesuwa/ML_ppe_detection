@@ -1,6 +1,6 @@
 # 网页服务部署、接口与资源占用
 
-识别页面没有桌面客户端：Node.js 服务提供 HTTP、静态文件与进程管理，常驻 Python 子进程负责模型推理。Python 环境、依赖和模型安装仍按 [README](../README.md) 完成，本页说明构建产物、启动停止、本机接口、回环访问、反向代理与资源占用。Round 7 本机演示固定单一模型 `course300-20261216`（CPU、单 worker、单常驻管线），启动检查、三情景与故障处理见 [Round 7 演示操作指南](../docs/round7-demo-guide.md)。
+识别页面没有桌面客户端：Node.js 服务提供 HTTP、静态文件与进程管理，常驻 Python 子进程负责模型推理。Python 环境、依赖和模型安装仍按 [README](../README.md) 完成，本页说明构建产物、启动停止、本机接口、回环访问、反向代理与资源占用。本机演示固定单一模型 `course1000-e06-seed123-demo`（course1000 训练 E06 seed123，训练集 `course1000_v1_20261219`，仅演示选择、非生产门槛达标；CPU、单 worker、单常驻管线；正式生产记录仍为 course300-20261216）。启动检查、三情景与故障处理见 [演示操作指南](../docs/round7-demo-guide.md)，演示切换记录见 [demo-2026-12-19-course1000-e06-seed123.md](../docs/releases/demo-2026-12-19-course1000-e06-seed123.md)。
 
 ## 服务目录与请求路径
 
@@ -69,7 +69,7 @@ curl.exe --data-binary "@photo.jpg" http://127.0.0.1:8765/api/predict
 
 将 `photo.jpg` 换成单人原图。接口默认使用 `yolo_two_stage`，也接受显式指定该 ID。请求其他模型返回 HTTP 422。
 
-`GET /api/models` 的 `models` 在固定演示配置下只有 `id` 为 `yolo_two_stage` 的一项（即 `models[0]`）。该项除既有 `id`、`name`、`run_name`、`note` 外，还返回来自 `weights/manifest.json` 与实际加载状态的 `version`、`training_dataset`、`device`、`status`（字符串，不含本机路径）：生产版本为 `course300-20261216`、训练集为 `course300_20261216`，未登记自定义权重为 `unregistered`；运行设备为 `cpu` 或 `cuda:N`；状态为 `standby`（待加载）、`loaded`（已加载）或 `error`（加载失败）。服务通过 worker 的 `metadata` op 取最新元数据并刷新缓存；网页首屏展示模型版本、训练集、运行设备、状态四项，并在连接、图片识别完成和视频分析完成后静默刷新 `/api/models`，缺失字段不导致页面崩溃也不展示本机路径。页面不提供模型选择界面。
+`GET /api/models` 的 `models` 在固定演示配置下只有 `id` 为 `yolo_two_stage` 的一项（即 `models[0]`）。该项除既有 `id`、`name`、`run_name`、`note` 外，还返回来自 `weights/manifest.json` 与实际加载状态的 `version`、`training_dataset`、`device`、`status`（字符串，不含本机路径）：当前演示默认版本为 `course1000-e06-seed123-demo`、训练集为 `course1000_v1_20261219`（仅演示选择、非生产门槛达标；正式生产记录仍为 course300-20261216/course300_20261216），未登记自定义权重为 `unregistered`；运行设备为 `cpu` 或 `cuda:N`；状态为 `standby`（待加载）、`loaded`（已加载）或 `error`（加载失败）。服务通过 worker 的 `metadata` op 取最新元数据并刷新缓存；网页首屏展示模型版本、训练集、运行设备、状态四项，并在连接、图片识别完成和视频分析完成后静默刷新 `/api/models`，缺失字段不导致页面崩溃也不展示本机路径。页面不提供模型选择界面。
 
 页面使用十个静态路径：`/`（`index.html`）、`/favicon.svg`、`/theme.js`、`/model-status.js`、`/wenkai-ui.woff2`、`/video-logic.js`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`，均由 `web/dist` 提供。页面图标是 `web/dist/favicon.svg`，不另设 `favicon.ico`；浏览器请求图标时使用 HTML 中登记的这个路径。
 
