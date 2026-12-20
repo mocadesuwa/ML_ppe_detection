@@ -751,61 +751,100 @@ test("static audit: formal pure image page, unique ids, CSP-safe assets, no reti
   assert.match(README, /R15-Q/);
 });
 
-test("current Course1000 dataset, two-stage model and validation metrics copy is accurate", () => {
+test("page copy is reduced and current Course1000 dataset, model and metrics are grouped clearly", () => {
   const overviewMatch = INDEX_HTML.match(/<section id="overview"[\s\S]*?<\/section>/);
   assert.ok(overviewMatch, "overview section present");
   const overview = overviewMatch[0];
-  assert.match(overview, /id="dataset-summary"/);
-  assert.match(overview, /当前数据集/);
-  assert.match(overview, /护目镜二分类数据集 Course1000/);
-  assert.match(overview, /1000 张/);
-  assert.match(overview, /训练 700 \/ 验证 150 \/ 测试 150/);
-  assert.match(overview, /佩戴 450 \/ 未佩戴 550/);
-  assert.match(INDEX_HTML, /<dt>数据集版本<\/dt>\s*<dd id="runtime-training">/);
+  assert.match(overview, /<h1 id="page-title">护目镜佩戴识别<\/h1>/);
+  assert.match(overview, /<p class="lead">请使用清晰的单人正面照，确保双眼可见。<\/p>/);
+  assert.equal(overview.includes("eyebrow"), false);
+  assert.equal(overview.includes("dataset-summary"), false);
+  assert.equal(overview.includes("privacy-note"), false);
+  assert.equal(overview.includes("runtime-info"), false);
+  assert.equal(overview.includes("机器学习实验"), false);
 
-  const summaryMatch = INDEX_HTML.match(/<div class="model-summary"[\s\S]*?<\/div>\s*<ol class="model-steps"/);
+  // Privacy note is one short sentence near the upload input; runtime strip moves into model info.
+  const inputMatch = INDEX_HTML.match(/<article class="card input-card"[\s\S]*?<\/article>/);
+  assert.ok(inputMatch, "input card present");
+  const input = inputMatch[0];
+  assert.match(input, /<h2>[\s\S]*?上传照片[\s\S]*?<\/h2>/);
+  assert.match(input, /<p class="privacy-note">[\s\S]*?<span id="processing-note">[\s\S]*?<\/span>，不自动保存，也不会自动加入训练。<\/span>[\s\S]*?<\/p>/);
+  assert.equal(input.includes("privacy-note__sep"), false);
+  assert.match(input, /<p class="empty-preview__title">拖入、粘贴或选择一张照片<\/p>/);
+  assert.equal(input.includes("empty-preview__hint"), false);
+  assert.equal(input.includes("支持点击选择"), false);
+  assert.match(input, /id="formats" class="formats">JPG \/ PNG \/ BMP \/ WebP · 最大 8 MiB<\/p>/);
+
+  const supportMatch = INDEX_HTML.match(/<section id="support"[\s\S]*?<\/section>/);
+  assert.ok(supportMatch, "support section present");
+  const support = supportMatch[0];
+  assert.match(support, /<dl id="runtime-info" class="runtime-strip" aria-label="当前模型运行信息">/);
+  assert.match(support, /<dt>模型版本<\/dt>\s*<dd id="runtime-version">未知<\/dd>/);
+  assert.match(support, /<dt>数据集版本<\/dt>\s*<dd id="runtime-training">未提供<\/dd>/);
+  assert.match(support, /<dt>运行设备<\/dt>\s*<dd id="runtime-device">未提供<\/dd>/);
+  assert.match(support, /<dt>状态<\/dt>\s*<dd id="runtime-status">未知<\/dd>/);
+  assert.match(support, /<span class="model-name">现役 E06 seed123 · R13 规则<\/span>/);
+
+  const summaryMatch = support.match(/<div class="model-summary"[\s\S]*?<\/div>\s*<ol class="model-steps"/);
   assert.ok(summaryMatch, "model summary block present");
   const summary = summaryMatch[0];
   for (const required of [
-    "护目镜二分类数据集 Course1000",
-    "1000 张",
+    "护目镜二分类数据集 Course1000：1000 张",
     "训练 700 / 验证 150 / 测试 150",
     "佩戴 450 / 未佩戴 550",
-    "Course1000 E06 seed123",
-    "R13",
-    "第一阶段",
-    "YOLOv8n-face",
-    "第二阶段",
-    "YOLO11n-cls",
-    "端到端准确率 94.00%（141/150）",
-    "清洗版 V2 验证集",
-    "非独立测试集",
-    "现役模型未在 V2 上重训",
-    "45 张人工审核框验证图命中 43/45",
-    "不是 1000 或 150 张人脸框统计",
+    "端到端准确率（V2 验证集）",
+    "94.00%（141/150）",
+    "清洗版 V2 验证集；非独立测试集，现役模型未在 V2 上重训。",
+    "人脸定位（人工审核框验证）",
+    "43/45",
+    "单独列示，不与端到端准确率混算",
   ]) {
     assert.ok(summary.includes(required), `model summary missing: ${required}`);
   }
-  assert.match(INDEX_HTML, /<h3>第一阶段 · 人脸定位<\/h3>\s*<span class="step-detail">YOLOv8n-face<\/span>/);
-  assert.match(INDEX_HTML, /<h3>第二阶段 · 佩戴分类<\/h3>\s*<span class="step-detail">YOLO11n-cls<\/span>/);
-  assert.match(STYLE_CSS, /\.dataset-summary\s*\{/);
+  assert.match(support, /<h3>第一阶段 · 人脸定位<\/h3>\s*<span class="step-detail">YOLOv8n-face<\/span>/);
+  assert.match(support, /<h3>第二阶段 · 佩戴分类<\/h3>\s*<span class="step-detail">YOLO11n-cls<\/span>/);
+  assert.match(support, /<h3>普通眼镜复核<\/h3>/);
+  assert.match(support, /<strong>佩戴护目镜<\/strong>/);
+  assert.match(support, /<strong>未佩戴护目镜<\/strong>/);
+  assert.match(support, /<strong>无法判断<\/strong>/);
   assert.match(STYLE_CSS, /\.model-summary\s*\{/);
+  assert.match(STYLE_CSS, /\.workspace > \.card\s*\{/);
 
-  // Current visible copy must not present the retired course300 / old model figures as current.
+  // Right column empty state is concise; steps and visual tools stay hidden until a real result exists.
+  const resultMatch = INDEX_HTML.match(/<article id="result-card"[\s\S]*?<\/article>/);
+  assert.ok(resultMatch, "result card present");
+  const result = resultMatch[0];
+  assert.match(result, /<span id="result-state" class="status-pill" data-tone="idle" role="status" hidden><\/span>/);
+  assert.match(result, /<p id="result-title" class="result-title" tabindex="-1"><\/p>/);
+  assert.match(result, /<p id="result-description" class="result-description">提交照片后，这里会显示识别结果。<\/p>/);
+  assert.match(result, /<details id="steps" class="steps" aria-disabled="true" hidden>/);
+  assert.match(result, /<p id="steps-hint" class="steps-hint" hidden><\/p>/);
+  assert.equal(result.includes("等待识别"), false);
+  assert.equal(result.includes("选择、拖入、粘贴或拍摄一张单人照片后"), false);
+  assert.equal(result.includes("提交识别后可查看识别步骤"), false);
+  assert.equal(result.includes("引用当前预览的原始图片"), false);
+  assert.equal(INDEX_HTML.includes("empty-preview__hint"), false);
+
+  // Current visible copy must not present retired course300 / old figures; dataset facts appear once.
   const archiveIndex = INDEX_HTML.indexOf('<details id="version-notes"');
   const archiveEnd = INDEX_HTML.indexOf("</details>", archiveIndex);
   assert.ok(archiveIndex > 0 && archiveEnd > archiveIndex);
   const currentHtml = INDEX_HTML.slice(0, archiveIndex) + INDEX_HTML.slice(archiveEnd);
   const currentText = currentHtml.replace(/<svg[\s\S]*?<\/svg>/g, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-  for (const stale of ["course300", "Course300", "300 张", "90.67%", "136/150", "117/150", "新训练模型"]) {
+  for (const stale of ["course300", "Course300", "300 张", "90.67%", "136/150", "117/150", "新训练模型", "机器学习实验"]) {
     assert.equal(currentText.includes(stale), false, `stale current copy: ${stale}`);
   }
-  assert.equal(INDEX_HTML.includes("沿用相同的低置信候选补检"), false);
+  for (const once of ["1000 张", "训练 700 / 验证 150 / 测试 150", "佩戴 450 / 未佩戴 550", "94.00%（141/150）", "43/45"]) {
+    assert.equal(currentText.split(once).length - 1, 1, `expected once: ${once}`);
+  }
+  assert.equal(INDEX_HTML.includes("沿相同"), false);
+  assert.match(INDEX_HTML, /<details id="version-notes" class="archive-notes">\s*<summary>技术说明与历史版本（归档）<\/summary>/);
   assert.match(INDEX_HTML, /以下为早期版本的历史归档说明，不代表当前模型配置或现行指标/);
   const archiveHtml = INDEX_HTML.slice(archiveIndex, archiveEnd);
   for (const historicalToken of ["基线", "原改进版", "新训练版（debug_007，发布模型）", "低置信候选补检", "旋转对齐与补判", "主分类权重"]) {
     assert.ok(archiveHtml.includes(historicalToken), `historical token missing: ${historicalToken}`);
   }
+  assert.equal(/<details id="version-notes"[^>]*\bopen\b/.test(INDEX_HTML), false);
 });
 
 test("default state, model metadata, theme hooks and no premature requests", async () => {
@@ -830,15 +869,18 @@ test("default state, model metadata, theme hooks and no premature requests", asy
   assert.equal(harness.element("result-zone").dataset.state, "empty");
   assert.equal(harness.element("result-card").dataset.outcome, "empty");
   assert.equal(harness.element("result-card").classList.contains("is-empty"), true);
-  assert.equal(harness.element("result-title").textContent, "等待识别");
-  assert.equal(harness.element("result-state").textContent, "等待识别");
+  assert.equal(harness.element("result-title").textContent, "");
+  assert.equal(harness.element("result-state").textContent, "");
+  assert.equal(harness.element("result-state").hidden, true);
+  assert.equal(harness.element("result-description").textContent, "提交照片后，这里会显示识别结果。");
   assert.equal(harness.element("predict").disabled, true);
   assert.equal(harness.element("predict-text").textContent, "开始识别");
   assert.equal(harness.element("cancel").hidden, true);
+  assert.equal(harness.element("steps").hidden, true);
   assert.equal(harness.element("steps").open, false);
   assert.equal(harness.element("steps").getAttribute("aria-disabled"), "true");
-  assert.equal(harness.element("steps-hint").hidden, false);
-  assert.equal(harness.element("steps-hint").textContent, "提交识别后可查看识别步骤");
+  assert.equal(harness.element("steps-hint").hidden, true);
+  assert.equal(harness.element("steps-hint").textContent, "");
   assert.equal(harness.element("toggle-face").disabled, true);
   assert.equal(harness.element("toggle-face").checked, false);
   assert.equal(harness.element("toggle-eye").disabled, true);
@@ -856,7 +898,7 @@ test("default state, model metadata, theme hooks and no premature requests", asy
   const remote = createHarness({ metadata: { ...BASE_METADATA, server_preview: true } });
   await remote.flush();
   assert.equal(remote.element("connection").textContent, "服务器已连接");
-  assert.equal(remote.element("processing-note").textContent, "点击识别后上传，仅在服务器内存中处理");
+  assert.equal(remote.element("processing-note").textContent, "点击“开始识别”后上传，仅在服务器内存中处理");
 
   const limited = createHarness({
     metadata: { ...BASE_METADATA, max_upload_bytes: 2 * 1024 * 1024 },
@@ -899,7 +941,7 @@ test("unified inputs: album picker, camera input, drag-drop and paste share vali
   assert.equal(harness.element("image-preview").hidden, false);
   assert.equal(harness.element("file-info").hidden, false);
   assert.equal(harness.element("image-tools").hidden, false);
-  assert.equal(harness.element("visual-tools").hidden, false);
+  assert.equal(harness.element("visual-tools").hidden, true);
   assert.equal(harness.element("filename").textContent, "album.jpg");
   assert.equal(harness.element("file-details").textContent, "640 × 480 px · 1.0 KiB");
   assert.equal(harness.element("preview").width, 640);
@@ -1131,7 +1173,10 @@ test("explicit submit, duplicate-click guard, cancel button and busy controls", 
   assert.equal(harness.element("clear").disabled, false);
   assert.equal(harness.element("result-zone").dataset.state, "busy");
   assert.equal(harness.element("result-card").dataset.outcome, "busy");
-  assert.equal(harness.element("result-title").textContent, "模型正在查看照片");
+  assert.equal(harness.element("result-title").textContent, "正在识别");
+  assert.equal(harness.element("result-description").textContent, "首次识别需加载模型，请稍候。");
+  assert.equal(harness.element("result-state").hidden, false);
+  assert.equal(harness.element("steps").hidden, true);
   assert.equal(harness.element("steps").open, false);
 
   // Duplicate submit is blocked while busy.
@@ -1192,9 +1237,12 @@ test("replace and clear reset result, boxes, patches and steps; all ObjectURLs a
   assert.equal(harness.element("result-card").dataset.outcome, "empty");
   assert.equal(harness.element("probability-block").hidden, true);
   assert.equal(harness.element("result-meta").hidden, true);
+  assert.equal(harness.element("steps").hidden, true);
   assert.equal(harness.element("steps").open, false);
   assert.equal(harness.element("steps").getAttribute("aria-disabled"), "true");
-  assert.equal(harness.element("steps-hint").hidden, false);
+  assert.equal(harness.element("steps-hint").hidden, true);
+  assert.equal(harness.element("steps-hint").textContent, "");
+  assert.equal(harness.element("visual-tools").hidden, true);
   assert.equal(harness.element("eye-patch").hidden, true);
   assert.equal(harness.element("eye-patch").src, "");
   assert.equal(harness.element("eye-patch-missing").hidden, false);
@@ -1203,7 +1251,7 @@ test("replace and clear reset result, boxes, patches and steps; all ObjectURLs a
   assert.equal(harness.element("toggle-eye").disabled, true);
   assert.equal(harness.element("download-boxed").disabled, true);
   assert.equal(harness.element("step-preview").src, "");
-  assert.equal(harness.element("result-title").textContent, "等待识别");
+  assert.equal(harness.element("result-title").textContent, "");
 
   harness.element("predict").click();
   await harness.flush();
@@ -1230,7 +1278,8 @@ test("replace and clear reset result, boxes, patches and steps; all ObjectURLs a
   assert.equal(harness.element("steps").getAttribute("aria-disabled"), "true");
   assert.ok(harness.revokedUrls.includes(previewURL2));
   assert.ok(harness.revokedUrls.includes(patchURL2));
-  assert.equal(harness.element("result-state").textContent, "等待识别");
+  assert.equal(harness.element("result-state").textContent, "");
+  assert.equal(harness.element("result-state").hidden, true);
 
   await harness.selectImage({ name: "third.jpg", type: "image/jpeg", size: 1024 });
   harness.element("predict").click();
@@ -1529,7 +1578,7 @@ test("real boxes: toggles, null disabling, legend and contain/letterbox coordina
   assert.match(portrait.element("download-note").textContent, /请先开启至少一个真实定位框/);
   portrait.toggle("toggle-eye", true);
   assert.equal(portrait.element("download-boxed").disabled, false);
-  assert.equal(portrait.element("download-note").textContent, "将按原图分辨率合成当前开启的真实框，仅在你点击时生成并下载 PNG。");
+  assert.equal(portrait.element("download-note").textContent, "按原图分辨率导出带框 PNG。");
 
   // Window resize recomputes the contain mapping.
   portrait.setRect("preview-stage", { left: 10, top: 20, width: 480, height: 640 });
@@ -1583,7 +1632,7 @@ test("real boxes: toggles, null disabling, legend and contain/letterbox coordina
   assert.equal(partial.element("overlay").children[0].getAttribute("data-box"), "face");
   assert.equal(
     partial.element("box-note").textContent,
-    "本次结果未返回真实眼周区域；可在图上显示真实人脸框。",
+    "本次结果未返回眼周区域，仅显示人脸框。",
   );
   assert.equal(partial.element("download-boxed").disabled, false);
 
@@ -1609,9 +1658,9 @@ test("real boxes: toggles, null disabling, legend and contain/letterbox coordina
   assert.equal(none.element("toggle-face").checked, false);
   assert.equal(none.element("toggle-eye").checked, false);
   assert.equal(none.element("overlay").children.length, 0);
-  assert.equal(none.element("box-note").textContent, "本次结果未返回真实人脸框/眼周区域。");
+  assert.equal(none.element("box-note").textContent, "本次结果未返回人脸框或眼周区域。");
   assert.equal(none.element("download-boxed").disabled, true);
-  assert.equal(none.element("download-note").textContent, "本次结果未返回真实人脸框/眼周区域，无法生成带框图。");
+  assert.equal(none.element("download-note").textContent, "本次结果未返回定位框，无法生成带框图片。");
 
   // Previous harness sanity: full portrait result was rendered.
   assert.equal(harness.element("toggle-face").disabled, true);
@@ -1629,7 +1678,7 @@ test("boxed PNG download: enable rules, native canvas draw, colors, safe filenam
   harness.element("predict").click();
   await harness.flush();
   assert.equal(harness.element("download-boxed").disabled, false);
-  assert.equal(harness.element("download-note").textContent, "将按原图分辨率合成当前开启的真实框，仅在你点击时生成并下载 PNG。");
+  assert.equal(harness.element("download-note").textContent, "按原图分辨率导出带框 PNG。");
   assert.equal(harness.anchorDownloads.length, 0);
   assert.equal(harness.canvasRecords.length, 0);
   assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/predict").length, 1);
@@ -1691,7 +1740,7 @@ test("boxed PNG download: enable rules, native canvas draw, colors, safe filenam
   assert.deepEqual(strokesOnly[0].args, [80, 60, 320, 340]);
   harness.toggle("toggle-face", false);
   assert.equal(harness.element("download-boxed").disabled, true);
-  assert.equal(harness.element("download-note").textContent, "请先开启至少一个真实定位框（人脸定位框或眼周区域），再下载带框图。");
+  assert.equal(harness.element("download-note").textContent, "请先开启至少一个真实定位框。");
   harness.element("download-boxed").click();
   await harness.flush();
   assert.equal(harness.canvasRecords.length, 3);
@@ -1699,7 +1748,8 @@ test("boxed PNG download: enable rules, native canvas draw, colors, safe filenam
   // New selection clears download affordance.
   await harness.selectImage({ name: "next.png", type: "image/png", size: 1024 });
   assert.equal(harness.element("download-boxed").disabled, true);
-  assert.match(harness.element("download-note").textContent, /提交识别并返回真实定位框后/);
+  assert.equal(harness.element("visual-tools").hidden, true);
+  assert.equal(harness.element("download-note").textContent, "识别后可下载带框结果图。");
 });
 
 test("collapsible steps: closed by default, locked without result, 5 real steps, blob patch and reset", async () => {
@@ -1710,6 +1760,7 @@ test("collapsible steps: closed by default, locked without result, 5 real steps,
     throw new Error(`unexpected ${record.method} ${record.url}`);
   });
   await harness.flush();
+  assert.equal(harness.element("steps").hidden, true);
   assert.equal(harness.element("steps").open, false);
   assert.equal(harness.element("steps").getAttribute("aria-disabled"), "true");
 
@@ -1721,15 +1772,19 @@ test("collapsible steps: closed by default, locked without result, 5 real steps,
   });
   assert.equal(prevented, true);
   assert.equal(harness.element("steps").open, false);
-  assert.equal(harness.element("steps-hint").hidden, false);
-  assert.equal(harness.element("steps-hint").textContent, "提交识别后可查看识别步骤");
+  assert.equal(harness.element("steps").hidden, true);
+  assert.equal(harness.element("steps-hint").hidden, true);
+  assert.equal(harness.element("steps-hint").textContent, "");
 
   await harness.selectImage();
   harness.element("predict").click();
   await harness.flush();
+  assert.equal(harness.element("steps").hidden, false);
   assert.equal(harness.element("steps").getAttribute("aria-disabled"), "false");
   assert.equal(harness.element("steps").open, false);
   assert.equal(harness.element("steps-hint").hidden, true);
+  assert.equal(harness.element("steps-hint").textContent, "");
+  assert.equal(harness.element("visual-tools").hidden, false);
 
   let resultPrevented = false;
   harness.element("steps-summary").dispatch("click", {
@@ -1750,21 +1805,21 @@ test("collapsible steps: closed by default, locked without result, 5 real steps,
   assert.ok(patchImg.src.startsWith("blob:test-"));
   assert.equal(patchImg.src.startsWith("data:"), false);
   assert.equal(harness.element("eye-patch-missing").hidden, true);
-  assert.equal(harness.element("eye-patch-meta").textContent, "224 × 224 · PNG（来自本次真实响应）");
+  assert.equal(harness.element("eye-patch-meta").textContent, "224 × 224 · PNG");
   const patchEntry = harness.createdUrls.find((item) => item.url === patchImg.src);
   assert.ok(patchEntry);
   assert.equal(patchEntry.blob.type, "image/png");
   const patchBytes = new Uint8Array(await patchEntry.blob.arrayBuffer());
   assert.deepEqual([...patchBytes], [...PATCH_BYTES]);
-  assert.equal(harness.element("step-classify-summary").textContent, "分类阶段已返回两类真实概率。");
+  assert.equal(harness.element("step-classify-summary").textContent, "模型返回两类概率。");
   assert.equal(harness.element("step-probabilities").textContent, "佩戴概率 92%（未佩戴 8%）");
   assert.match(harness.element("step-reason").textContent, /原因代码：yolo_classified/);
   assert.match(harness.element("step-reason").textContent, /护目镜佩戴判断/);
   assert.equal(
     harness.element("step-thresholds").textContent,
-    "真实阈值：佩戴判定阈值 0.60 / 未佩戴 0.50 / 反向强佩戴保护 0.75",
+    "判定阈值：佩戴判定阈值 0.60 / 未佩戴 0.50 / 反向强佩戴保护 0.75",
   );
-  assert.equal(harness.element("step-final-label").textContent, "佩戴护目镜（wearing_goggles）");
+  assert.equal(harness.element("step-final-label").textContent, "佩戴护目镜");
   assert.equal(harness.element("step-final-reason").textContent, "reason：yolo_classified");
   assert.equal(harness.element("step-final-meta").textContent, "321 ms · cpu · 640 × 480 px");
   assert.match(harness.element("step-final-model").textContent, /course1000-e06-seed123-demo/);
@@ -1776,7 +1831,10 @@ test("collapsible steps: closed by default, locked without result, 5 real steps,
   assert.equal(harness.revokedUrls.includes(patchURL), true);
   assert.equal(harness.element("steps").open, false);
   assert.equal(harness.element("steps").getAttribute("aria-disabled"), "true");
-  assert.equal(harness.element("steps-hint").hidden, false);
+  assert.equal(harness.element("steps").hidden, true);
+  assert.equal(harness.element("steps-hint").hidden, true);
+  assert.equal(harness.element("steps-hint").textContent, "");
+  assert.equal(harness.element("visual-tools").hidden, true);
   assert.equal(harness.element("eye-patch").hidden, true);
   assert.equal(harness.element("eye-patch").src, "");
   assert.equal(harness.element("eye-patch-missing").hidden, false);
@@ -1811,10 +1869,10 @@ test("collapsible steps: closed by default, locked without result, 5 real steps,
   assert.equal(nullCase.element("eye-patch-missing").hidden, false);
   assert.equal(nullCase.element("eye-patch-missing").textContent, "本次未生成/未提供眼部裁片");
   assert.equal(nullCase.element("eye-patch-meta").textContent, "");
-  assert.equal(nullCase.element("step-classify-summary").textContent, "模型未返回概率。");
+  assert.equal(nullCase.element("step-classify-summary").textContent, "本次未返回概率。");
   assert.equal(nullCase.element("step-probabilities").textContent, "本次未返回概率");
   assert.equal(nullCase.element("step-thresholds").textContent, "本次未返回阈值信息。");
-  assert.equal(nullCase.element("step-final-label").textContent, "无法判断（unable_to_determine）");
+  assert.equal(nullCase.element("step-final-label").textContent, "无法判断");
   assert.equal(nullCase.element("step-final-reason").textContent, "reason：no_reliable_face");
   // Only the preview blob URL exists; no fake patch blob was created.
   assert.equal(nullCase.createdUrls.length, 1);
@@ -1854,7 +1912,7 @@ test("aborted and late old responses never overwrite a new image or a newer resu
   assert.equal(oldCall.signal.aborted, true);
   assert.equal(harness.element("filename").textContent, "new.png");
   assert.equal(harness.element("result-zone").dataset.state, "empty");
-  assert.equal(harness.element("result-title").textContent, "等待识别");
+  assert.equal(harness.element("result-title").textContent, "");
   assert.equal(harness.element("probability-block").hidden, true);
   assert.equal(harness.element("steps").open, false);
   assert.equal(harness.element("predict").disabled, false);
@@ -1864,7 +1922,7 @@ test("aborted and late old responses never overwrite a new image or a newer resu
   resolveOld(jsonResponse(200, { ...FULL_PREDICTION, label: "wearing_goggles" }));
   await harness.flush();
   assert.equal(harness.element("result-zone").dataset.state, "empty");
-  assert.equal(harness.element("result-title").textContent, "等待识别");
+  assert.equal(harness.element("result-title").textContent, "");
   assert.equal(harness.element("probability-block").hidden, true);
   assert.equal(harness.element("result-meta").hidden, true);
   assert.equal(harness.element("toggle-face").disabled, true);
@@ -1916,7 +1974,7 @@ test("aborted and late old responses never overwrite a new image or a newer resu
   await third.flush();
   assert.equal(third.element("filename").textContent, "b.jpg");
   assert.equal(third.element("result-zone").dataset.state, "empty");
-  assert.equal(third.element("result-title").textContent, "等待识别");
+  assert.equal(third.element("result-title").textContent, "");
   assert.equal(third.element("error").hidden, true);
   assert.equal(third.element("predict").disabled, false);
 });
@@ -1949,7 +2007,7 @@ test("queue polling shows ahead counts without hard-coded timeout and stops afte
   assert.ok(predictCall);
   assert.match(predictCall.headers["X-Queue-Id"], /^[0-9a-f]{32}$/);
   assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/queue").length, 0);
-  assert.equal(harness.element("result-title").textContent, "模型正在查看照片");
+  assert.equal(harness.element("result-title").textContent, "正在识别");
 
   await harness.advance(749);
   assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/queue").length, 0);
@@ -1958,11 +2016,10 @@ test("queue polling shows ahead counts without hard-coded timeout and stops afte
   assert.equal(queueCalls.length, 1);
   assert.equal(queueCalls[0].headers["X-Queue-Id"], predictCall.headers["X-Queue-Id"]);
   assert.equal(harness.element("result-state").textContent, "排队中");
-  assert.equal(harness.element("result-title").textContent, "前方还有 2 个识别任务");
+  assert.equal(harness.element("result-title").textContent, "前方还有 2 个任务");
   const queueText = harness.element("result-description").textContent;
-  assert.match(queueText, /轮到你时会自动识别/);
-  assert.match(queueText, /可随时取消排队/);
-  assert.match(queueText, /取消后会保留照片/);
+  assert.match(queueText, /轮到你时会自动开始/);
+  assert.match(queueText, /可随时取消/);
   assert.doesNotMatch(queueText, /30\s*秒|最多等待/);
   assert.equal(harness.element("predict").disabled, true);
   assert.match(harness.element("predict-text").textContent, /前方 2 个任务/);
@@ -1970,7 +2027,7 @@ test("queue polling shows ahead counts without hard-coded timeout and stops afte
 
   await harness.advance(750);
   assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/queue").length, 2);
-  assert.equal(harness.element("result-title").textContent, "模型正在查看照片");
+  assert.equal(harness.element("result-title").textContent, "正在识别");
   await harness.advance(10000);
   assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/queue").length, 2);
 

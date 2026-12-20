@@ -402,24 +402,22 @@
     function updateBoxNote() {
         const note = element("box-note");
         if (!currentResult) {
-            note.textContent = file
-                ? "提交识别后可切换显示真实人脸框与眼周区域。"
-                : "识别完成后可显示真实人脸框与眼周区域。";
+            note.textContent = "识别后可切换显示真实定位框。";
             return;
         }
         const hasFace = Boolean(faceBox);
         const hasEye = Boolean(eyeBox);
         if (!hasFace && !hasEye) {
-            note.textContent = "本次结果未返回真实人脸框/眼周区域。";
+            note.textContent = "本次结果未返回人脸框或眼周区域。";
         }
         else if (!hasFace) {
-            note.textContent = "本次结果未返回真实人脸框；可在图上显示真实眼周区域。";
+            note.textContent = "本次结果未返回人脸框，仅显示眼周区域。";
         }
         else if (!hasEye) {
-            note.textContent = "本次结果未返回真实眼周区域；可在图上显示真实人脸框。";
+            note.textContent = "本次结果未返回眼周区域，仅显示人脸框。";
         }
         else {
-            note.textContent = "开关仅控制真实返回的定位框显示，不会修改识别结果。";
+            note.textContent = "仅切换叠加显示，不改变识别结果。";
         }
     }
     function updateDownloadState() {
@@ -427,27 +425,25 @@
         const note = element("download-note");
         if (!currentResult) {
             button.disabled = true;
-            note.textContent = file
-                ? "提交识别并返回真实定位框后，可下载带框结果图。"
-                : "识别并返回真实定位框后，可下载带框结果图。";
+            note.textContent = "识别后可下载带框结果图。";
             return;
         }
         const hasFace = Boolean(faceBox);
         const hasEye = Boolean(eyeBox);
         if (!hasFace && !hasEye) {
             button.disabled = true;
-            note.textContent = "本次结果未返回真实人脸框/眼周区域，无法生成带框图。";
+            note.textContent = "本次结果未返回定位框，无法生成带框图片。";
             return;
         }
         const showFace = hasFace && element("toggle-face").checked;
         const showEye = hasEye && element("toggle-eye").checked;
         if (!showFace && !showEye) {
             button.disabled = true;
-            note.textContent = "请先开启至少一个真实定位框（人脸定位框或眼周区域），再下载带框图。";
+            note.textContent = "请先开启至少一个真实定位框。";
             return;
         }
         button.disabled = false;
-        note.textContent = "将按原图分辨率合成当前开启的真实框，仅在你点击时生成并下载 PNG。";
+        note.textContent = "按原图分辨率导出带框 PNG。";
     }
     function revokePatchURL() {
         if (patchURL) {
@@ -471,6 +467,7 @@
         eyeBox = null;
         revokePatchURL();
         clearOverlay();
+        element("visual-tools").hidden = true;
         const faceToggle = element("toggle-face");
         const eyeToggle = element("toggle-eye");
         faceToggle.disabled = true;
@@ -501,9 +498,10 @@
         element("result-model-version").textContent = "";
         element("result-model-status").textContent = "";
         element("steps").open = false;
+        element("steps").hidden = true;
         element("steps").setAttribute("aria-disabled", "true");
-        element("steps-hint").hidden = false;
-        element("steps-hint").textContent = "提交识别后可查看识别步骤";
+        element("steps-hint").hidden = true;
+        element("steps-hint").textContent = "";
         element("step-preview").removeAttribute("src");
         element("step-detect-summary").textContent = "";
         element("step-face-box").textContent = "";
@@ -528,11 +526,12 @@
         setOutcomeClass("empty");
         element("result-zone").dataset.state = "empty";
         element("result-state").dataset.tone = "idle";
-        element("result-state").textContent = "等待识别";
-        element("result-title").textContent = "等待识别";
+        element("result-state").textContent = "";
+        element("result-state").hidden = true;
+        element("result-title").textContent = "";
         element("result-description").textContent = file
-            ? "点击“开始识别”提交当前照片。"
-            : "选择、拖入、粘贴或拍摄一张单人照片后，点击“开始识别”。";
+            ? "点击“开始识别”查看结果。"
+            : "提交照片后，这里会显示识别结果。";
     }
     function showBusyResult() {
         resetResultData();
@@ -540,8 +539,9 @@
         element("result-zone").dataset.state = "busy";
         element("result-state").dataset.tone = "busy";
         element("result-state").textContent = "识别中";
-        element("result-title").textContent = "模型正在查看照片";
-        element("result-description").textContent = "首次识别需要加载模型，可能稍慢。请保持页面打开。";
+        element("result-state").hidden = false;
+        element("result-title").textContent = "正在识别";
+        element("result-description").textContent = "首次识别需加载模型，请稍候。";
     }
     function showCancelledResult() {
         resetResultData();
@@ -549,12 +549,14 @@
         element("result-zone").dataset.state = "cancelled";
         element("result-state").dataset.tone = "idle";
         element("result-state").textContent = "已取消";
+        element("result-state").hidden = false;
         element("result-title").textContent = "已取消识别";
-        element("result-description").textContent = "照片已保留，可点击“开始识别”重新提交。";
+        element("result-description").textContent = "照片已保留，可重新提交。";
     }
     function showErrorResult(title, description, tone, stateText) {
         resetResultData();
         setOutcomeClass("error");
+        element("result-state").hidden = false;
         element("result-zone").dataset.state = "error";
         element("result-state").dataset.tone = tone;
         element("result-state").textContent = stateText;
@@ -605,6 +607,7 @@
         element("result-zone").dataset.label = result.label;
         element("result-state").dataset.tone = wearing ? "ok" : notWearing ? "warn" : "idle";
         element("result-state").textContent = uncertain ? "无法判断" : "识别完成";
+        element("result-state").hidden = false;
         element("result-title").textContent = labelDisplay(result.label);
         element("result-description").textContent = reasonHint(result.reason);
         const probabilities = result.probabilities;
@@ -647,6 +650,8 @@
         element("result-meta").hidden = false;
         syncModelInfoInResult();
         element("steps-hint").hidden = true;
+        element("steps-hint").textContent = "";
+        element("steps").hidden = false;
         element("steps").setAttribute("aria-disabled", "false");
         if (previewURL) {
             element("step-preview").src = previewURL;
@@ -678,7 +683,7 @@
             patchImage.hidden = false;
             element("eye-patch-missing").hidden = true;
             element("eye-patch-meta").textContent =
-                `${result.eye_patch.width} × ${result.eye_patch.height} · PNG（来自本次真实响应）`;
+                `${result.eye_patch.width} × ${result.eye_patch.height} · PNG`;
         }
         else {
             patchImage.removeAttribute("src");
@@ -688,27 +693,28 @@
             element("eye-patch-meta").textContent = "";
         }
         element("step-classify-summary").textContent = probabilities
-            ? "分类阶段已返回两类真实概率。"
-            : "模型未返回概率。";
+            ? "模型返回两类概率。"
+            : "本次未返回概率。";
         element("step-probabilities").textContent = probabilitySummary(result);
         element("step-reason").textContent =
             `原因代码：${reasonCode(result.reason)}。${reasonHint(result.reason)}`;
         element("step-thresholds").textContent = result.thresholds
-            ? `真实阈值：${formatThresholds(result.thresholds)}`
+            ? `判定阈值：${formatThresholds(result.thresholds)}`
             : "本次未返回阈值信息。";
-        element("step-final-label").textContent = `${labelDisplay(result.label)}（${result.label}）`;
+        element("step-final-label").textContent = labelDisplay(result.label);
         element("step-final-reason").textContent = `reason：${reasonCode(result.reason)}`;
         element("step-final-meta").textContent =
             `${result.elapsed_ms} ms · ${result.device} · ${result.image_size.width} × ${result.image_size.height} px`;
         syncModelInfoInResult();
         configureVisualResult(result);
+        element("visual-tools").hidden = false;
     }
     function syncSelectionUi() {
         const filled = Boolean(file);
         element("empty-preview").hidden = filled;
         element("image-preview").hidden = !filled;
         element("file-info").hidden = !filled;
-        element("visual-tools").hidden = !filled;
+        element("visual-tools").hidden = !(filled && currentResult);
         element("image-tools").hidden = !filled;
         element("dropzone").dataset.mode = filled ? "filled" : "empty";
         if (!filled) {
@@ -937,16 +943,15 @@
                 if (ahead === 0) {
                     element("result-zone").dataset.state = "busy";
                     element("result-state").textContent = "识别中";
-                    element("result-title").textContent = "模型正在查看照片";
-                    element("result-description").textContent = "请保持页面打开，完成后会自动显示结果。";
+                    element("result-title").textContent = "正在识别";
+                    element("result-description").textContent = "请保持页面打开，完成后自动显示结果。";
                     updateControls();
                     return;
                 }
                 element("result-zone").dataset.state = "busy";
                 element("result-state").textContent = "排队中";
-                element("result-title").textContent = `前方还有 ${ahead} 个识别任务`;
-                element("result-description").textContent =
-                    "轮到你时会自动识别；请保持页面打开，可随时取消排队，取消后会保留照片。";
+                element("result-title").textContent = `前方还有 ${ahead} 个任务`;
+                element("result-description").textContent = "轮到你时会自动开始，可随时取消。";
                 updateControls();
             }
             catch {
@@ -1208,7 +1213,7 @@
             updateFormatsText();
             serviceName = metadata.server_preview || externalEntry ? "服务器" : "本机服务";
             element("processing-note").textContent = metadata.server_preview || externalEntry
-                ? "点击识别后上传，仅在服务器内存中处理"
+                ? "点击“开始识别”后上传，仅在服务器内存中处理"
                 : "图片仅在本机处理";
             metadataReady = true;
             setConnection(true, serviceName + "已连接");
@@ -1327,8 +1332,8 @@
         if (!currentResult) {
             event.preventDefault();
             element("steps").open = false;
-            element("steps-hint").hidden = false;
-            element("steps-hint").textContent = "提交识别后可查看识别步骤";
+            element("steps-hint").hidden = true;
+            element("steps-hint").textContent = "";
         }
     });
     element("reconnect").addEventListener("click", () => {

@@ -142,43 +142,8 @@
 
       <section id="overview" class="masthead" aria-labelledby="page-title">
         <div class="masthead__intro">
-          <p class="eyebrow">机器学习实验 / 静态单人图片分析</p>
           <h1 id="page-title">护目镜佩戴识别</h1>
-          <p class="lead">
-            请使用清晰的单人正面照，确保双眼可见。系统将输出佩戴护目镜、未佩戴护目镜或无法判断，并展示真实定位框、眼部裁片与识别步骤。
-          </p>
-          <p class="dataset-summary" id="dataset-summary">
-            <span class="dataset-summary__label">当前数据集</span>
-            <span>护目镜二分类数据集 Course1000：<strong>1000 张</strong>；训练 700 / 验证 150 / 测试 150；佩戴 450 / 未佩戴 550。</span>
-          </p>
-          <p class="privacy-note">
-            <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
-            <span>
-              <span id="processing-note">点击“开始识别”时提交图片</span>
-              <span class="privacy-note__sep" aria-hidden="true">·</span>
-              <span>不自动保存照片</span>
-              <span class="privacy-note__sep" aria-hidden="true">·</span>
-              <span>不会自动加入训练</span>
-            </span>
-          </p>
-          <dl id="runtime-info" class="runtime-strip" aria-label="当前模型运行信息">
-            <div class="runtime-strip__item">
-              <dt>模型版本</dt>
-              <dd id="runtime-version">未知</dd>
-            </div>
-            <div class="runtime-strip__item">
-              <dt>数据集版本</dt>
-              <dd id="runtime-training">未提供</dd>
-            </div>
-            <div class="runtime-strip__item">
-              <dt>运行设备</dt>
-              <dd id="runtime-device">未提供</dd>
-            </div>
-            <div class="runtime-strip__item">
-              <dt>状态</dt>
-              <dd id="runtime-status">未知</dd>
-            </div>
-          </dl>
+          <p class="lead">请使用清晰的单人正面照，确保双眼可见。</p>
         </div>
       </section>
 
@@ -187,11 +152,14 @@
           <div class="card-heading">
             <h2>
               <svg class="icon" aria-hidden="true"><use href="#i-image-insert"/></svg>
-              上传与预览
+              上传照片
             </h2>
-            <span class="card-hint">单张静态照片</span>
           </div>
           <div class="card-body">
+            <p class="privacy-note">
+              <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
+              <span><span id="processing-note">点击“开始识别”后上传，仅在服务器内存中处理</span>，不自动保存，也不会自动加入训练。</span>
+            </p>
             <div id="dropzone" class="dropzone" data-mode="empty" aria-label="照片输入区域">
               <div id="empty-preview" class="empty-preview">
                 <svg class="visor" viewBox="0 0 320 120" aria-hidden="true" fill="none" stroke-linejoin="round">
@@ -200,8 +168,7 @@
                   <path d="M48 48 23 40 18 48 20 71 49 78M272 48l25-8 5 8-2 23-29 7" stroke="currentColor" stroke-width="2.5"/>
                   <path d="M78 49 104 41M84 60l38-11" stroke="currentColor" opacity=".35" stroke-width="2"/>
                 </svg>
-                <p class="empty-preview__title">选择、拖入、粘贴或拍摄一张单人正面照</p>
-                <p class="empty-preview__hint">支持点击选择、拖拽到此区域，或按 Ctrl+V 粘贴剪贴板中的图片。</p>
+                <p class="empty-preview__title">拖入、粘贴或选择一张照片</p>
                 <div class="source-actions">
                   <button id="choose" class="button primary source-button" type="button">
                     <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
@@ -266,8 +233,8 @@
                   下载带框结果图
                 </button>
               </div>
-              <p id="box-note" class="tool-note" aria-live="polite">识别完成后可显示真实人脸框与眼周区域。</p>
-              <p id="download-note" class="tool-note">识别并返回真实定位框后，可下载带框结果图。</p>
+              <p id="box-note" class="tool-note" aria-live="polite">识别后可切换显示真实定位框。</p>
+              <p id="download-note" class="tool-note">识别后可下载带框结果图。</p>
             </div>
 
             <div id="image-tools" class="inference-tools" hidden>
@@ -289,7 +256,7 @@
               <svg class="icon" aria-hidden="true"><use href="#i-goggles-check"/></svg>
               识别结果
             </h2>
-            <span id="result-state" class="status-pill" data-tone="idle" role="status">等待识别</span>
+            <span id="result-state" class="status-pill" data-tone="idle" role="status" hidden></span>
           </div>
 
           <div id="result-zone" class="result-zone" data-state="empty" role="region" aria-live="polite" aria-atomic="true" aria-busy="false">
@@ -302,8 +269,8 @@
                 <svg class="icon verdict-icon verdict-icon--error"><use href="#i-alert"/></svg>
               </span>
               <div class="verdict__copy">
-                <p id="result-title" class="result-title" tabindex="-1">等待识别</p>
-                <p id="result-description" class="result-description">选择、拖入、粘贴或拍摄一张单人照片后，点击“开始识别”。</p>
+                <p id="result-title" class="result-title" tabindex="-1"></p>
+                <p id="result-description" class="result-description">提交照片后，这里会显示识别结果。</p>
               </div>
             </div>
           </div>
@@ -348,7 +315,7 @@
             <div><dt>模型状态</dt><dd id="result-model-status">—</dd></div>
           </dl>
 
-          <details id="steps" class="steps" aria-disabled="true">
+          <details id="steps" class="steps" aria-disabled="true" hidden>
             <summary id="steps-summary" class="steps__summary">
               <span>查看识别步骤</span>
               <svg class="icon steps__chevron" aria-hidden="true"><use href="#i-chevron"/></svg>
@@ -359,7 +326,6 @@
                   <h3>① 原始图片</h3>
                   <div class="step-content">
                     <img id="step-preview" class="step-original" alt="当前原始图片缩略图">
-                    <p class="step-note">引用当前预览的原始图片，不复制或伪造内容。</p>
                   </div>
                 </li>
                 <li class="step-item">
@@ -401,7 +367,7 @@
               </ol>
             </div>
           </details>
-          <p id="steps-hint" class="steps-hint">提交识别后可查看识别步骤</p>
+          <p id="steps-hint" class="steps-hint" hidden></p>
         </article>
       </section>
 
@@ -409,21 +375,41 @@
         <article class="card model-overview">
           <div class="model-heading">
             <h2>模型与判定说明</h2>
-            <span class="model-name">双阶段 YOLO</span>
+            <span class="model-name">现役 E06 seed123 · R13 规则</span>
           </div>
-          <div class="model-summary" role="group" aria-label="当前模型、数据集与现行指标">
+          <dl id="runtime-info" class="runtime-strip" aria-label="当前模型运行信息">
+            <div class="runtime-strip__item">
+              <dt>模型版本</dt>
+              <dd id="runtime-version">未知</dd>
+            </div>
+            <div class="runtime-strip__item">
+              <dt>数据集版本</dt>
+              <dd id="runtime-training">未提供</dd>
+            </div>
+            <div class="runtime-strip__item">
+              <dt>运行设备</dt>
+              <dd id="runtime-device">未提供</dd>
+            </div>
+            <div class="runtime-strip__item">
+              <dt>状态</dt>
+              <dd id="runtime-status">未知</dd>
+            </div>
+          </dl>
+          <div class="model-summary" role="group" aria-label="当前数据集、验证指标与定位验证">
             <div class="model-summary__item">
-              <span class="model-summary__label">当前数据集</span>
-              <p><strong>护目镜二分类数据集 Course1000</strong>：1000 张；训练 700 / 验证 150 / 测试 150；佩戴 450 / 未佩戴 550。</p>
+              <span class="model-summary__label">数据集</span>
+              <p><strong>护目镜二分类数据集 Course1000：1000 张</strong></p>
+              <p class="model-summary__note">训练 700 / 验证 150 / 测试 150<br>佩戴 450 / 未佩戴 550</p>
             </div>
             <div class="model-summary__item">
-              <span class="model-summary__label">现行模型</span>
-              <p>现役演示 <strong>Course1000 E06 seed123</strong> 分类权重 + <strong>R13</strong> 推理规则；第一阶段 <strong>YOLOv8n-face</strong> 人脸定位，第二阶段 <strong>YOLO11n-cls</strong> 佩戴分类，并做普通眼镜/太阳镜反向排除。</p>
+              <span class="model-summary__label">端到端准确率（V2 验证集）</span>
+              <p><strong>94.00%（141/150）</strong></p>
+              <p class="model-summary__note">清洗版 V2 验证集；非独立测试集，现役模型未在 V2 上重训。</p>
             </div>
             <div class="model-summary__item">
-              <span class="model-summary__label">现行验证指标</span>
-              <p><strong>端到端准确率 94.00%（141/150）</strong>：清洗版 V2 验证集口径，非独立测试集；现役模型未在 V2 上重训。</p>
-              <p class="model-summary__note">第一阶段人脸定位参考：45 张人工审核框验证图命中 43/45（仅该 45 张验证图，不是 1000 或 150 张人脸框统计）。</p>
+              <span class="model-summary__label">人脸定位（人工审核框验证）</span>
+              <p><strong>43/45</strong></p>
+              <p class="model-summary__note">仅该 45 张验证图的定位结果，单独列示，不与端到端准确率混算。</p>
             </div>
           </div>
           <ol class="model-steps" aria-label="识别流程">
@@ -431,47 +417,45 @@
               <div>
                 <h3>第一阶段 · 人脸定位</h3>
                 <span class="step-detail">YOLOv8n-face</span>
-                <p>第一阶段使用 YOLOv8n-face 定位画面中的唯一可靠人脸；漏检时尝试旋转补检。找不到唯一可靠人脸时返回“无法判断”。</p>
+                <p>定位唯一可靠人脸，漏检时尝试旋转补检。</p>
               </div>
             </li>
             <li>
               <div>
                 <h3>第二阶段 · 佩戴分类</h3>
                 <span class="step-detail">YOLO11n-cls</span>
-                <p>第二阶段使用 YOLO11n-cls 分析 <span>224 × 224</span> 眼周区域，结合实际返回的概率与判定阈值给出初判；未返回概率或阈值时不展示虚构数值。</p>
+                <p>分析 224 × 224 眼周区域，输出佩戴 / 未佩戴初判。</p>
               </div>
             </li>
             <li>
               <div>
                 <h3>普通眼镜复核</h3>
                 <span class="step-detail">反向后验排除</span>
-                <p>普通眼镜、太阳镜与推到额头的护目镜不算佩戴；证据不足或普通眼镜复核成立时返回“未佩戴”或“无法判断”。</p>
+                <p>普通眼镜、太阳镜和推到额头的护目镜按未佩戴处理。</p>
               </div>
             </li>
           </ol>
           <div class="rules" aria-label="三态判定口径">
             <div>
               <svg class="icon rule-icon rule-icon--wearing" aria-hidden="true"><use href="#i-goggles-check"/></svg>
-              <p><strong>佩戴护目镜</strong>防护镜正确处于眼部位置并覆盖双眼。</p>
+              <p><strong>佩戴护目镜</strong>防护镜正确覆盖双眼。</p>
             </div>
             <div>
               <svg class="icon rule-icon rule-icon--missing" aria-hidden="true"><use href="#i-goggles-off"/></svg>
-              <p><strong>未佩戴护目镜</strong>没有护目镜，仅戴普通眼镜或太阳镜，或将护目镜推到额头。</p>
+              <p><strong>未佩戴护目镜</strong>无护目镜，或仅戴普通眼镜、太阳镜，或将护目镜推到额头。</p>
             </div>
             <div>
               <svg class="icon rule-icon rule-icon--unable" aria-hidden="true"><use href="#i-info"/></svg>
-              <p><strong>无法判断</strong>非真人、多张人脸、背脸、找不到可靠人脸、眼部遮挡或分类证据不足。</p>
+              <p><strong>无法判断</strong>非真人、多人、背脸、无可靠人脸、眼部遮挡或证据不足。</p>
             </div>
           </div>
           <details id="version-notes" class="archive-notes">
-            <summary>历史版本说明（归档）</summary>
-            <p>以下为早期版本的历史归档说明，不代表当前模型配置或现行指标；现行数据集、模型与指标见页首及上方“模型与判定说明”摘要。</p>
-            <p>
-              早期页面曾对照基线、原改进版与新训练版（debug_007，发布模型）三版结果；当时记录的低置信候选补检、旋转对齐与补判流程及主分类权重更新仅用于历史追溯。历史图表不再作为当前页面的主视觉，仅保留静态归档文件。
-            </p>
+            <summary>技术说明与历史版本（归档）</summary>
+            <p>页面仅呈现本次识别返回的真实概率、耗时、定位框、眼周区域与实际裁片，不补造未返回的信息。</p>
+            <p>以下为早期版本的历史归档说明，不代表当前模型配置或现行指标：早期页面曾对照基线、原改进版与新训练版（debug_007，发布模型）三版结果；当时记录的低置信候选补检、旋转对齐与补判流程及主分类权重更新仅用于历史追溯。历史图表不再作为当前页面的主视觉，仅保留静态归档文件。</p>
           </details>
         </article>
-        <p class="footer-note">本机演示仅用于实验室静态单人图片参考，不替代专业安全装备检查。页面不请求外部资源，照片仅在提交识别时处理。</p>
+        <p class="footer-note">本机演示仅供实验室静态单人图片参考，不替代专业安全装备检查。</p>
       </section>
     </main>
   </body>
