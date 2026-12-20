@@ -784,6 +784,15 @@ test("static audit: formal pure image page, unique ids, CSP-safe assets, no reti
     assert.ok(STYLE_CSS.includes(token), token);
   }
   assert.equal(/\.result-card\s*\{[^}]*grid-template-columns/s.test(STYLE_CSS), false);
+  // Regression: implicit grid tracks must not grow to the image's intrinsic size,
+  // otherwise the <img> is clipped while the SVG overlay stays stage-sized.
+  const previewStageRule = STYLE_CSS.match(/\.preview-stage\s*\{[^}]*\}/);
+  assert.ok(previewStageRule, "preview-stage rule present");
+  assert.match(previewStageRule[0], /display:\s*grid;/);
+  assert.match(previewStageRule[0], /grid-template-rows:\s*minmax\(0,\s*1fr\);/);
+  assert.match(previewStageRule[0], /grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+  assert.match(previewStageRule[0], /place-items:\s*center;/);
+  assert.match(STYLE_CSS, /\.preview-stage img\s*\{[^}]*object-fit:\s*contain;/);
   assert.match(INDEX_HTML, /<section id="workspace" class="workspace"/);
   assert.match(INDEX_HTML, /id="progress"|id="result-zone"[^>]*aria-live="polite"/);
   assert.equal((INDEX_HTML.match(/<script\b[^>]*src=/g) || []).length, 3);

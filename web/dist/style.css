@@ -661,6 +661,8 @@ html[data-theme="dark"] .theme-toggle__icon--moon { display: block; }
 .preview-stage {
   position: relative;
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   width: 100%;
   height: clamp(250px, 44vh, 520px);
