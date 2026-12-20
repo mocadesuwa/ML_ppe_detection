@@ -11,8 +11,11 @@ const SRC = path.resolve(__dirname, "../src");
 const WEB_ROOT = path.resolve(__dirname, "..");
 const APP_SOURCE = fs.readFileSync(path.join(DIST, "app.js"), "utf8");
 const INDEX_HTML = fs.readFileSync(path.join(DIST, "index.html"), "utf8");
+const MODEL_HTML = fs.readFileSync(path.join(DIST, "model.html"), "utf8");
+const MODEL_SOURCE = fs.readFileSync(path.join(DIST, "model.js"), "utf8");
 const STYLE_CSS = fs.readFileSync(path.join(DIST, "style.css"), "utf8");
 const APP_TS = fs.readFileSync(path.join(SRC, "app.ts"), "utf8");
+const MODEL_TS = fs.readFileSync(path.join(SRC, "model.ts"), "utf8");
 const README = fs.readFileSync(path.join(WEB_ROOT, "README.md"), "utf8");
 const MODEL_STATUS = require("../dist/model-status.js");
 
@@ -636,11 +639,23 @@ test("static audit: formal pure image page, unique ids, CSP-safe assets, no reti
     "step-eye-box", "eye-patch", "eye-patch-missing", "eye-patch-meta", "step-classify-summary",
     "step-probabilities", "step-reason", "step-thresholds", "step-final-label",
     "step-final-reason", "step-final-meta", "step-final-model",
-    "runtime-version", "runtime-training", "runtime-device", "runtime-status",
     "theme-toggle", "theme-mode-label", "connection", "reconnect",
   ]) {
     assert.ok(ids.includes(id), `missing id ${id}`);
   }
+  for (const movedId of [
+    "runtime-version", "runtime-training", "runtime-device", "runtime-status",
+    "version-notes", "support", "runtime-info",
+  ]) {
+    assert.equal(ids.includes(movedId), false, `home should not contain ${movedId}`);
+  }
+  assert.match(INDEX_HTML, /<a class="brand" href="\/" aria-label="护目镜佩戴识别首页">/);
+  assert.match(INDEX_HTML, /<nav class="topnav" aria-label="页面导航">[\s\S]*?<a href="\/" aria-current="page">[\s\S]*?图片识别[\s\S]*?<a href="\/model\.html">[\s\S]*?模型说明/);
+  assert.equal(INDEX_HTML.includes('id="support"'), false);
+  assert.equal(INDEX_HTML.includes("Course1000"), false);
+  assert.equal(INDEX_HTML.includes("141/150"), false);
+  assert.equal(INDEX_HTML.includes("43/45"), false);
+  assert.equal(INDEX_HTML.includes("version-notes"), false);
 
   assert.equal((INDEX_HTML.match(/<input\b[^>]*type="file"/g) || []).length, 2);
   assert.equal(INDEX_HTML.includes(" multiple"), false);
@@ -678,23 +693,28 @@ test("static audit: formal pure image page, unique ids, CSP-safe assets, no reti
   assert.match(INDEX_HTML, /box-swatch--face/);
   assert.match(INDEX_HTML, /box-swatch--eye/);
 
-  // Python page-copy regression compatibility tokens stay in the folded archive note.
+  // Home has no model/history archive; historical tokens live only on the model page.
   for (const current of [
     "基线", "原改进版", "新训练版（debug_007，发布模型）",
     "低置信候选补检", "旋转对齐与补判", "主分类权重",
   ]) {
-    assert.ok(INDEX_HTML.includes(current), current);
+    assert.equal(INDEX_HTML.includes(current), false, `home should not include ${current}`);
+    assert.ok(MODEL_HTML.includes(current), `model.html missing historical token ${current}`);
   }
   for (const stale of ["尚未替换线上发布权重", "线上推理仍使用当前发布权重", "新训练模型", "基线方案"]) {
     assert.equal(INDEX_HTML.includes(stale), false, stale);
+    assert.equal(MODEL_HTML.includes(stale), false, stale);
   }
 
   for (const [name, text] of [
     ["index.html", INDEX_HTML],
+    ["model.html", MODEL_HTML],
     ["style.css", STYLE_CSS],
     ["README.md", README],
     ["src/app.ts", APP_TS],
     ["dist/app.js", APP_SOURCE],
+    ["src/model.ts", MODEL_TS],
+    ["dist/model.js", MODEL_SOURCE],
   ]) {
     assert.equal(/video/i.test(text), false, `${name}: video residue`);
     assert.equal(text.includes("视频"), false, `${name}: 视频 residue`);
@@ -726,9 +746,30 @@ test("static audit: formal pure image page, unique ids, CSP-safe assets, no reti
   assert.equal((APP_SOURCE.match(/fetch\("\/api\/predict"/g) || []).length, 1);
   assert.equal(APP_TS.includes("data:image"), false);
   assert.equal(APP_SOURCE.includes("/api/video"), false);
+  assert.equal(APP_SOURCE.includes("runtime-version"), false);
+  assert.equal(APP_SOURCE.includes("runtime-training"), false);
+  assert.equal(APP_SOURCE.includes("runtime-device"), false);
+  assert.equal(APP_SOURCE.includes("runtime-status"), false);
+  for (const [name, source] of [["src/model.ts", MODEL_TS], ["dist/model.js", MODEL_SOURCE]]) {
+    assert.equal((source.match(/fetch\("\/api\/models"/g) || []).length, 1, name);
+    assert.equal((source.match(/\/api\/models/g) || []).length, 1, name);
+    assert.doesNotMatch(source, /\bsetInterval\s*\(/, name);
+    assert.doesNotMatch(source, /localStorage|indexedDB|sessionStorage/i, name);
+    assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML/i, name);
+    assert.doesNotMatch(source, /\/api\/video|video-logic|GogglesVideo/i, name);
+    assert.doesNotMatch(source, /0\.60|0\.50|0\.75|0\.70/, name);
+  }
   assert.equal(fs.existsSync(path.join(DIST, "favicon.svg")), true);
   assert.equal(fs.existsSync(path.join(DIST, "wenkai-ui.woff2")), true);
   assert.equal(fs.existsSync(path.join(DIST, "training-summary.json")), true);
+  assert.equal(fs.existsSync(path.join(DIST, "model.html")), true);
+  assert.equal(fs.existsSync(path.join(DIST, "model.js")), true);
+  assert.match(MODEL_HTML, /<script\b[^>]*src="\/theme\.js"/);
+  assert.match(MODEL_HTML, /<script\b[^>]*src="\/model-status\.js"[^>]*defer/);
+  assert.match(MODEL_HTML, /<script\b[^>]*src="\/model\.js"[^>]*defer/);
+  assert.match(MODEL_HTML, /<nav class="topnav" aria-label="页面导航">[\s\S]*?<a href="\/">[\s\S]*?图片识别[\s\S]*?<a href="\/model\.html" aria-current="page">[\s\S]*?模型说明/);
+  assert.match(STYLE_CSS, /\.topnav a\[aria-current="page"\]\s*\{/);
+  assert.equal(/@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.topnav\s*\{\s*display:\s*none/s.test(STYLE_CSS), false);
 
   assert.match(STYLE_CSS, /@media\s*\(max-width:\s*900px\)/);
   assert.match(STYLE_CSS, /html\[data-theme="dark"\]/);
@@ -748,10 +789,11 @@ test("static audit: formal pure image page, unique ids, CSP-safe assets, no reti
   assert.equal((INDEX_HTML.match(/<script\b[^>]*src=/g) || []).length, 3);
   assert.match(README, /npm run check/);
   assert.match(README, /npm test/);
-  assert.match(README, /R15-Q/);
+  assert.match(README, /model-page/);
+  assert.match(README, /frontend_split_20261220/);
 });
 
-test("page copy is reduced and current Course1000 dataset, model and metrics are grouped clearly", () => {
+test("home focuses on image recognition and model page carries detailed current model copy", () => {
   const overviewMatch = INDEX_HTML.match(/<section id="overview"[\s\S]*?<\/section>/);
   assert.ok(overviewMatch, "overview section present");
   const overview = overviewMatch[0];
@@ -775,17 +817,23 @@ test("page copy is reduced and current Course1000 dataset, model and metrics are
   assert.equal(input.includes("支持点击选择"), false);
   assert.match(input, /id="formats" class="formats">JPG \/ PNG \/ BMP \/ WebP · 最大 8 MiB<\/p>/);
 
-  const supportMatch = INDEX_HTML.match(/<section id="support"[\s\S]*?<\/section>/);
-  assert.ok(supportMatch, "support section present");
-  const support = supportMatch[0];
-  assert.match(support, /<dl id="runtime-info" class="runtime-strip" aria-label="当前模型运行信息">/);
-  assert.match(support, /<dt>模型版本<\/dt>\s*<dd id="runtime-version">未知<\/dd>/);
-  assert.match(support, /<dt>数据集版本<\/dt>\s*<dd id="runtime-training">未提供<\/dd>/);
-  assert.match(support, /<dt>运行设备<\/dt>\s*<dd id="runtime-device">未提供<\/dd>/);
-  assert.match(support, /<dt>状态<\/dt>\s*<dd id="runtime-status">未知<\/dd>/);
-  assert.match(support, /<span class="model-name">现役 E06 seed123 · R13 规则<\/span>/);
+  // Home has no model explanation or archived release copy.
+  assert.equal(INDEX_HTML.includes('id="support"'), false);
+  assert.equal(INDEX_HTML.includes("模型与判定说明"), false);
+  assert.equal(INDEX_HTML.includes("Course1000"), false);
+  assert.equal(INDEX_HTML.includes("94.00%"), false);
+  assert.equal(INDEX_HTML.includes("version-notes"), false);
 
-  const summaryMatch = support.match(/<div class="model-summary"[\s\S]*?<\/div>\s*<ol class="model-steps"/);
+  // The independent model page owns the current model summary and detailed explanation.
+  assert.ok(MODEL_HTML.includes('<main id="model-content" class="container model-page">'));
+  assert.match(MODEL_HTML, /<dl id="runtime-info" class="runtime-strip" aria-label="当前模型运行信息">/);
+  assert.match(MODEL_HTML, /<dt>模型版本<\/dt>\s*<dd id="runtime-version">未知<\/dd>/);
+  assert.match(MODEL_HTML, /<dt>数据集版本<\/dt>\s*<dd id="runtime-training">未提供<\/dd>/);
+  assert.match(MODEL_HTML, /<dt>运行设备<\/dt>\s*<dd id="runtime-device">未提供<\/dd>/);
+  assert.match(MODEL_HTML, /<dt>状态<\/dt>\s*<dd id="runtime-status">未知<\/dd>/);
+  assert.match(MODEL_HTML, /<span class="model-name">现役 E06 seed123 · R13 规则<\/span>/);
+
+  const summaryMatch = MODEL_HTML.match(/<div class="model-summary"[\s\S]*?<\/div>\s*<div class="step-content">/);
   assert.ok(summaryMatch, "model summary block present");
   const summary = summaryMatch[0];
   for (const required of [
@@ -801,14 +849,24 @@ test("page copy is reduced and current Course1000 dataset, model and metrics are
   ]) {
     assert.ok(summary.includes(required), `model summary missing: ${required}`);
   }
-  assert.match(support, /<h3>第一阶段 · 人脸定位<\/h3>\s*<span class="step-detail">YOLOv8n-face<\/span>/);
-  assert.match(support, /<h3>第二阶段 · 佩戴分类<\/h3>\s*<span class="step-detail">YOLO11n-cls<\/span>/);
-  assert.match(support, /<h3>普通眼镜复核<\/h3>/);
-  assert.match(support, /<strong>佩戴护目镜<\/strong>/);
-  assert.match(support, /<strong>未佩戴护目镜<\/strong>/);
-  assert.match(support, /<strong>无法判断<\/strong>/);
+  assert.match(MODEL_HTML, /<h3>第一阶段 · 人脸定位<\/h3>\s*<span class="step-detail">YOLOv8n-face · weights\/face\.onnx<\/span>/);
+  assert.match(MODEL_HTML, /<h3>第二阶段 · 裁剪与佩戴分类<\/h3>\s*<span class="step-detail">YOLO11n-cls · weights\/goggles\.pt<\/span>/);
+  assert.match(MODEL_HTML, /<h3>反向排除 · 普通眼镜复核<\/h3>\s*<span class="step-detail">反向后验排除 · weights\/reverse\.pt<\/span>/);
+  for (const required of [
+    ">佩戴护目镜<", ">未佩戴护目镜<", ">无法判断<",
+    "0.60", "0.50", "0.75", "0.70", "224 × 224",
+    "ordinary_eyewear_veto", "yolo_low_confidence", "multiple_faces", "no_reliable_face",
+    "face_too_small", "low_quality", "eye_occluded", "non_real_person", "yolo_classified",
+    "43/45 = 95.56%", "不是独立盲测", "定位后判定（派生子集口径）", "仅预标元数据", "PPT 案例诊断（非盲测）",
+    "13/20（65.00%", "14/20（70.00%", "18/20（90.00%",
+    "典型误判", "拍摄建议",
+  ]) {
+    assert.ok(MODEL_HTML.includes(required), `model page missing: ${required}`);
+  }
   assert.match(STYLE_CSS, /\.model-summary\s*\{/);
   assert.match(STYLE_CSS, /\.workspace > \.card\s*\{/);
+  assert.match(STYLE_CSS, /\.model-page\s*\{/);
+  assert.match(STYLE_CSS, /\.detail-table\s*\{/);
 
   // Right column empty state is concise; steps and visual tools stay hidden until a real result exists.
   const resultMatch = INDEX_HTML.match(/<article id="result-card"[\s\S]*?<\/article>/);
@@ -825,36 +883,46 @@ test("page copy is reduced and current Course1000 dataset, model and metrics are
   assert.equal(result.includes("引用当前预览的原始图片"), false);
   assert.equal(INDEX_HTML.includes("empty-preview__hint"), false);
 
-  // Current visible copy must not present retired course300 / old figures; dataset facts appear once.
-  const archiveIndex = INDEX_HTML.indexOf('<details id="version-notes"');
-  const archiveEnd = INDEX_HTML.indexOf("</details>", archiveIndex);
+  // Model page visible copy must not present retired course300 / old figures; archive stays folded.
+  const archiveIndex = MODEL_HTML.indexOf('<details id="version-notes"');
+  const archiveEnd = MODEL_HTML.indexOf("</details>", archiveIndex);
   assert.ok(archiveIndex > 0 && archiveEnd > archiveIndex);
-  const currentHtml = INDEX_HTML.slice(0, archiveIndex) + INDEX_HTML.slice(archiveEnd);
+  const currentHtml = MODEL_HTML.slice(0, archiveIndex) + MODEL_HTML.slice(archiveEnd);
   const currentText = currentHtml.replace(/<svg[\s\S]*?<\/svg>/g, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   for (const stale of ["course300", "Course300", "300 张", "90.67%", "136/150", "117/150", "新训练模型", "机器学习实验"]) {
     assert.equal(currentText.includes(stale), false, `stale current copy: ${stale}`);
   }
-  for (const once of ["1000 张", "训练 700 / 验证 150 / 测试 150", "佩戴 450 / 未佩戴 550", "94.00%（141/150）", "43/45"]) {
-    assert.equal(currentText.split(once).length - 1, 1, `expected once: ${once}`);
+  for (const once of ["护目镜二分类数据集 Course1000：1000 张", "训练 700 / 验证 150 / 测试 150", "94.00%（141/150）", "43/45（95.56%）"]) {
+    assert.ok(currentText.includes(once), `missing current copy: ${once}`);
   }
-  assert.equal(INDEX_HTML.includes("沿相同"), false);
-  assert.match(INDEX_HTML, /<details id="version-notes" class="archive-notes">\s*<summary>技术说明与历史版本（归档）<\/summary>/);
-  assert.match(INDEX_HTML, /以下为早期版本的历史归档说明，不代表当前模型配置或现行指标/);
-  const archiveHtml = INDEX_HTML.slice(archiveIndex, archiveEnd);
+  assert.equal(currentText.includes("基线"), false);
+  assert.equal(MODEL_HTML.includes("沿相同"), false);
+  assert.match(MODEL_HTML, /<details id="version-notes" class="archive-notes">\s*<summary>技术说明与历史版本（归档）<\/summary>/);
+  assert.match(MODEL_HTML, /以下为早期版本的历史归档说明，不代表当前模型配置或现行指标/);
+  const archiveHtml = MODEL_HTML.slice(archiveIndex, archiveEnd);
   for (const historicalToken of ["基线", "原改进版", "新训练版（debug_007，发布模型）", "低置信候选补检", "旋转对齐与补判", "主分类权重"]) {
     assert.ok(archiveHtml.includes(historicalToken), `historical token missing: ${historicalToken}`);
   }
-  assert.equal(/<details id="version-notes"[^>]*\bopen\b/.test(INDEX_HTML), false);
+  assert.equal(/<details id="version-notes"[^>]*\bopen\b/.test(MODEL_HTML), false);
+  for (const [name, page] of [["index.html", INDEX_HTML], ["model.html", MODEL_HTML]]) {
+    const ids = [...page.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
+    assert.equal(new Set(ids).size, ids.length, `${name}: duplicate id present`);
+    assert.equal(/<style\b/i.test(page), false, `${name}: inline style tag`);
+    assert.equal(/<script\b(?![^>]*\bsrc=)[^>]*>/i.test(page), false, `${name}: inline script`);
+    assert.equal(/\sstyle\s*=/i.test(page), false, `${name}: style attribute`);
+    assert.equal(/data:/i.test(page), false, `${name}: data URI`);
+    assert.equal(/(?:src|href|action)\s*=\s*["']https?:\/\//i.test(page), false, `${name}: external link`);
+    assert.equal(page.replace('xmlns="http://www.w3.org/2000/svg"', "").includes("http://"), false, `${name}: http`);
+    assert.equal(page.replace('xmlns="http://www.w3.org/2000/svg"', "").includes("https://"), false, `${name}: https`);
+  }
 });
 
 test("default state, model metadata, theme hooks and no premature requests", async () => {
   const harness = createHarness();
   await harness.flush();
   assert.equal(harness.element("connection").textContent, "本机服务已连接");
-  assert.equal(harness.element("runtime-version").textContent, "course1000-e06-seed123-demo");
-  assert.equal(harness.element("runtime-training").textContent, "course1000_v1_20261219");
-  assert.equal(harness.element("runtime-device").textContent, "CPU");
-  assert.equal(harness.element("runtime-status").textContent, "待加载");
+  assert.equal(harness.element("result-model-version").textContent, "course1000-e06-seed123-demo");
+  assert.equal(harness.element("result-model-status").textContent, "待加载");
   assert.equal(harness.element("processing-note").textContent, "图片仅在本机处理");
   assert.equal(harness.element("formats").textContent, "JPG / PNG / BMP / WebP · 最大 8 MiB");
   assert.equal(harness.element("dropzone").dataset.mode, "empty");
@@ -919,11 +987,9 @@ test("default state, model metadata, theme hooks and no premature requests", asy
     },
   });
   await unsafeHarness.flush();
-  assert.equal(unsafeHarness.element("runtime-version").textContent, "未知");
-  assert.equal(unsafeHarness.element("runtime-training").textContent, "未提供");
-  assert.equal(unsafeHarness.element("runtime-device").textContent, "未提供");
-  assert.equal(unsafeHarness.element("runtime-status").textContent, "未知");
-  for (const id of ["runtime-version", "runtime-training", "runtime-device", "runtime-status"]) {
+  assert.equal(unsafeHarness.element("result-model-version").textContent, "未知");
+  assert.equal(unsafeHarness.element("result-model-status").textContent, "未知");
+  for (const id of ["result-model-version", "result-model-status"]) {
     const text = unsafeHarness.element(id).textContent;
     assert.ok(!text.includes("/") && !text.includes("\\") && !text.includes("Users"), `${id}: ${text}`);
   }
@@ -1389,7 +1455,6 @@ test("three outcome states use text, class, aria and palette; probabilities and 
   assert.equal(harness.element("result-meta").hidden, false);
   assert.equal(harness.element("result-model-version").textContent, "course1000-e06-seed123-demo");
   assert.equal(harness.element("result-model-status").textContent, "已加载");
-  assert.equal(harness.element("runtime-status").textContent, "已加载");
   assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/models").length, 2);
   assert.equal(harness.element("predict-text").textContent, "再次识别");
 
@@ -2038,7 +2103,7 @@ test("queue polling shows ahead counts without hard-coded timeout and stops afte
   assert.equal(harness.element("predict-text").textContent, "再次识别");
   assert.equal(harness.element("cancel").hidden, true);
   assert.equal(modelsCalls, 2);
-  assert.equal(harness.element("runtime-status").textContent, "已加载");
+  assert.equal(harness.element("result-model-status").textContent, "已加载");
   await harness.advance(30000);
   assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/models").length, 2);
   assert.equal(harness.fetchCalls.filter((call) => call.url === "/api/queue").length, 2);
@@ -2388,9 +2453,6 @@ test("model status metadata is preserved and only approved API routes are reques
   harness.element("predict").click();
   await harness.flush();
   assert.equal(predictCalls, 1);
-  assert.equal(harness.element("runtime-version").textContent, "course1000-e06-seed123-demo");
-  assert.equal(harness.element("runtime-training").textContent, "course1000_v1_20261219");
-  assert.equal(harness.element("runtime-device").textContent, "CPU");
   assert.equal(harness.element("result-model-version").textContent, "course1000-e06-seed123-demo");
   assert.equal(harness.element("result-model-status").textContent, "待加载");
   assert.deepEqual(

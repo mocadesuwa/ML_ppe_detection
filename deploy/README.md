@@ -69,11 +69,11 @@ curl.exe --data-binary "@photo.jpg" http://127.0.0.1:8765/api/predict
 
 将 `photo.jpg` 换成单人原图。接口默认使用 `yolo_two_stage`，也接受显式指定该 ID。请求其他模型返回 HTTP 422。
 
-`GET /api/models` 的 `models` 在固定演示配置下只有 `id` 为 `yolo_two_stage` 的一项（即 `models[0]`）。该项除既有 `id`、`name`、`run_name`、`note` 外，还返回来自 `weights/manifest.json` 与实际加载状态的 `version`、`training_dataset`、`device`、`status`（字符串，不含本机路径）：当前演示默认版本为 `course1000-e06-seed123-demo`、训练集为 `course1000_v1_20261219`（仅演示选择、非生产门槛达标；正式生产记录仍为 course300-20261216/course300_20261216），未登记自定义权重为 `unregistered`；运行设备为 `cpu` 或 `cuda:N`；状态为 `standby`（待加载）、`loaded`（已加载）或 `error`（加载失败）。服务通过 worker 的 `metadata` op 取最新元数据并刷新缓存；网页首屏展示模型版本、训练集、运行设备、状态四项，并在连接和图片识别完成后静默刷新 `/api/models`，缺失字段不导致页面崩溃也不展示本机路径。页面不提供模型选择界面。
+`GET /api/models` 的 `models` 在固定演示配置下只有 `id` 为 `yolo_two_stage` 的一项（即 `models[0]`）。该项除既有 `id`、`name`、`run_name`、`note` 外，还返回来自 `weights/manifest.json` 与实际加载状态的 `version`、`training_dataset`、`device`、`status`（字符串，不含本机路径）：当前演示默认版本为 `course1000-e06-seed123-demo`、训练集为 `course1000_v1_20261219`（仅演示选择、非生产门槛达标；正式生产记录仍为 course300-20261216/course300_20261216），未登记自定义权重为 `unregistered`；运行设备为 `cpu` 或 `cuda:N`；状态为 `standby`（待加载）、`loaded`（已加载）或 `error`（加载失败）。服务通过 worker 的 `metadata` op 取最新元数据并刷新缓存；模型说明页 `/model.html` 展示模型版本、训练集、运行设备、状态四项（`/model.js` 加载后请求 `/api/models` 一次，失败可经重试按钮重试），缺失字段不导致页面崩溃也不展示本机路径。页面不提供模型选择界面。
 
-`GET /api/models` 顶层仅返回 `models`、`max_upload_bytes`（8 MiB）与 `server_preview`，不包含视频能力字段。`/api/video` 与 `/api/video/*` 路由不可用（返回 404），不接收上传、不创建临时目录、不占用图片队列。活动网页为纯图片单窗口：选择或拖入静态照片（JPG/PNG/BMP/WebP）→本地预览→点击“开始识别”→展示结果或可恢复错误；非图片文件在选择/拖入时即被拒绝，不上传也不发起推理。
+`GET /api/models` 顶层仅返回 `models`、`max_upload_bytes`（8 MiB）与 `server_preview`，不包含视频能力字段。`/api/video` 与 `/api/video/*` 路由不可用（返回 404），不接收上传、不创建临时目录、不占用图片队列。活动网页为纯图片双页：首页 `/` 用于选择或拖入静态照片（JPG/PNG/BMP/WebP）→本地预览→点击“开始识别”→展示结果或可恢复错误（非图片文件在选择/拖入时即被拒绝，不上传也不发起推理），首页不含模型说明或历史归档；模型说明页 `/model.html` 展示运行信息、模型与数据口径及折叠历史归档，两页互相导航并高亮当前页。
 
-页面使用九个静态路径：`/`（`index.html`）、`/favicon.svg`、`/theme.js`、`/model-status.js`、`/wenkai-ui.woff2`、`/app.js`、`/style.css`、`/training.js`、`/training-summary.json`，均由 `web/dist` 提供；已随视频模块退役的 `/video-logic.js` 不在静态资源表中，访问返回 404。页面图标是 `web/dist/favicon.svg`，不另设 `favicon.ico`；浏览器请求图标时使用 HTML 中登记的这个路径。
+页面使用十一个静态路径：`/`（`index.html`）、`/model.html`、`/favicon.svg`、`/theme.js`、`/model-status.js`、`/wenkai-ui.woff2`、`/app.js`、`/model.js`、`/style.css`、`/training.js`、`/training-summary.json`，均由 `web/dist` 提供；已随视频模块退役的 `/video-logic.js` 不在静态资源表中，访问返回 404。页面图标是 `web/dist/favicon.svg`，不另设 `favicon.ico`；浏览器请求图标时使用 HTML 中登记的这个路径。
 
 ## 反向代理与外部入口
 

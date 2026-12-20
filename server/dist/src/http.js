@@ -12,6 +12,8 @@ const STATIC_FILES = new Map([
     ["/model-status.js", { filename: "model-status.js", contentType: "text/javascript; charset=utf-8" }],
     ["/wenkai-ui.woff2", { filename: "wenkai-ui.woff2", contentType: "font/woff2" }],
     ["/app.js", { filename: "app.js", contentType: "text/javascript; charset=utf-8" }],
+    ["/model.html", { filename: "model.html", contentType: "text/html; charset=utf-8" }],
+    ["/model.js", { filename: "model.js", contentType: "text/javascript; charset=utf-8" }],
     ["/style.css", { filename: "style.css", contentType: "text/css; charset=utf-8" }],
     ["/training.js", { filename: "training.js", contentType: "text/javascript; charset=utf-8" }],
     ["/training-summary.json", { filename: "training-summary.json", contentType: "application/json; charset=utf-8" }],

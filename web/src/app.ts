@@ -72,10 +72,6 @@
     "step-final-reason": HTMLElement;
     "step-final-meta": HTMLElement;
     "step-final-model": HTMLElement;
-    "runtime-version": HTMLElement;
-    "runtime-training": HTMLElement;
-    "runtime-device": HTMLElement;
-    "runtime-status": HTMLElement;
   }
 
   interface ModelsMetadata {
@@ -297,8 +293,6 @@
   let eyeBox: Box | null = null;
   let currentModelVersion = "未知";
   let currentModelStatus = "未知";
-  let currentModelTraining = "未提供";
-  let currentModelDevice = "未提供";
   const activeDownloadURLs = new Set<string>();
   let overlayResizeObserver: ResizeObserver | null = null;
 
@@ -351,16 +345,8 @@
   function applyRuntimeInfo(model: ModelsMetadata["models"][number] | undefined): void {
     currentModelVersion = ModelStatus
       ? ModelStatus.modelVersionLabel(model ? model.version : undefined) : "未知";
-    currentModelTraining = ModelStatus
-      ? ModelStatus.trainingDatasetLabel(model ? model.training_dataset : undefined) : "未提供";
-    currentModelDevice = ModelStatus
-      ? ModelStatus.deviceLabel(model ? model.device : undefined) : "未提供";
     currentModelStatus = ModelStatus
       ? ModelStatus.statusLabel(model ? model.status : undefined) : "未知";
-    element("runtime-version").textContent = currentModelVersion;
-    element("runtime-training").textContent = currentModelTraining;
-    element("runtime-device").textContent = currentModelDevice;
-    element("runtime-status").textContent = currentModelStatus;
     syncModelInfoInResult();
   }
 
@@ -1455,7 +1441,6 @@
     } catch {
       metadataReady = false;
       setConnection(false, serviceName + "未连接");
-      element("runtime-status").textContent = "未连接";
     } finally {
       clearTimeout(timeout);
       connecting = false;

@@ -31,14 +31,14 @@ node server/dist/src/main.js --server-preview --device cpu --port 8765
 | 权重清单 | `weights/manifest.json` | `0bead1acb17ef0007723963c75a9859cdfb05a2b0f8afe01dd566a71c7e96320` |
 
 - 核对命令：`Get-FileHash .\weights\face.onnx, .\weights\goggles.pt, .\weights\reverse.pt -Algorithm SHA256`。
-- 模型版本 `course1000-e06-seed123-demo`、训练数据集 `course1000_v1_20261219`、默认设备 `cpu`（`/api/models` 与页面显示；正式生产记录仍为 `docs/releases/production-2026-12-16.md` 的 `course300-20261216`，本次仅本机演示选择，未改生产/回滚资产）。
+- 模型版本 `course1000-e06-seed123-demo`、训练数据集 `course1000_v1_20261219`、默认设备 `cpu`（`/api/models` 与模型说明页 `/model.html` 显示；正式生产记录仍为 `docs/releases/production-2026-12-16.md` 的 `course300-20261216`，本次仅本机演示选择，未改生产/回滚资产）。
 - 现役真实指标（Round 13/14 真实 CPU 同入口；**未读 test/holdout**）：V2 val150 **141/150=94.0%**、拒判 1、TP56/61=91.80%、P93.33%、F1 92.56%、未戴 FP 4/89=4.49%；固定旧147 **138/147=93.88%**；PPT 主原照 13/20、主显示 14/20 仅诊断非盲测；未戴 FP 4.49% 仍高于 ≤4% 目标（换算 ≤3/89），如实披露；Round 14 E09（138/150、FP7）与 E10（135/150、召回 51/61）无净收益未采用。
 
 ## 3. 页面验收步骤（约 5 分钟；桌面大屏 + 窄窗口）
 
 准备本机静态单人图（不提交 Git）：例如 `dataset/goggles/val/wearing/ac6adf560000a6f7c2dfbf3bd2572044078f585c5fbc9029ed9a7230af5777c6.jpg`（佩戴）、`dataset/goggles/val/not_wearing/4fba4ed125ada5311f92887b396eca2521476961e6d7d66c1be1659e85be8911.jpg`（未佩戴竖图）、`input/01.jpg`；另可用任意纯色小 PNG 验证“无法判断”。
 
-1. **首次打开**：页面为中文「护目镜佩戴识别」，无视频入口/无旧大型培训图表；顶栏显示模型版本 `course1000-e06-seed123-demo`、训练集 `course1000_v1_20261219`、CPU、模型状态（启动查询 `standby`，识别后/页面显示「已加载」）。
+1. **首次打开**：首页为中文「护目镜佩戴识别」，顶栏有 `/`（当前页）与 `/model.html` 导航及连接状态，无视频入口/无旧大型培训图表、无模型说明或历史归档。点击“模型说明”进入 `/model.html`（可直接访问/刷新，当前页高亮）：运行信息显示模型版本 `course1000-e06-seed123-demo`、训练集 `course1000_v1_20261219`、CPU、模型状态（首次打开为 `standby`，完成一次识别后刷新该页显示「已加载」）；下方为摘要、两阶段/阈值/三态、指标口径、局限与拍摄建议，历史归档默认折叠。
 2. **选图/提交**：用选图按钮（或把单张图拖入、Ctrl+V 粘贴、手机相册入口、独立“拍照”入口——手机实机未测，见 §6）选择示例图；选图后**不会自动上传**，点“开始识别”才提交。首次识别冷加载约 2.7–2.8 秒，之后热态一般约 0.08–0.15 秒（个别重试/大图可达数百毫秒）。
 3. **结果与真实数据**：结果卡显示三态文字+颜色 + 真实耗时(ms)/设备/尺寸/模型版本状态；有概率才显示真实四舍五入值（如佩戴示例 99%/1%），无概率显示“本次未返回概率/—”，不编造 0%/100%；阈值显示后端真实返回 0.60/0.50/0.75；判定原因有中文可操作提示并保留原始代码。佩戴示例预期：`wearing_goggles / yolo_classified`，`face_box [274,92,485,305]`，`eye_region_box [247,11,512,258]`（实际概率/耗时以本次真实响应为准）。
 4. **真实框/眼周/裁片/步骤/下载**：
@@ -55,13 +55,14 @@ node server/dist/src/main.js --server-preview --device cpu --port 8765
 ```powershell
 .\.venv\Scripts\python.exe tests\run_regression.py          # 预期 Ran 298 tests ... OK
 cd server; npm run check; npm test; cd ..                    # 预期 check 无错；tests 52 / pass 52 / fail 0
-cd web; npm run check; npm test; cd ..                       # 预期 check 无错；tests 25 / pass 25 / fail 0
+cd web; npm run check; npm test; cd ..                       # 预期 check 无错；tests 30 / pass 30 / fail 0
 .\.venv\Scripts\python.exe -m scripts.verify_r5_assets --root .  # 预期 overall_status=pass，9/9 checks，issues 0，warnings 0
 node server\dist\src\main.js --help                          # 含 --predict-timeout-ms 与 GOGGLES_CV_THREADS 说明
 ```
 
-- 本轮实跑结果：Python **298 / 298 OK**（24.576s）；server **52/52 pass**（15.0s）；web **25/25 pass**（0.17s）；资产校验 **9/9 pass，issues 0，warnings 0**；全部 exit 0（日志 `.cache/dataset_work/r16/lead/`，位于正确项目根、Git 忽略）。
+- Round 16 当时实跑结果：Python **298 / 298 OK**（24.576s）；server **52/52 pass**（15.0s）；web **25/25 pass**（0.17s）；资产校验 **9/9 pass，issues 0，warnings 0**；全部 exit 0（日志 `.cache/dataset_work/r16/lead/`，位于正确项目根、Git 忽略）。前端拆页后（2026-12-20）web 为 **30/30 pass**，server **52/52 pass**，Python **298 tests OK**，日志在 `.cache/dataset_work/frontend_split_20261220/`。
 - 真实可见 Chrome 实窗前端验收（Round 15-Q，最终清版）：真实服务 + 非 headless Chrome 159 可见窗口 **159/159 PASS，0 FAIL，0 FATAL**；证据 `.cache/dataset_work/r15/qa/{REPORT.md,checks.json,run.log,*.png,downloads/…}`（截图/逐图证据不入 Git）。覆盖桌面并排、真实佩戴/未佩戴竖图/空白图、真实框与眼罩坐标映射误差<0.8px、步骤默认折叠与 5 步真实数据、带框 PNG 下载、替换/清空/拍照入口、非法/损坏/多文件拒绝、503 拦截重试、390/320 窄屏、无 console/CSP/路径泄露、清理。
+- 双页拆分后（2026-12-20）真实可见 Chrome：桌面 **76/76 PASS**、窄屏 390/320 **271/271 PASS**，证据 `.cache/dataset_work/frontend_split_20261220/{desktop,mobile}/`（含截图与 checks.json；Git 忽略）。
 
 ## 5. 后端性能与真实并发/故障恢复实测（Round 16，最终构建）
 

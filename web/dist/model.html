@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="护目镜佩戴识别现役模型说明：两阶段定位与分类流程、实际阈值、反向排除、三态判定、数据集、验证指标口径、局限与拍摄建议。">
+    <title>模型说明 · 护目镜佩戴识别</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/model-status.js" defer></script>
+    <script src="/model.js" defer></script>
+  </head>
+  <body>
+    <svg class="icon-sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="i-brand" viewBox="0 0 32 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6.1 6.6h19.8a4 4 0 0 1 4 4v4.3a5.7 5.7 0 0 1-5.7 5.7h-4.5a3.5 3.5 0 0 1-3-1.6l-.9-1.5a1.2 1.2 0 0 0-2.1 0l-.9 1.5a3.5 3.5 0 0 1-3 1.6H7.8a5.7 5.7 0 0 1-5.7-5.7V10.6a4 4 0 0 1 4-4Z" fill="currentColor" fill-opacity="0.14"/>
+        <path d="M2.7 9.6 1.2 6.5M29.3 9.6l1.5-3.1" stroke-opacity="0.85"/>
+      </symbol>
+      <symbol id="i-goggles-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4.6 4.4h14.8a3 3 0 0 1 3 3v3.2a4.3 4.3 0 0 1-4.3 4.3h-3.4a2.6 2.6 0 0 1-2.2-1.2l-.7-1.1a.9.9 0 0 0-1.6 0l-.7 1.1a2.6 2.6 0 0 1-2.2 1.2H5.9a4.3 4.3 0 0 1-4.3-4.3V7.4a3 3 0 0 1 3-3Z"/>
+        <path d="M12.9 8.4l1.9 2 3.6-4.1" stroke-width="1.9"/>
+      </symbol>
+      <symbol id="i-goggles-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4.6 5h14.8a3 3 0 0 1 3 3v3.2a4.3 4.3 0 0 1-4.3 4.3h-3.4a2.6 2.6 0 0 1-2.2-1.2l-.7-1.1a.9.9 0 0 0-1.6 0l-.7 1.1a2.6 2.6 0 0 1-2.2 1.2H5.9a4.3 4.3 0 0 1-4.3-4.3V8a3 3 0 0 1 3-3Z"/>
+        <path d="M13.9 8.3l4.2 4.2M18.1 8.3l-4.2 4.2" stroke-width="1.9"/>
+      </symbol>
+      <symbol id="i-image-insert" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3.6" y="6" width="18.8" height="18" rx="2.6"/>
+        <circle cx="9.8" cy="12" r="1.7"/>
+        <path d="M4.6 21.4 11.2 15.2l4.2 3.6 2.8-2.5 3.2 2.9"/>
+        <circle cx="25.4" cy="25" r="5.4" fill="currentColor" stroke="none"/>
+        <path d="M25.4 22.4v5.2M22.8 25h5.2" stroke="#0c0c0d" stroke-width="1.9"/>
+      </symbol>
+      <symbol id="i-columns" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 16.6h14"/>
+        <path d="M5.2 13.4V9.2M10 13.4V4.6M14.8 13.4V7.2"/>
+      </symbol>
+      <symbol id="i-info" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="10" cy="10" r="6.8"/>
+        <path d="M10 9v4.4"/>
+        <path d="M10 6.5h.01" stroke-width="2"/>
+      </symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+        <circle cx="12" cy="12" r="3.8"/>
+        <path d="M12 2.5v2M12 19.5v2M4.6 4.6 6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>
+      </symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M19.3 15.4A8.3 8.3 0 0 1 8.6 4.7 8.5 8.5 0 1 0 19.3 15.4Z"/>
+      </symbol>
+    </svg>
+
+    <a class="skip-link" href="#model-content">跳到模型说明正文</a>
+
+    <header class="topbar">
+      <div class="topbar__inner">
+        <a class="brand" href="/" aria-label="护目镜佩戴识别首页">
+          <span class="brand__mark" aria-hidden="true">
+            <svg class="icon"><use href="#i-brand"/></svg>
+          </span>
+          <span class="brand__text">护目镜佩戴识别</span>
+        </a>
+        <nav class="topnav" aria-label="页面导航">
+          <a href="/">
+            <svg class="icon" aria-hidden="true"><use href="#i-image-insert"/></svg>
+            图片识别
+          </a>
+          <a href="/model.html" aria-current="page">
+            <svg class="icon" aria-hidden="true"><use href="#i-columns"/></svg>
+            模型说明
+          </a>
+        </nav>
+        <div class="connection-tools">
+          <button id="theme-toggle" class="theme-toggle" type="button" role="switch" aria-label="深色模式" aria-checked="false" title="切换到深色模式">
+            <svg class="icon theme-toggle__icon theme-toggle__icon--sun" aria-hidden="true"><use href="#i-sun"/></svg>
+            <svg class="icon theme-toggle__icon theme-toggle__icon--moon" aria-hidden="true"><use href="#i-moon"/></svg>
+            <span id="theme-mode-label">浅色</span>
+          </button>
+          <span id="connection" class="connection" role="status">正在读取运行信息</span>
+          <button id="reconnect" class="text-button" type="button" hidden>重试</button>
+        </div>
+      </div>
+    </header>
+
+    <main id="model-content" class="container model-page">
+      <noscript>
+        <p class="error">此页面需要 JavaScript 以读取当前运行信息，请在浏览器中启用后重新打开。</p>
+      </noscript>
+
+      <section id="overview" class="masthead" aria-labelledby="page-title">
+        <div class="masthead__intro">
+          <h1 id="page-title">模型说明</h1>
+          <p class="lead">当前现役演示模型、两阶段判定流程、实际阈值与验证口径。</p>
+        </div>
+      </section>
+
+      <div class="model-layout">
+        <article class="card" aria-labelledby="runtime-title">
+          <div class="card-heading">
+            <h2 id="runtime-title">
+              <svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>
+              当前模型与核心摘要
+            </h2>
+            <span class="model-name">现役 E06 seed123 · R13 规则</span>
+          </div>
+          <div class="card-body">
+            <dl id="runtime-info" class="runtime-strip" aria-label="当前模型运行信息">
+              <div class="runtime-strip__item">
+                <dt>模型版本</dt>
+                <dd id="runtime-version">未知</dd>
+              </div>
+              <div class="runtime-strip__item">
+                <dt>数据集版本</dt>
+                <dd id="runtime-training">未提供</dd>
+              </div>
+              <div class="runtime-strip__item">
+                <dt>运行设备</dt>
+                <dd id="runtime-device">未提供</dd>
+              </div>
+              <div class="runtime-strip__item">
+                <dt>状态</dt>
+                <dd id="runtime-status">未知</dd>
+              </div>
+            </dl>
+            <p class="step-note">运行信息读取自本机 /api/models；未连接时显示占位值。</p>
+            <div class="model-summary" role="group" aria-label="当前数据集、验证指标与定位验证">
+              <div class="model-summary__item">
+                <span class="model-summary__label">数据集</span>
+                <p><strong>护目镜二分类数据集 Course1000：1000 张</strong></p>
+                <p class="model-summary__note">训练 700 / 验证 150 / 测试 150<br>佩戴 450 / 未佩戴 550</p>
+              </div>
+              <div class="model-summary__item">
+                <span class="model-summary__label">端到端准确率（V2 验证集）</span>
+                <p><strong>94.00%（141/150）</strong></p>
+                <p class="model-summary__note">清洗版 V2 验证集；非独立测试集，现役模型未在 V2 上重训。拒判 1 张计入分母。</p>
+              </div>
+              <div class="model-summary__item">
+                <span class="model-summary__label">人脸定位（人工审核框验证）</span>
+                <p><strong>43/45（95.56%）</strong></p>
+                <p class="model-summary__note">仅该 45 张验证图的定位结果，单独列示，不与端到端准确率混算。</p>
+              </div>
+            </div>
+            <div class="step-content">
+              <p>现役演示为单一模型链路：<strong>YOLOv8n-face</strong> 人脸定位 → <strong>YOLO11n-cls</strong> 佩戴分类 → <strong>普通眼镜反向排除</strong>。当前演示为演示默认选择、非生产门槛达标；默认 CPU、单模型运行，页面不提供模型选择或切换。</p>
+            </div>
+          </div>
+        </article>
+
+        <article class="card" aria-labelledby="pipeline-title">
+          <div class="card-heading">
+            <h2 id="pipeline-title">
+              <svg class="icon" aria-hidden="true"><use href="#i-goggles-check"/></svg>
+              两阶段识别流程
+            </h2>
+          </div>
+          <div class="card-body">
+            <ol class="model-steps" aria-label="识别流程">
+              <li>
+                <div>
+                  <h3>第一阶段 · 人脸定位</h3>
+                  <span class="step-detail">YOLOv8n-face · weights/face.onnx</span>
+                  <p>640 像素 letterbox 输入，置信度 0.45、NMS IoU 0.45、最短边 24 px；只接受唯一可靠人脸。多张人脸返回“无法判断”（multiple_faces）；未检出时做焦点增强与 ±40° 旋转等有限补检，仍无可靠人脸返回“无法判断”（no_reliable_face）。</p>
+                </div>
+              </li>
+              <li>
+                <div>
+                  <h3>第二阶段 · 裁剪与佩戴分类</h3>
+                  <span class="step-detail">YOLO11n-cls · weights/goggles.pt</span>
+                  <p>以人脸框为基准：左右各扩约 13% 框宽，顶部上移约 38% 框高，再从新上缘向下取约 116% 框高（含额头，受图像边界裁剪），灰 114 补方并缩放到 224 × 224。分类器输出佩戴 / 未佩戴两类分数：佩戴概率达到 0.60 判佩戴，未佩戴概率达到 0.50 判未佩戴；低于阈值返回“无法判断”（yolo_low_confidence）。</p>
+                </div>
+              </li>
+              <li>
+                <div>
+                  <h3>反向排除 · 普通眼镜复核</h3>
+                  <span class="step-detail">反向后验排除 · weights/reverse.pt</span>
+                  <p>对主裁片与扩展裁片分别评估 other_eyewear 分数；仅当两路分数均不低于 0.70 且不属于强佩戴保护时改判未佩戴，绝不将结果提升为佩戴。</p>
+                </div>
+              </li>
+            </ol>
+            <div class="step-content">
+              <h3>有效性门控</h3>
+              <ul class="detail-list">
+                <li><strong>face_too_small</strong>：人脸最短边小于 32 px（补检路径小于 120 px）时拒判。</li>
+                <li><strong>non_real_person</strong>：非照片/非真人特征（卡通、雕塑、屏幕翻拍等）时拒判。</li>
+                <li><strong>low_quality</strong>：模糊或低质量图像时拒判。</li>
+                <li><strong>eye_occluded</strong>：疑似眼遮挡/暗眼特征时拒判；R13 规则仅在分类器明确输出佩戴且达到 0.60 阈值时放行进入普通眼镜反向排除，否则保持“无法判断”。</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+
+        <article class="card" aria-labelledby="thresholds-title">
+          <div class="card-heading">
+            <h2 id="thresholds-title">
+              <svg class="icon" aria-hidden="true"><use href="#i-columns"/></svg>
+              实际阈值与反向排除
+            </h2>
+          </div>
+          <div class="card-body">
+            <div class="table-scroll">
+              <table class="detail-table">
+                <thead>
+                  <tr>
+                    <th scope="col">项目</th>
+                    <th scope="col">当前实际值</th>
+                    <th scope="col">作用说明</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>人脸检测</td>
+                    <td>letterbox 640 · 置信度 0.45 · NMS IoU 0.45 · 640 输入空间最短边 24 px（映射前过滤）</td>
+                    <td>定位唯一可靠人脸；多脸直接拒判。</td>
+                  </tr>
+                  <tr>
+                    <td>眼周裁剪</td>
+                    <td>224 × 224；左右各 +13% 框宽、顶部上移 38% 框高，从新上缘向下取 116% 框高（受边界裁剪）；灰 114 补方</td>
+                    <td>保留眼部与额头上下文，供分类与普通眼镜复核。</td>
+                  </tr>
+                  <tr>
+                    <td>佩戴判定阈值</td>
+                    <td>佩戴 0.60；未佩戴 0.50</td>
+                    <td>Top-1 类别分数低于对应阈值 → 无法判断（yolo_low_confidence）。</td>
+                  </tr>
+                  <tr>
+                    <td>反向排除证据阈值</td>
+                    <td>other_eyewear 双裁片均 ≥ 0.70</td>
+                    <td>主裁片与扩展裁片（左右各 +28% 框宽、上下各 +10% 框高后补方 224）同时满足才成立。</td>
+                  </tr>
+                  <tr>
+                    <td>强佩戴保护阈值</td>
+                    <td>佩戴概率 ≥ 0.75</td>
+                    <td>主分类明确为佩戴且达到 0.75 时，不被反向排除推翻；低置信佩戴仍可被否决。</td>
+                  </tr>
+                  <tr>
+                    <td>运行设备</td>
+                    <td>默认 CPU；人脸定位与反向排除在 CPU 运行</td>
+                    <td>单常驻管线、单请求串行推理；本次演示分类器也为 CPU。</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="step-content">
+              <p><strong>反向排除规则：</strong>在主分类给出佩戴或低置信无法判断时触发复核。只有两路 other_eyewear 分数都达到 0.70，且不满足“主分类佩戴概率 ≥ 0.75”的强佩戴保护，才改判为未佩戴（reason：ordinary_eyewear_veto）。普通眼镜、太阳镜等证据只会将结果改判为未佩戴，不会把任何结果提升为佩戴。</p>
+              <p class="step-note">以上阈值与几何参数均为当前源码实际常量；阈值与门控依据现有本地验证/dev 证据选定，未使用封存 test 或独立盲测调参。展示的分类分数未经概率校准，应仅作参考。</p>
+            </div>
+          </div>
+        </article>
+
+        <article class="card" aria-labelledby="rules-title">
+          <div class="card-heading">
+            <h2 id="rules-title">
+              <svg class="icon" aria-hidden="true"><use href="#i-goggles-off"/></svg>
+              三态判定与原因代码
+            </h2>
+          </div>
+          <div class="card-body">
+            <div class="rules" aria-label="三态判定口径">
+              <div>
+                <svg class="icon rule-icon rule-icon--wearing" aria-hidden="true"><use href="#i-goggles-check"/></svg>
+                <p><strong>佩戴护目镜</strong>防护镜正确覆盖双眼，经反向复核未被否决。</p>
+              </div>
+              <div>
+                <svg class="icon rule-icon rule-icon--missing" aria-hidden="true"><use href="#i-goggles-off"/></svg>
+                <p><strong>未佩戴护目镜</strong>无护目镜，或仅戴普通眼镜、太阳镜，或将护目镜推到额头；含反向排除改判。</p>
+              </div>
+              <div>
+                <svg class="icon rule-icon rule-icon--unable" aria-hidden="true"><use href="#i-info"/></svg>
+                <p><strong>无法判断</strong>非真人、多人、背脸、无可靠人脸、人脸过小、低质量、眼部遮挡或低置信；不等同于未佩戴。</p>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table class="detail-table">
+                <thead>
+                  <tr>
+                    <th scope="col">原因代码</th>
+                    <th scope="col">中文含义</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td><code class="step-mono">yolo_classified</code></td><td>已完成佩戴 / 未佩戴分类判定。</td></tr>
+                  <tr><td><code class="step-mono">yolo_low_confidence</code></td><td>分类最高分低于对应阈值，无法判断。</td></tr>
+                  <tr><td><code class="step-mono">ordinary_eyewear_veto</code></td><td>反向复核判定为普通眼镜或太阳镜，改判未佩戴。</td></tr>
+                  <tr><td><code class="step-mono">multiple_faces</code></td><td>检测到多张人脸，请改用单人照。</td></tr>
+                  <tr><td><code class="step-mono">no_reliable_face</code></td><td>未找到可靠人脸，无法判断。</td></tr>
+                  <tr><td><code class="step-mono">face_too_small</code></td><td>人脸区域过小，无法判断。</td></tr>
+                  <tr><td><code class="step-mono">low_quality</code></td><td>图像模糊或质量不足，无法判断。</td></tr>
+                  <tr><td><code class="step-mono">eye_occluded</code></td><td>疑似眼部遮挡；仅明确佩戴分类达到 0.60 时放行进入反向复核，否则无法判断。</td></tr>
+                  <tr><td><code class="step-mono">non_real_person</code></td><td>未检测到真实人物，无法判断。</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+
+        <article class="card" aria-labelledby="dataset-title">
+          <div class="card-heading">
+            <h2 id="dataset-title">
+              <svg class="icon" aria-hidden="true"><use href="#i-columns"/></svg>
+              数据集与验证指标
+            </h2>
+          </div>
+          <div class="card-body">
+            <div class="step-content">
+              <p><strong>Course1000</strong> 为护目镜二分类数据集：共 1000 张，佩戴 450 / 未佩戴 550，分 922 组且无跨区泄露；划分为训练 700、验证 150、测试 150。</p>
+              <p><strong>清洗版 V2：</strong>隔离 19 条冲突标签并用本机原候选池 19 张补齐，工作集为训练 700（323 / 377）、验证 150（61 / 89 = 固定旧 147 张 + 3 张本地替代）；测试 150 张封存未参与本轮。现役 E06 沿用原权重，未在 V2 上重训。</p>
+            </div>
+            <div class="table-scroll">
+              <table class="detail-table">
+                <thead>
+                  <tr>
+                    <th scope="col">分区</th>
+                    <th scope="col">总数</th>
+                    <th scope="col">佩戴</th>
+                    <th scope="col">未佩戴</th>
+                    <th scope="col">用途</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td>训练</td><td>700</td><td>323</td><td>377</td><td>训练</td></tr>
+                  <tr><td>验证</td><td>150</td><td>61</td><td>89</td><td>开发验证 / 选模</td></tr>
+                  <tr><td>测试</td><td>150</td><td>66</td><td>84</td><td>封存，不计入本页指标</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <h3>V2 验证集指标（val150，拒判计入分母）</h3>
+            <div class="table-scroll">
+              <table class="detail-table">
+                <thead>
+                  <tr>
+                    <th scope="col">指标</th>
+                    <th scope="col">结果</th>
+                    <th scope="col">计算依据</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr><td>端到端准确率</td><td>94.00%（141/150）</td><td>150 张判对 141 张、判错 8 张、无法判断 1 张，拒判计入分母。</td></tr>
+                  <tr><td>佩戴精确率</td><td>93.33%（56/60）</td><td>判为佩戴的 60 张中有 56 张正确。</td></tr>
+                  <tr><td>佩戴召回率</td><td>91.80%（56/61）</td><td>实际佩戴的 61 张中识别出 56 张。</td></tr>
+                  <tr><td>佩戴 F1</td><td>92.56%</td><td>佩戴精确率与召回率的调和平均。</td></tr>
+                  <tr><td>未佩戴误报率</td><td>4.49%（4/89）</td><td>目标 ≤4%（≤3/89），当前未达标。</td></tr>
+                  <tr><td>判定覆盖率</td><td>99.33%（149/150）</td><td>给出佩戴或未佩戴结论的样本占比。</td></tr>
+                  <tr><td>无法判断率</td><td>0.67%（1/150）</td><td>输出“无法判断”的样本占比。</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="step-content">
+              <p class="step-note">口径说明：以上为清洗版 V2 验证集开发验证结果，<strong>不是独立盲测</strong>，不能据此推断独立测试集准确率。准确率、精确率与召回率达到门槛，但未佩戴误报 4/89 未达 ≤4%，四项主目标未全部通过。R14 公平对照中 E09 138/150（92.00%）、E10 135/150（90.00%）均未同时达到四项主目标，按预登记无净收益且正确数低于现役 141/150，因此保留 E06+R13，未切换权重。</p>
+              <h3>人脸定位（人工审核框子集）</h3>
+              <p>另用 45 张人工审核框验证图评估第一阶段：IoU ≥ 0.5 命中 43 张（43/45 = 95.56%，2 张零框）。该 45 张与 val150 为子集重合，审核框由现役 ONNX 预标后人工审核，存在构造性偏置，<strong>不是独立盲测</strong>，也不是 1000 或 150 张人脸框统计，不与端到端准确率混算。Course1000 清单没有可用于 IoU 评估的人工参考框坐标（仅预标元数据），因此不计算 Course1000 定位 IoU。</p>
+              <h3>定位后判定（派生子集口径）</h3>
+              <p>“定位后判定”指在流程返回人脸框的样本子集上统计判对比例。V2 val150 的 150 张流程均返回人脸框（150/150），该子集判对 141/150（94.00%），与端到端数值相同但分母口径不同；本页主表统一使用端到端 141/150（整图真值、拒判计入分母），不把该子集指标与 45 张人工审核框定位 43/45 混算。</p>
+              <h3>PPT 案例诊断（非盲测）</h3>
+              <p>同一批 20 张单人照按目视标签核对：原图判对 13/20（65.00%，误判 6、拒判 1）；幻灯片显示裁剪版判对 14/20（70.00%，误判 4、拒判 2）；同源 label 一致 18/20（90.00%）。两组均未达 17/20 的诊断目标，样本不是新盲测。</p>
+            </div>
+          </div>
+        </article>
+
+        <article class="card" aria-labelledby="limitations-title">
+          <div class="card-heading">
+            <h2 id="limitations-title">
+              <svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>
+              典型误判、局限与拍摄建议
+            </h2>
+          </div>
+          <div class="card-body">
+            <div class="step-content">
+              <h3>典型误判（PPT 诊断样本）</h3>
+              <ul class="detail-list">
+                <li><strong>普通眼镜误报：</strong>显示版第 12 页左、第 14 页右的普通眼镜被判为佩戴护目镜。</li>
+                <li><strong>推额头误报：</strong>显示版第 17 页推至额头的护目镜被判为佩戴。</li>
+                <li><strong>透明护目镜漏判：</strong>显示版第 13 页左透明护目镜未被识别为佩戴。</li>
+                <li><strong>人脸过小拒判：</strong>显示版第 13、15 页右侧人脸过小被拒判。</li>
+                <li><strong>裁剪敏感：</strong>第 16 页第二组手工裁剪后佩戴分从 71.51% 降至 49.79%，由正确转为漏判。</li>
+              </ul>
+              <h3>已知局限</h3>
+              <ul class="detail-list">
+                <li>V2 val150 未佩戴误报 4/89 = 4.49%，仍超过 ≤4% 目标。</li>
+                <li>V2 验证集、定位 45 张子集与 PPT 诊断样本均不是独立盲测；阈值与门控基于本地验证/dev 证据选定。</li>
+                <li>E06 沿用原训练权重，未在 V2 上重训；训练历史曾包含 16 条 train 冲突样本，本轮仅做数据隔离，不声称权重影响已清除。</li>
+                <li>分类分数未经概率校准；标签为单审核人目视口径；仅支持静态单人照片，不处理多人、背脸/无可靠脸或非真人。</li>
+              </ul>
+              <h3>拍摄建议</h3>
+              <ul class="detail-list">
+                <li>使用清晰的单人正面照，确保双眼完整可见。</li>
+                <li>让人脸在画面中足够大，避免因人脸过小被拒判。</li>
+                <li>光线均匀，避免过暗、强逆光、镜片反光和运动模糊。</li>
+                <li>避免口罩、手、头发遮挡眼部；不要上传多人、背脸、卡通、雕塑或屏幕翻拍。</li>
+                <li>判断护目镜时请正确佩戴并覆盖双眼；普通眼镜、太阳镜和推到额头的护目镜按未佩戴处理，镜框反光会干扰判断。</li>
+              </ul>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <details id="version-notes" class="archive-notes">
+        <summary>技术说明与历史版本（归档）</summary>
+        <p>页面仅呈现本次识别返回的真实概率、耗时、定位框、眼周区域与实际裁片，不补造未返回的信息。</p>
+        <p>以下为早期版本的历史归档说明，不代表当前模型配置或现行指标：早期页面曾对照基线、原改进版与新训练版（debug_007，发布模型）三版结果；当时记录的低置信候选补检、旋转对齐与补判流程及主分类权重更新仅用于历史追溯。历史图表不再作为当前页面的主视觉，仅保留静态归档文件。</p>
+      </details>
+
+      <p class="footer-note">本机演示仅供实验室静态单人图片参考，不替代专业安全装备检查。</p>
+    </main>
+  </body>
+</html>

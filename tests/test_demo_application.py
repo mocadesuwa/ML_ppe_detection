@@ -265,14 +265,17 @@ class TrainingSummaryTests(unittest.TestCase):
 
     def test_web_page_uses_release_names_and_removes_stale_release_wording(self):
         root = Path(__file__).resolve().parents[1]
-        page = (root / "web/dist/index.html").read_text(encoding="utf-8")
+        index_page = (root / "web/dist/index.html").read_text(encoding="utf-8")
+        model_page = (root / "web/dist/model.html").read_text(encoding="utf-8")
         for stale in ("尚未替换线上发布权重", "线上推理仍使用当前发布权重", "新训练模型", "基线方案"):
-            self.assertNotIn(stale, page)
+            self.assertNotIn(stale, model_page)
         for current in (
             "基线", "原改进版", "新训练版（debug_007，发布模型）",
             "低置信候选补检", "旋转对齐与补判", "主分类权重",
         ):
-            self.assertIn(current, page)
+            self.assertIn(current, model_page)
+        for historical in ("基线", "原改进版", "新训练版（debug_007，发布模型）"):
+            self.assertNotIn(historical, index_page)
 
 
 if __name__ == "__main__":

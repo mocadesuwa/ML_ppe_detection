@@ -333,6 +333,8 @@ test("serves the whitelisted static assets and returns 404 for removed /video-lo
       ["/", "text/html"],
       ["/favicon.svg", "image/svg+xml"],
       ["/app.js", "text/javascript"],
+      ["/model.html", "text/html"],
+      ["/model.js", "text/javascript"],
       ["/style.css", "text/css"],
       ["/training.js", "text/javascript"],
       ["/training-summary.json", "application/json"],
@@ -347,9 +349,11 @@ test("serves the whitelisted static assets and returns 404 for removed /video-lo
       assert.equal(response.headers["x-content-type-options"], "nosniff");
       assert.equal(response.headers["x-frame-options"], "DENY");
     }
-    const removed = await requestServer(running.port, "GET", "/video-logic.js");
-    assert.equal(removed.status, 404);
-    assert.deepEqual(json(removed), { error: "页面不存在。" });
+    for (const missingPath of ["/video-logic.js", "/model", "/unknown.js"]) {
+      const removed = await requestServer(running.port, "GET", missingPath);
+      assert.equal(removed.status, 404, missingPath);
+      assert.deepEqual(json(removed), { error: "页面不存在。" }, missingPath);
+    }
     const models = await requestServer(running.port, "GET", "/api/models");
     assert.equal(models.status, 200);
     const metadata = json(models);

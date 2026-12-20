@@ -149,8 +149,6 @@
     let eyeBox = null;
     let currentModelVersion = "未知";
     let currentModelStatus = "未知";
-    let currentModelTraining = "未提供";
-    let currentModelDevice = "未提供";
     const activeDownloadURLs = new Set();
     let overlayResizeObserver = null;
     function formatLimitMiB(bytes) {
@@ -197,16 +195,8 @@
     function applyRuntimeInfo(model) {
         currentModelVersion = ModelStatus
             ? ModelStatus.modelVersionLabel(model ? model.version : undefined) : "未知";
-        currentModelTraining = ModelStatus
-            ? ModelStatus.trainingDatasetLabel(model ? model.training_dataset : undefined) : "未提供";
-        currentModelDevice = ModelStatus
-            ? ModelStatus.deviceLabel(model ? model.device : undefined) : "未提供";
         currentModelStatus = ModelStatus
             ? ModelStatus.statusLabel(model ? model.status : undefined) : "未知";
-        element("runtime-version").textContent = currentModelVersion;
-        element("runtime-training").textContent = currentModelTraining;
-        element("runtime-device").textContent = currentModelDevice;
-        element("runtime-status").textContent = currentModelStatus;
         syncModelInfoInResult();
     }
     function applyRuntimeMetadata(metadata, seq) {
@@ -1227,7 +1217,6 @@
         catch {
             metadataReady = false;
             setConnection(false, serviceName + "未连接");
-            element("runtime-status").textContent = "未连接";
         }
         finally {
             clearTimeout(timeout);

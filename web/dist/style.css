@@ -253,6 +253,12 @@ a:focus-visible,
   text-decoration: none;
 }
 
+.topnav a[aria-current="page"] {
+  background: var(--mint-soft);
+  color: var(--mint);
+  box-shadow: inset 0 -2px 0 var(--mint);
+}
+
 .topnav .icon {
   width: 15px;
   height: 15px;
@@ -1666,6 +1672,86 @@ html[data-theme="dark"] .theme-toggle__icon--moon { display: block; }
   line-height: 1.65;
 }
 
+/* ---------- 模型说明页 ---------- */
+
+.model-page {
+  max-width: 1120px;
+}
+
+.model-layout {
+  display: grid;
+  gap: 18px;
+}
+
+.model-layout .card-body {
+  gap: 14px;
+}
+
+.model-layout .runtime-strip {
+  margin-top: 0;
+}
+
+.model-layout .step-content {
+  gap: 10px;
+  margin-top: 0;
+}
+
+.model-layout .step-content h3 {
+  margin-top: 6px;
+  color: var(--text);
+}
+
+.model-layout .step-content > :first-child {
+  margin-top: 0;
+}
+
+.detail-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 1.25em;
+  color: var(--text-soft);
+}
+
+.detail-list li {
+  padding-left: 2px;
+}
+
+.table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+}
+
+.detail-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.detail-table th,
+.detail-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.detail-table thead th {
+  background: var(--surface-raised);
+  color: var(--text);
+}
+
+.detail-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.detail-table td:first-child {
+  color: var(--text);
+}
+
 /* ---------- 深色主题 ---------- */
 
 html[data-theme="dark"] {
@@ -1726,14 +1812,27 @@ html[data-theme="dark"] {
   .model-steps {
     gap: 20px;
   }
+
+  .model-layout {
+    gap: 16px;
+  }
 }
 
 @media (max-width: 760px) {
   :root { --gutter: 16px; }
 
-  html { scroll-padding-top: 76px; }
+  html { scroll-padding-top: 120px; }
 
-  .topnav { display: none; }
+  .brand { order: 1; }
+
+  .connection-tools { order: 2; }
+
+  .topnav {
+    order: 3;
+    flex-basis: 100%;
+    padding-top: 6px;
+    border-top: 1px solid var(--line-soft);
+  }
 
   .container { padding: 20px var(--gutter) 28px; }
 
@@ -1793,6 +1892,12 @@ html[data-theme="dark"] {
   .rules > div:first-child { border-top: 0; }
 
   .support { margin-top: 26px; }
+
+  .model-layout { gap: 14px; }
+
+  .model-layout .card-body { gap: 12px; }
+
+  .model-page .masthead { padding-bottom: 16px; }
 }
 
 @media (max-width: 560px) {
@@ -1860,6 +1965,9 @@ html[data-theme="dark"] {
   .steps__body { padding: 4px 0 12px; }
 
   .crop-frame { width: min(224px, 100%); }
+
+  .detail-table th,
+  .detail-table td { padding: 8px 9px; }
 }
 
 @media (max-width: 360px) {
@@ -1886,6 +1994,9 @@ html[data-theme="dark"] {
   .box-controls { gap: 4px 10px; }
 
   .box-toggle { font-size: 13px; }
+
+  .detail-table th,
+  .detail-table td { padding: 7px 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
