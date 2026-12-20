@@ -418,6 +418,33 @@ html[data-theme="dark"] .theme-toggle__icon--moon { display: block; }
   opacity: 0.45;
 }
 
+.dataset-summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 9px;
+  max-width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+  color: var(--text-soft);
+  font-size: 13.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.dataset-summary__label {
+  color: var(--mint);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+
+.dataset-summary strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
 .runtime-strip {
   display: flex;
   flex-wrap: wrap;
@@ -1382,6 +1409,49 @@ html[data-theme="dark"] .theme-toggle__icon--moon { display: block; }
   font-size: 13px;
 }
 
+.model-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px 22px;
+  margin-top: 14px;
+  padding: 15px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-inset);
+}
+
+.model-summary__item {
+  min-width: 0;
+}
+
+.model-summary__label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--mint);
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+
+.model-summary p {
+  color: var(--text-soft);
+  font-size: 13.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.model-summary strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.model-summary .model-summary__note {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
 .model-steps {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1568,6 +1638,8 @@ html[data-theme="dark"] {
 
   .lead { font-size: 15.5px; }
 
+  .dataset-summary { padding: 7px 10px; font-size: 13px; }
+
   .card-heading { padding: 10px 16px; }
 
   .card-body { padding: 14px 14px 16px; }
@@ -1585,6 +1657,8 @@ html[data-theme="dark"] {
   .steps-list { gap: 10px; }
 
   .model-overview { padding-top: 18px; }
+
+  .model-summary { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 13px 14px; }
 
   .model-steps { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-bottom: 20px; }
 

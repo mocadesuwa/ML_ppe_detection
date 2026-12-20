@@ -147,6 +147,10 @@
           <p class="lead">
             请使用清晰的单人正面照，确保双眼可见。系统将输出佩戴护目镜、未佩戴护目镜或无法判断，并展示真实定位框、眼部裁片与识别步骤。
           </p>
+          <p class="dataset-summary" id="dataset-summary">
+            <span class="dataset-summary__label">当前数据集</span>
+            <span>护目镜二分类数据集 Course1000：<strong>1000 张</strong>；训练 700 / 验证 150 / 测试 150；佩戴 450 / 未佩戴 550。</span>
+          </p>
           <p class="privacy-note">
             <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
             <span>
@@ -163,7 +167,7 @@
               <dd id="runtime-version">未知</dd>
             </div>
             <div class="runtime-strip__item">
-              <dt>训练集</dt>
+              <dt>数据集版本</dt>
               <dd id="runtime-training">未提供</dd>
             </div>
             <div class="runtime-strip__item">
@@ -407,19 +411,34 @@
             <h2>模型与判定说明</h2>
             <span class="model-name">双阶段 YOLO</span>
           </div>
+          <div class="model-summary" role="group" aria-label="当前模型、数据集与现行指标">
+            <div class="model-summary__item">
+              <span class="model-summary__label">当前数据集</span>
+              <p><strong>护目镜二分类数据集 Course1000</strong>：1000 张；训练 700 / 验证 150 / 测试 150；佩戴 450 / 未佩戴 550。</p>
+            </div>
+            <div class="model-summary__item">
+              <span class="model-summary__label">现行模型</span>
+              <p>现役演示 <strong>Course1000 E06 seed123</strong> 分类权重 + <strong>R13</strong> 推理规则；第一阶段 <strong>YOLOv8n-face</strong> 人脸定位，第二阶段 <strong>YOLO11n-cls</strong> 佩戴分类，并做普通眼镜/太阳镜反向排除。</p>
+            </div>
+            <div class="model-summary__item">
+              <span class="model-summary__label">现行验证指标</span>
+              <p><strong>端到端准确率 94.00%（141/150）</strong>：清洗版 V2 验证集口径，非独立测试集；现役模型未在 V2 上重训。</p>
+              <p class="model-summary__note">第一阶段人脸定位参考：45 张人工审核框验证图命中 43/45（仅该 45 张验证图，不是 1000 或 150 张人脸框统计）。</p>
+            </div>
+          </div>
           <ol class="model-steps" aria-label="识别流程">
             <li>
               <div>
-                <h3>人脸定位</h3>
+                <h3>第一阶段 · 人脸定位</h3>
                 <span class="step-detail">YOLOv8n-face</span>
-                <p>定位画面中的唯一可靠人脸；漏检时尝试旋转补检。找不到唯一可靠人脸时返回“无法判断”。</p>
+                <p>第一阶段使用 YOLOv8n-face 定位画面中的唯一可靠人脸；漏检时尝试旋转补检。找不到唯一可靠人脸时返回“无法判断”。</p>
               </div>
             </li>
             <li>
               <div>
-                <h3>佩戴判断</h3>
+                <h3>第二阶段 · 佩戴分类</h3>
                 <span class="step-detail">YOLO11n-cls</span>
-                <p>分析 <span>224 × 224</span> 眼周区域，结合实际返回的概率与判定阈值给出初判；未返回概率或阈值时不展示虚构数值。</p>
+                <p>第二阶段使用 YOLO11n-cls 分析 <span>224 × 224</span> 眼周区域，结合实际返回的概率与判定阈值给出初判；未返回概率或阈值时不展示虚构数值。</p>
               </div>
             </li>
             <li>
@@ -446,8 +465,9 @@
           </div>
           <details id="version-notes" class="archive-notes">
             <summary>历史版本说明（归档）</summary>
+            <p>以下为早期版本的历史归档说明，不代表当前模型配置或现行指标；现行数据集、模型与指标见页首及上方“模型与判定说明”摘要。</p>
             <p>
-              早期页面曾对照基线、原改进版与新训练版（debug_007，发布模型）三版结果；后续版本沿用相同的低置信候选补检、旋转对齐与补判流程，并更新主分类权重。历史图表不再作为当前页面的主视觉，仅保留静态归档文件。
+              早期页面曾对照基线、原改进版与新训练版（debug_007，发布模型）三版结果；当时记录的低置信候选补检、旋转对齐与补判流程及主分类权重更新仅用于历史追溯。历史图表不再作为当前页面的主视觉，仅保留静态归档文件。
             </p>
           </details>
         </article>

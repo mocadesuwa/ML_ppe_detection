@@ -751,6 +751,63 @@ test("static audit: formal pure image page, unique ids, CSP-safe assets, no reti
   assert.match(README, /R15-Q/);
 });
 
+test("current Course1000 dataset, two-stage model and validation metrics copy is accurate", () => {
+  const overviewMatch = INDEX_HTML.match(/<section id="overview"[\s\S]*?<\/section>/);
+  assert.ok(overviewMatch, "overview section present");
+  const overview = overviewMatch[0];
+  assert.match(overview, /id="dataset-summary"/);
+  assert.match(overview, /当前数据集/);
+  assert.match(overview, /护目镜二分类数据集 Course1000/);
+  assert.match(overview, /1000 张/);
+  assert.match(overview, /训练 700 \/ 验证 150 \/ 测试 150/);
+  assert.match(overview, /佩戴 450 \/ 未佩戴 550/);
+  assert.match(INDEX_HTML, /<dt>数据集版本<\/dt>\s*<dd id="runtime-training">/);
+
+  const summaryMatch = INDEX_HTML.match(/<div class="model-summary"[\s\S]*?<\/div>\s*<ol class="model-steps"/);
+  assert.ok(summaryMatch, "model summary block present");
+  const summary = summaryMatch[0];
+  for (const required of [
+    "护目镜二分类数据集 Course1000",
+    "1000 张",
+    "训练 700 / 验证 150 / 测试 150",
+    "佩戴 450 / 未佩戴 550",
+    "Course1000 E06 seed123",
+    "R13",
+    "第一阶段",
+    "YOLOv8n-face",
+    "第二阶段",
+    "YOLO11n-cls",
+    "端到端准确率 94.00%（141/150）",
+    "清洗版 V2 验证集",
+    "非独立测试集",
+    "现役模型未在 V2 上重训",
+    "45 张人工审核框验证图命中 43/45",
+    "不是 1000 或 150 张人脸框统计",
+  ]) {
+    assert.ok(summary.includes(required), `model summary missing: ${required}`);
+  }
+  assert.match(INDEX_HTML, /<h3>第一阶段 · 人脸定位<\/h3>\s*<span class="step-detail">YOLOv8n-face<\/span>/);
+  assert.match(INDEX_HTML, /<h3>第二阶段 · 佩戴分类<\/h3>\s*<span class="step-detail">YOLO11n-cls<\/span>/);
+  assert.match(STYLE_CSS, /\.dataset-summary\s*\{/);
+  assert.match(STYLE_CSS, /\.model-summary\s*\{/);
+
+  // Current visible copy must not present the retired course300 / old model figures as current.
+  const archiveIndex = INDEX_HTML.indexOf('<details id="version-notes"');
+  const archiveEnd = INDEX_HTML.indexOf("</details>", archiveIndex);
+  assert.ok(archiveIndex > 0 && archiveEnd > archiveIndex);
+  const currentHtml = INDEX_HTML.slice(0, archiveIndex) + INDEX_HTML.slice(archiveEnd);
+  const currentText = currentHtml.replace(/<svg[\s\S]*?<\/svg>/g, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  for (const stale of ["course300", "Course300", "300 张", "90.67%", "136/150", "117/150", "新训练模型"]) {
+    assert.equal(currentText.includes(stale), false, `stale current copy: ${stale}`);
+  }
+  assert.equal(INDEX_HTML.includes("沿用相同的低置信候选补检"), false);
+  assert.match(INDEX_HTML, /以下为早期版本的历史归档说明，不代表当前模型配置或现行指标/);
+  const archiveHtml = INDEX_HTML.slice(archiveIndex, archiveEnd);
+  for (const historicalToken of ["基线", "原改进版", "新训练版（debug_007，发布模型）", "低置信候选补检", "旋转对齐与补判", "主分类权重"]) {
+    assert.ok(archiveHtml.includes(historicalToken), `historical token missing: ${historicalToken}`);
+  }
+});
+
 test("default state, model metadata, theme hooks and no premature requests", async () => {
   const harness = createHarness();
   await harness.flush();
